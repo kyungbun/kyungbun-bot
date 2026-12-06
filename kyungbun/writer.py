@@ -58,8 +58,8 @@ FORMATS = {
 • (kr_previous_session.label) 코스피/코스닥 종가. '전일'이 아니면 '지난 금요일(12/4) 종가'처럼 쓴다
 
 📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
-📅 이번 주 주요 일정 (week_start 가 true 일 때 DATA this_week_events 를 요일별로. 비었으면 생략, 일정을 지어내지 않는다)
-📅 오늘 일정 (week_start 가 false 이고 DATA today_events 가 있을 때만)
+📅 이번 주 주요 일정 (week_start 가 true 일 때 DATA this_week_events 를 요일별로, 시장 영향이 큰 것 위주 10개 이내. 비었으면 생략, 일정을 지어내지 않는다. 시각은 한국 시간)
+📅 오늘 일정 (week_start 가 false 이고 DATA today_events 가 있을 때만. 시각은 한국 시간이며 오늘 밤 미국 지표는 '오늘 밤 22:30'처럼)
 
 🐱 경분이 한마디: (1~2문장, 규칙 9)""",
     "early": """[10:00 오전 장 시황 브리핑 형식: 개장 후 1시간 흐름]
@@ -149,8 +149,9 @@ FORMATS = {
 • 코스피, 코스닥, S&P500, 나스닥, 필라델피아 반도체, 원/달러, 비트코인 주간 등락률
 
 📅 다음 주 주요 일정 (next_week_range)
-• next_week_events 를 요일별로 그대로 정리: '12/8(월) 22:30 미국 CPI 발표'
-• next_week_events 가 비었으면 '등록된 일정이 없습니다'라고 쓰고, 기사에서 일정을 지어내지 않는다
+• next_week_events 를 요일별로 정리한다. 시각은 모두 한국 시간이다: '12/11(목) 22:30 🇺🇸 미국 CPI (예상 3.7%, 이전 3.7%)'
+• 실적 발표는 '브로드컴(AVGO) 실적 (12/12 새벽)'처럼. 항목이 많으면 시장 영향이 큰 것(FOMC·CPI·고용·대형 기술주 실적) 위주로 10개 이내
+• next_week_events 가 비었으면 '확인된 주요 일정이 없습니다'라고 쓰고, 기사에서 일정을 지어내지 않는다
 
 📰 읽어볼 기사 (3개 이내, 제목 그대로 + 언론사)
 
@@ -352,7 +353,7 @@ class TemplateWriter:
                 _, mm, dd = day["date"].split("-")
                 lines += [f"• {int(mm)}/{int(dd)}({day['weekday']}) {item}" for item in day["items"]]
         else:
-            lines.append("• 등록된 일정이 없습니다")
+            lines.append("• 확인된 주요 일정이 없습니다")
         if snap.get("news"):
             lines.append("\n📰 읽어볼 기사")
             lines += [f"• {n['title']} ({n['source']})" for n in snap["news"][:3]]

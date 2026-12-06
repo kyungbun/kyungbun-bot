@@ -44,7 +44,8 @@ def test_monday_morning_snapshot_and_template(monkeypatch, tmp_path):
     assert snap["us_session"] == {"date": "12/4(금)", "label": "지난 금요일(12/4)"}
     assert snap["kr_previous_session"]["label"] == "지난 금요일(12/4)"
     assert snap["week_start"] and len(snap["last_week"]) == len(yahoo.WEEKLY_SYMBOLS)
-    assert snap["this_week_events"] == [{"date": "2026-12-10", "weekday": "목", "items": ["04:00 FOMC"]}]
+    assert snap["this_week_events"] == [{"date": "2026-12-10", "weekday": "목",
+                                         "items": ["04:00 FOMC", "🇰🇷 국내 선물·옵션 동시만기일"]}]
 
     text = TemplateWriter().write(snap, "down")
     assert "간밤" not in text and "전일" not in text

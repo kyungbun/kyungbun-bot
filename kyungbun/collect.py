@@ -10,10 +10,10 @@ from pathlib import Path
 
 from . import events
 from .config import DATA_DIR, Settings
-from .market_calendar import previous_trading_day
+from .market_calendar import is_trading_day, previous_trading_day
 from zoneinfo import ZoneInfo
 
-from .sources import cnn, dart, experts, naver, news, yahoo
+from .sources import cnn, dart, econcal, experts, naver, news, yahoo
 
 KR_INDEXES = ["KOSPI", "KOSDAQ"]
 
@@ -71,6 +71,19 @@ def _experts(settings: Settings, kind: str, errors, now: datetime, max_age_hours
                                  now.timestamp(), max_age_hours, int(cfg.get("max_items", 4)))
     errors += errs
     return rows
+
+
+def _calendar(settings: Settings, errors, start: date, end: date) -> list[dict]:
+    """직접 등록한 일정 + 자동 수집 일정(경제지표·미국 대형주 실적·국내 옵션만기)을 날짜별로."""
+    cfg = settings.raw.get("calendar", {}) or {}
+    manual = events.between(start, end)
+    if not cfg.get("auto", True):
+        return manual
+    items, errs = econcal.collect(start, end, lambda d: is_trading_day(d, settings.extra_holidays),
+                                  float(cfg.get("earnings_min_market_cap_billion", 100)),
+                                  int(cfg.get("earnings_per_day", 6)))
+    errors += errs
+    return econcal.group(items, manual)
 
 
 def _us_last_session(errors) -> dict:
@@ -135,11 +148,14 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
             wk, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS)
             errors += errs
             snap["last_week"] = wk
-            snap["this_week_events"] = events.between(today, today + timedelta(days=6 - today.weekday()))
+            snap["this_week_events"] = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()))
+            todays = [d for d in snap["this_week_events"] if d["date"] == today.isoformat()]
+        else:
+            todays = _calendar(settings, errors, today, today)
+        snap["today_events"] = todays[0]["items"] if todays else []
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=16)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, (now - timedelta(days=1)).date(), now.date())
-        snap["today_events"] = events.on(now.date())
         snap["expert_views"] = _experts(settings, kind, errors, now, max_age_hours=16)
     elif kind in ("early", "midday"):
         snap["kr_indexes"] = _kr_indexes(errors)
@@ -172,7 +188,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["last_week"] = rows
         start, end = events.next_week_range(now.date())
         snap["next_week_range"] = f"{start.isoformat()} ~ {end.isoformat()}"
-        snap["next_week_events"] = events.between(start, end)
+        snap["next_week_events"] = _calendar(settings, errors, start, end)
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=72)
         errors += errs
     else:

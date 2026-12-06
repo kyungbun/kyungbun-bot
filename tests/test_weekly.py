@@ -74,7 +74,7 @@ def test_weekly_mood_and_template():
 def test_weekly_template_without_events():
     s = weekly_snap()
     s["next_week_events"] = []
-    assert "등록된 일정이 없습니다" in TemplateWriter().write(s, "flat")
+    assert "확인된 주요 일정이 없습니다" in TemplateWriter().write(s, "flat")
 
 
 def test_weekly_prompt_forbids_inventing_events():

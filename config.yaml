@@ -60,6 +60,12 @@ experts:
   early: ["코스피 장초반 연구원", "증시 전망 연구원"]
   midday: ["코스피 오전 연구원", "증시 전망 연구원"]
 
+# 주요 일정 자동 수집 (경제지표 발표·미국 대형주 실적·국내 옵션만기). /event 로 등록한 일정과 합쳐집니다.
+calendar:
+  auto: true
+  earnings_min_market_cap_billion: 100   # 이 금액(10억 달러 단위) 이상 미국 기업 실적만 (엔비디아·애플 등은 항상 포함)
+  earnings_per_day: 6
+
 # DART 공시: 이 단어가 제목에 들어간 공시만 모읍니다
 dart:
   corp_cls: ["Y", "K"]       # Y=코스피, K=코스닥
