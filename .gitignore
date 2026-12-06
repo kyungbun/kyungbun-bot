@@ -7,3 +7,4 @@ data/drafts.json
 data/alerts_state.json
 data/snapshots/
 *.zip
+data/recent_remarks.json

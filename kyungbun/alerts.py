@@ -54,7 +54,7 @@ def evaluate(st: dict, indexes: list[dict], fx: dict | None, cfg: dict, time_lab
             messages.append(
                 f"🚨 경분이 속보 ({time_label} 기준)\n\n"
                 f"{INDEX_NAME.get(r['code'], r['code'])} {mark}{pct:+.2f}% ({r['price']:,.2f})\n"
-                f"장중 {line:g}% 넘게 {word} 중이다옹. 변동성 조심!\n\n{DISCLAIMER}")
+                f"장중 {line:g}% 넘게 {word}하고 있습니다. 변동성이 커진 만큼 차분하게 지켜보시길 바랍니다.\n\n{DISCLAIMER}")
     fx_base = float(cfg.get("fx_move_won", 10))
     if fx and st["count"] + len(messages) < max_per_day:
         line = _crossed(st, "USDKRW", fx.get("change"), fx_base, fx_base)
@@ -63,6 +63,6 @@ def evaluate(st: dict, indexes: list[dict], fx: dict | None, cfg: dict, time_lab
             messages.append(
                 f"🚨 경분이 속보 ({time_label} 기준)\n\n"
                 f"원/달러 환율 {fx['price']:,.1f}원 (전일 대비 {fx['change']:+.1f}원)\n"
-                f"환율이 {line:g}원 넘게 {word}했다옹.\n\n{DISCLAIMER}")
+                f"환율이 전일보다 {line:g}원 넘게 {word}했습니다.\n\n{DISCLAIMER}")
     st["count"] += len(messages)
     return messages

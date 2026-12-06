@@ -2,19 +2,19 @@
 from __future__ import annotations
 
 MOODS = {
-    "up": {"label": "상승 경분이", "line": "오늘 빨간불이다옹!", "emoji": "😺📈"},
-    "down": {"label": "하락 경분이", "line": "파란불… 츄르로 버틴다옹", "emoji": "😿📉"},
-    "flat": {"label": "횡보 경분이", "line": "오늘은 지켜보자옹.", "emoji": "😼➖"},
+    "up": {"label": "상승", "line": "시장 분위기가 밝습니다. 오늘 흐름을 차분히 짚어보겠습니다.", "emoji": "😺📈"},
+    "down": {"label": "하락", "line": "시장이 크게 흔들렸습니다. 오늘은 조심스럽게 장을 지켜보겠습니다.", "emoji": "😿📉"},
+    "flat": {"label": "보합", "line": "뚜렷한 방향 없이 숨을 고르는 장입니다.", "emoji": "😼➖"},
 }
 
 
 WEEKLY_LINES = {
-    "up": "지난주는 빨간불이었다옹!",
-    "down": "지난주는 파란불… 다음 주는 힘내자옹",
-    "flat": "지난주는 숨 고르기였다옹.",
+    "up": "지난주 국내 증시는 오름세로 한 주를 마쳤습니다.",
+    "down": "지난주 국내 증시는 약세로 한 주를 마쳤습니다.",
+    "flat": "지난주 국내 증시는 큰 방향 없이 한 주를 보냈습니다.",
 }
 
-MONDAY_WORD = {"up": "빨간불이었", "down": "파란불이었", "flat": "숨 고르기였"}
+MONDAY_WORD = {"up": "오름세로", "down": "약세로", "flat": "보합권에서"}
 
 
 def _pct(rows: list[dict], key: str, value: str) -> float | None:

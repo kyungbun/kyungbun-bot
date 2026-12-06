@@ -49,9 +49,9 @@ def test_monday_morning_snapshot_and_template(monkeypatch, tmp_path):
     text = TemplateWriter().write(snap, "down")
     assert "간밤" not in text and "전일" not in text
     assert "☀️ 12/7(월) 경분이 아침 브리핑" in text
-    assert "새로운 한 주 시작이다옹! 지난 금요일(12/4) 미국장은 파란불이었다옹." in text
+    assert "새로운 한 주가 시작됐습니다. 지난 금요일(12/4) 미국 증시는 약세로 마감했습니다." in text
     assert "(12/4)) " not in text and "(12/4(금))" not in text
-    assert "새로운 한 주 시작이다옹!" in text and "🌎 지난 금요일(12/4) 미국장" in text
+    assert "🌎 지난 금요일(12/4) 미국장" in text
     assert "🇰🇷 지난 금요일(12/4) 국내 지수" in text
     assert "📊 지난주 성적표" in text and "12/10(목) 04:00 FOMC" in text and "다음 주 일정" not in text
 

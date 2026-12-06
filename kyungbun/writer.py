@@ -11,6 +11,7 @@ import re
 
 import anthropic
 
+from . import remarks
 from .mood import MONDAY_WORD, MOODS, WEEKLY_LINES
 
 log = logging.getLogger(__name__)
@@ -25,17 +26,18 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
 1. DATA에 있는 숫자와 사실만 쓴다. DATA에 없는 수치·일정·종목·원인은 절대 만들지 않는다. 근거가 없는 내용은 그 줄을 통째로 뺀다. '재료 확인 안 됨', '이유 불명', '확인되지 않음'처럼 모른다는 말은 절대 쓰지 않는다.
 2. 종목은 오르고 내린 이유가 DATA의 뉴스 제목이나 공시에 있는 것만 고른다. 이유가 없는 종목은 등락률이 커도 목록에서 뺀다. 이유 끝에 근거 언론사 이름을 괄호로 단다. 예: (한국경제). 근거 있는 종목이 하나도 없으면 그 섹션을 통째로 생략한다.
 3. 매수·매도 권유, 목표가, '지금 담아라' 같은 표현, 수익 보장 표현은 쓰지 않는다. 관찰과 정리만 한다.
-4. 말투: 첫 인사 한 줄과 마지막 '경분이 한마디'에만 '~다옹' 고양이 말투를 쓴다. 본문은 짧고 건조한 개조식(•)으로 쓴다.
+4. 말투: 고양이 말투('~다옹', '~냥')와 귀여운 의성어는 쓰지 않는다. 현직 애널리스트가 직접 쓰는 것처럼 차분한 존댓말('~습니다')로 쓴다. 첫 인사 1~2문장은 시장 분위기를 담담하게 짚고, 전망은 단정하지 않고 조심스럽게 쓴다(예: '오늘은 조심스럽게 장을 지켜보겠습니다', '변동성이 이어질 가능성이 있어 보입니다'). 본문은 짧고 건조한 개조식(•)으로 쓴다.
 5. 텔레그램 일반 텍스트로 쓴다. 마크다운 기호(**, ##, 표, 백틱, [글자](주소) 링크)와 인터넷 주소(URL)는 쓰지 않는다. 이모지는 섹션 제목에만 쓴다.
 6. 숫자 표기: 지수는 소수 둘째 자리, 등락률은 +1.23% / -0.45% 처럼 부호를 붙인다. 상승은 🔺, 하락은 🔻 를 쓴다.
 7. 전체 2,500자 이내. DATA의 errors 항목(수집 실패)은 본문에 언급하지 않는다. '기준일은 ~이다' 같은 작성 메모나 설명문은 쓰지 않는다.
 8. expert_views 는 증권사 전문가 발언이 인용된 기사 요약문이다. 'summary'에 실제로 있는 내용만 한 줄로 요약하고, 요약문에 없는 의견을 그 사람이 한 말처럼 쓰지 않는다. 기사 문장을 길게 그대로 옮기지 말고 핵심만 짧게 바꿔 쓴다. 형식: '• 키움증권 한지영: 요약 (언론사)'
-9. 맨 마지막 줄은 정확히 다음 문장이다: {DISCLAIMER}"""
+9. '🐱 경분이 한마디:'는 투자자에게 사람이 직접 건네는 말 1~2문장이다. 하락한 날은 위로와 격려(버티면 지나간다, 원칙을 다시 떠올린다, 쉬어가는 것도 괜찮다 같은 마음), 오른 날은 들뜨지 않는 차분함, 보합인 날은 여유를 담는다. 그날 시장 상황(지수, 업종, 일정)을 한 조각 녹여 매번 새로 쓴다. DATA recent_remarks 에 있는 최근 한마디와 같은 문장·같은 비유·같은 문장 구조를 반복하지 않는다. 매수·매도 권유, '화이팅', 느낌표 남발, 이모지, '여러분의 성공 투자를 응원합니다' 같은 상투적인 AI 말투는 쓰지 않는다.
+10. 맨 마지막 줄은 정확히 다음 문장이다: {DISCLAIMER}"""
 
 FORMATS = {
     "morning": """[아침 장전 브리핑 형식]
 ☀️ {date}({weekday}) 경분이 아침 브리핑
-{mood_emoji} (오늘 분위기 인사 한 줄, '~다옹'. week_start 가 true 면 새로운 한 주를 여는 인사)
+{mood_emoji} (오늘 분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말. week_start 가 true 면 새로운 한 주를 여는 인사)
 
 🇺🇸 (DATA us_session.label) 미국장 ((DATA us_session.date))
 • 3대 지수, 필라델피아 반도체, VIX 한 줄씩
@@ -59,10 +61,10 @@ FORMATS = {
 📅 이번 주 주요 일정 (week_start 가 true 일 때 DATA this_week_events 를 요일별로. 비었으면 생략, 일정을 지어내지 않는다)
 📅 오늘 일정 (week_start 가 false 이고 DATA today_events 가 있을 때만)
 
-🐱 경분이 한마디: (한 줄, '~다옹')""",
+🐱 경분이 한마디: (1~2문장, 규칙 9)""",
     "opening": """[09:10 장초반 브리핑 형식]
 ⏰ {date}({weekday}) 장초반 브리핑 (09:10 기준)
-{mood_emoji} (분위기 인사 한 줄, '~다옹')
+{mood_emoji} (분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말)
 
 📊 지수
 • 코스피, 코스닥 (현재가, 등락률), 원/달러
@@ -79,11 +81,11 @@ FORMATS = {
 🎙 전문가 시각 (DATA expert_views 가 비었으면 이 섹션 생략, 최대 3명)
 • 증권사 이름: 발언 요약 (언론사)
 
-🐱 경분이 한마디: (한 줄, '~다옹')
-※ 장 초반 수치는 빠르게 바뀔 수 있다는 점을 한마디 안에 자연스럽게 넣는다.""",
+🐱 경분이 한마디: (1~2문장, 규칙 9)
+※ 장 초반 수치는 빠르게 바뀔 수 있다는 점을 첫 인사나 한마디에 자연스럽게 넣는다.""",
     "closing": """[장 마감 시황 형식]
 🔔 {date}({weekday}) 경분이 마감시황
-{mood_emoji} (분위기 인사 한 줄, '~다옹')
+{mood_emoji} (분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말)
 
 📊 지수 마감
 • 코스피, 코스닥 종가와 등락률, 원/달러
@@ -99,10 +101,10 @@ FORMATS = {
 
 👀 내일 체크포인트 (DATA 뉴스 근거 있는 것만, 2개 이내)
 
-🐱 경분이 한마디: (한 줄, '~다옹')""",
+🐱 경분이 한마디: (1~2문장, 규칙 9)""",
     "weekly": """[일요일 밤 주간 브리핑 형식]
 🗓 {date}({weekday}) 경분이 주간 브리핑
-{mood_emoji} (한 주를 돌아보는 인사 한 줄, '~다옹')
+{mood_emoji} (한 주를 돌아보는 인사 1~2문장, 차분한 존댓말)
 
 🇺🇸 금요일 미국장 ({{us_last_session.session_date}})
 • S&P500, 나스닥, 다우, 러셀2000, 필라델피아 반도체 종가와 등락률 한 줄씩
@@ -121,13 +123,13 @@ FORMATS = {
 
 📅 다음 주 주요 일정 (next_week_range)
 • next_week_events 를 요일별로 그대로 정리: '12/8(월) 22:30 미국 CPI 발표'
-• next_week_events 가 비었으면 '등록된 일정이 없다옹'이라고 쓰고, 기사에서 일정을 지어내지 않는다
+• next_week_events 가 비었으면 '등록된 일정이 없습니다'라고 쓰고, 기사에서 일정을 지어내지 않는다
 
 📰 읽어볼 기사 (3개 이내, 제목 그대로 + 언론사)
 
 👀 다음 주 경분이가 주목하는 포인트 (2개 이내, 위 데이터·일정·기사 근거만)
 
-🐱 경분이 한마디: (한 줄, '~다옹')""",
+🐱 경분이 한마디: (1~2문장, 규칙 9)""",
 }
 
 
@@ -136,11 +138,12 @@ def _date_str(snap: dict) -> str:
     return f"{int(m)}/{int(d)}"
 
 
-def build_user_prompt(snap: dict, mood: str) -> str:
+def build_user_prompt(snap: dict, mood: str, recent_remarks: list[str] | None = None) -> str:
     fmt = FORMATS[snap["kind"]].format(date=_date_str(snap), weekday=snap.get("weekday", ""),
                                       mood_emoji=MOODS[mood]["emoji"])
     data = {k: v for k, v in snap.items() if k != "errors"}
-    return (f"{fmt}\n\n오늘 경분이 표정: {MOODS[mood]['label']} (대표 대사: '{MOODS[mood]['line']}')\n\n"
+    data["recent_remarks"] = recent_remarks or []
+    return (f"{fmt}\n\n오늘 시장 분위기: {MOODS[mood]['label']}\n\n"
             f"DATA (수집 시각 {snap['as_of']}):\n{json.dumps(data, ensure_ascii=False, default=str)}\n\n"
             "위 형식과 규칙대로 브리핑 본문만 출력해라.")
 
@@ -195,7 +198,9 @@ class ClaudeWriter:
         return text
 
     def write(self, snap: dict, mood: str) -> str:
-        return finalize(self._ask(build_user_prompt(snap, mood)))
+        text = finalize(self._ask(build_user_prompt(snap, mood, remarks.recent())))
+        remarks.add(remarks.extract(text))
+        return text
 
     def revise(self, draft: str, instruction: str, snap: dict | None = None) -> str:
         data = ""
@@ -204,7 +209,9 @@ class ClaudeWriter:
                                                   ensure_ascii=False, default=str)
         prompt = (f"아래 브리핑 초안을 운영자의 수정 요청대로 고쳐라. 규칙은 그대로 지키고, "
                   f"고친 브리핑 본문만 출력해라.\n\n수정 요청: {instruction}\n\n초안:\n{draft}{data}")
-        return finalize(self._ask(prompt))
+        text = finalize(self._ask(prompt))
+        remarks.add(remarks.extract(text))
+        return text
 
 
 def _fmt_num(v, digits=2):
@@ -230,7 +237,7 @@ class TemplateWriter:
         greeting = WEEKLY_LINES[mood] if snap["kind"] == "weekly" else m["line"]
         us = snap.get("us_session") or {}
         if snap.get("week_start"):
-            greeting = f"새로운 한 주 시작이다옹! {us.get('label', '지난주')} 미국장은 {MONDAY_WORD[mood]}다옹."
+            greeting = f"새로운 한 주가 시작됐습니다. {us.get('label', '지난주')} 미국 증시는 {MONDAY_WORD[mood]} 마감했습니다."
         lines = [title, f"{m['emoji']} {greeting}", ""]
         if snap.get("global_markets"):
             if us:
@@ -277,6 +284,9 @@ class TemplateWriter:
             lines += [f"• {e}" for e in snap["today_events"]]
         if snap["kind"] == "weekly":
             lines += self._weekly(snap)
+        remark = remarks.pick(mood)
+        remarks.add(remark)
+        lines.append(f"\n🐱 {remarks.MARK} {remark}")
         return finalize("\n".join(lines))
 
     @staticmethod
@@ -311,11 +321,10 @@ class TemplateWriter:
                 _, mm, dd = day["date"].split("-")
                 lines += [f"• {int(mm)}/{int(dd)}({day['weekday']}) {item}" for item in day["items"]]
         else:
-            lines.append("• 등록된 일정이 없다옹")
+            lines.append("• 등록된 일정이 없습니다")
         if snap.get("news"):
             lines.append("\n📰 읽어볼 기사")
             lines += [f"• {n['title']} ({n['source']})" for n in snap["news"][:3]]
-        lines.append("\n🐱 다음 주도 경분이가 매일 아침 챙겨줄게다옹!")
         return lines
 
     def revise(self, draft: str, instruction: str, snap: dict | None = None) -> str:

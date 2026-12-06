@@ -66,7 +66,7 @@ def test_weekly_mood_and_template():
     s = weekly_snap()
     assert pick_mood(s) == "up"                       # 코스피 주간 +1.8%
     text = TemplateWriter().write(s, "up")
-    assert "지난주는 빨간불이었다옹!" in text and "오늘 빨간불" not in text
+    assert "지난주 국내 증시는 오름세로 한 주를 마쳤습니다." in text and "다옹" not in text
     assert "지난주 성적표" in text and "12/8(화) 22:30 미국 11월 CPI 발표" in text
     assert "12/10(목) 04:00 미국 FOMC" in text and text.endswith(DISCLAIMER)
 
@@ -74,7 +74,7 @@ def test_weekly_mood_and_template():
 def test_weekly_template_without_events():
     s = weekly_snap()
     s["next_week_events"] = []
-    assert "등록된 일정이 없다옹" in TemplateWriter().write(s, "flat")
+    assert "등록된 일정이 없습니다" in TemplateWriter().write(s, "flat")
 
 
 def test_weekly_prompt_forbids_inventing_events():
