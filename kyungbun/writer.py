@@ -144,13 +144,13 @@ def finalize(text: str) -> str:
 
 
 class ClaudeWriter:
-    def __init__(self, api_key: str, model: str = "claude-opus-5-5", effort: str = "medium"):
+    def __init__(self, api_key: str, model: str = "claude-sonnet-5-5", effort: str = "medium"):
         self.client = anthropic.Anthropic(api_key=api_key, timeout=180.0)
         self.model = model
         self.effort = effort
 
     def _ask(self, user_content: str) -> str:
-        # Opus 5.5 는 생각(thinking)이 항상 켜져 있고 effort 로 깊이를 조절합니다.
+        # 생각(thinking)은 기본으로 켜져 있고 effort 로 깊이를 조절합니다.
         # fallbacks="default": 안전 필터가 드물게 거절하면 서버가 다른 모델로 자동 재시도합니다.
         response = self.client.beta.messages.create(
             model=self.model,

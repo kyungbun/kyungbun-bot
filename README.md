@@ -119,8 +119,8 @@ sudo systemctl status kyungbun
 
 ## 비용 참고
 
-- Claude(Opus 5.5, effort medium): 하루 3회 브리핑 기준 월 수 달러 수준 (재작성·AI 수정을 많이 하면 늘어남)
-- 비용을 더 줄이려면 `config.yaml` 의 `claude.model` 을 `claude-sonnet-5-5` 로 바꿀 수 있습니다.
+- 기본 모델: Claude Sonnet 5.5 (effort medium). 하루 3~4회 브리핑 기준 월 1~2달러 수준 (재작성·AI 수정을 많이 하면 늘어남)
+- 글을 더 꼼꼼하게 쓰게 하려면 `config.yaml` 의 `claude.model` 을 `claude-opus-5-5` 로 바꿀 수 있습니다 (약 2배 비용).
 - Claude가 드물게 요청을 거절하면 서버가 다른 모델로 자동 재시도하도록 설정되어 있습니다 (`fallbacks="default"`).
 
 ## 개발자용

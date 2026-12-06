@@ -36,7 +36,7 @@ alerts:
 mood_threshold_pct: 0.3
 
 claude:
-  model: claude-opus-5-5
+  model: claude-sonnet-5-5   # 더 꼼꼼한 글이 필요하면 claude-opus-5-5 (약 2배 비용)
   effort: medium             # low / medium / high  (높을수록 꼼꼼하지만 느리고 비쌈)
 
 # 구글 뉴스 검색어 (브리핑 종류별)
