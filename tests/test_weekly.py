@@ -7,11 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from kyungbuni import bot as botmod
-from kyungbuni import events
-from kyungbuni.mood import pick_mood
-from kyungbuni.sources import yahoo
-from kyungbuni.writer import DISCLAIMER, TemplateWriter, build_user_prompt
+from kyungbun import bot as botmod
+from kyungbun import events
+from kyungbun.mood import pick_mood
+from kyungbun.sources import yahoo
+from kyungbun.writer import DISCLAIMER, TemplateWriter, build_user_prompt
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -87,7 +87,7 @@ def test_weekly_prompt_forbids_inventing_events():
                                                       (datetime(2026, 12, 7, 21, 0), False)])  # 월요일
 def test_weekly_runs_only_on_sunday(monkeypatch, tmp_path, weekday_date, should_run):
     from tests.test_bot_flow import FakeBot, FakeJobQueue, make_settings
-    from kyungbuni.review import DraftStore
+    from kyungbun.review import DraftStore
 
     s = make_settings()
     b = botmod.BriefingBot(s)
@@ -132,7 +132,7 @@ def test_event_commands(monkeypatch, tmp_path):
 
 # ---------- 금요일 미국장 ----------
 def test_cnn_fear_greed_parse():
-    from kyungbuni.sources import cnn
+    from kyungbun.sources import cnn
     r = cnn.parse_fear_greed({"fear_and_greed": {"score": 39.8285, "rating": "fear", "previous_close": 47.114,
                                                  "previous_1_week": 29.457, "timestamp": "2026-12-04T23:59:54+00:00"}})
     assert r["score"] == 39.8 and r["rating_kr"] == "공포" and r["previous_1_week"] == 29.5
@@ -160,8 +160,8 @@ def test_weekly_template_without_us_data():
 
 
 def test_us_last_session_collect(monkeypatch):
-    from kyungbuni import collect
-    from kyungbuni.sources import cnn
+    from kyungbun import collect
+    from kyungbun.sources import cnn
     calls = {}
 
     def fake_quotes(symbols):

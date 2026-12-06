@@ -1,8 +1,8 @@
 """사용법
-  python -m kyungbuni run                       봇 실행 (서버에서 계속 켜두는 명령)
-  python -m kyungbuni check                     키 설정·데이터 출처 점검
-  python -m kyungbuni preview morning           실제 데이터로 초안만 만들어 화면에 출력 (발송 안 함)
-  python -m kyungbuni preview closing --offline 인터넷 없이 예시 데이터로 출력 (AI 키 있으면 AI 사용)
+  python -m kyungbun run                       봇 실행 (서버에서 계속 켜두는 명령)
+  python -m kyungbun check                     키 설정·데이터 출처 점검
+  python -m kyungbun preview morning           실제 데이터로 초안만 만들어 화면에 출력 (발송 안 함)
+  python -m kyungbun preview closing --offline 인터넷 없이 예시 데이터로 출력 (AI 키 있으면 AI 사용)
 """
 from __future__ import annotations
 
@@ -105,7 +105,7 @@ def cmd_check(settings):
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(prog="kyungbuni", description="경분이네 국내주식 브리핑 봇")
+    p = argparse.ArgumentParser(prog="kyungbun", description="경분이네 국내주식 브리핑 봇")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run", help="봇 실행")
     sub.add_parser("check", help="설정·데이터 출처 점검")

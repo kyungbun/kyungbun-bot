@@ -1,7 +1,7 @@
 """네이버 증권(모바일) 공개 API: 국내 지수, 투자자별 수급, 상승/하락/시총 순위.
 
 네이버가 응답 형식을 바꾸면 필드 이름이 달라질 수 있어 여러 후보 이름을 차례로 찾습니다.
-`python -m kyungbuni check` 로 서버에서 정상 동작을 확인하세요.
+`python -m kyungbun check` 로 서버에서 정상 동작을 확인하세요.
 """
 from __future__ import annotations
 

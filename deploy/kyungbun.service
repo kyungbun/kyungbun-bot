@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 User=__USER__
 WorkingDirectory=__APP_DIR__
-ExecStart=__APP_DIR__/.venv/bin/python -m kyungbuni run
+ExecStart=__APP_DIR__/.venv/bin/python -m kyungbun run
 Restart=always
 RestartSec=10
 Environment=PYTHONUNBUFFERED=1

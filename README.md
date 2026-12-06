@@ -91,29 +91,29 @@ nano .env
 
 ### 5. 내 텔레그램 ID 알아내기
 ```bash
-.venv/bin/python -m kyungbuni run
+.venv/bin/python -m kyungbun run
 ```
 텔레그램에서 내 봇에게 `/start` 를 보내면 내 ID 를 알려줍니다.
 `Ctrl+C` 로 끄고, `.env` 의 `ADMIN_CHAT_ID=` 에 그 숫자를 넣습니다.
 
 ### 6. 점검
 ```bash
-.venv/bin/python -m kyungbuni check
+.venv/bin/python -m kyungbun check
 ```
 모든 항목이 ✅ 인지 확인합니다.
 
 ### 7. 미리보기 (채널에 안 올라감)
 ```bash
-.venv/bin/python -m kyungbuni preview morning
+.venv/bin/python -m kyungbun preview morning
 ```
 
 ### 8. 봇 켜기 (24시간 자동 실행)
 ```bash
-sudo systemctl start kyungbuni
-sudo systemctl status kyungbuni
+sudo systemctl start kyungbun
+sudo systemctl status kyungbun
 ```
-로그 보기: `journalctl -u kyungbuni -f`
-설정을 바꾼 뒤 재시작: `sudo systemctl restart kyungbuni`
+로그 보기: `journalctl -u kyungbun -f`
+설정을 바꾼 뒤 재시작: `sudo systemctl restart kyungbun`
 
 ---
 
@@ -128,5 +128,5 @@ sudo systemctl status kyungbuni
 ```bash
 pip install -r requirements.txt pytest
 python -m pytest -q                              # 테스트
-python -m kyungbuni preview closing --offline    # 예시 데이터로 미리보기
+python -m kyungbun preview closing --offline    # 예시 데이터로 미리보기
 ```

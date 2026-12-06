@@ -2,7 +2,7 @@
 
 import requests
 
-UA = {"User-Agent": "Mozilla/5.0 (compatible; kyungbuni-bot/1.0)"}
+UA = {"User-Agent": "Mozilla/5.0 (compatible; kyungbun-bot/1.0)"}
 TIMEOUT = 15
 
 

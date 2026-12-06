@@ -4,12 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from kyungbuni import alerts
-from kyungbuni.market_calendar import is_trading_day
-from kyungbuni.mood import pick_mood
-from kyungbuni.review import PENDING, DraftStore
-from kyungbuni.sources import dart, naver, news, to_float, yahoo
-from kyungbuni.writer import DISCLAIMER, MAX_CHARS, TemplateWriter, build_user_prompt, finalize
+from kyungbun import alerts
+from kyungbun.market_calendar import is_trading_day
+from kyungbun.mood import pick_mood
+from kyungbun.review import PENDING, DraftStore
+from kyungbun.sources import dart, naver, news, to_float, yahoo
+from kyungbun.writer import DISCLAIMER, MAX_CHARS, TemplateWriter, build_user_prompt, finalize
 
 FIX = Path(__file__).parent / "fixtures"
 

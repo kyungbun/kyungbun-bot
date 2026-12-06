@@ -27,10 +27,15 @@ chmod 600 .env
 mkdir -p data
 
 echo "▶ 5/5 자동 실행 서비스 등록 (서버가 재부팅돼도 봇이 다시 켜짐)"
-sed "s|__APP_DIR__|$APP_DIR|g; s|__USER__|$RUN_USER|g" deploy/kyungbuni.service \
-  | sudo tee /etc/systemd/system/kyungbuni.service > /dev/null
+# 예전 이름(kyungbuni) 서비스가 있으면 정리
+if [ -f /etc/systemd/system/kyungbuni.service ]; then
+  sudo systemctl disable --now kyungbuni 2>/dev/null || true
+  sudo rm -f /etc/systemd/system/kyungbuni.service
+fi
+sed "s|__APP_DIR__|$APP_DIR|g; s|__USER__|$RUN_USER|g" deploy/kyungbun.service \
+  | sudo tee /etc/systemd/system/kyungbun.service > /dev/null
 sudo systemctl daemon-reload
-sudo systemctl enable kyungbuni
+sudo systemctl enable kyungbun
 
 cat <<'EOF'
 
@@ -38,8 +43,8 @@ cat <<'EOF'
 
 다음 순서로 진행하세요:
   1) 키 입력:        nano .env            (저장: Ctrl+O, Enter / 나가기: Ctrl+X)
-  2) 점검:           .venv/bin/python -m kyungbuni check
-  3) 봇 시작:        sudo systemctl start kyungbuni
-  4) 상태 확인:      sudo systemctl status kyungbuni
-  5) 로그 보기:      journalctl -u kyungbuni -f      (나가기: Ctrl+C)
+  2) 점검:           .venv/bin/python -m kyungbun check
+  3) 봇 시작:        sudo systemctl start kyungbun
+  4) 상태 확인:      sudo systemctl status kyungbun
+  5) 로그 보기:      journalctl -u kyungbun -f      (나가기: Ctrl+C)
 EOF

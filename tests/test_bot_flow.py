@@ -8,10 +8,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from kyungbuni import bot as botmod
-from kyungbuni.config import BriefingSchedule, Settings
-from kyungbuni.review import CANCELLED, PUBLISHED, DraftStore
-from kyungbuni.writer import DISCLAIMER, TemplateWriter
+from kyungbun import bot as botmod
+from kyungbun.config import BriefingSchedule, Settings
+from kyungbun.review import CANCELLED, PUBLISHED, DraftStore
+from kyungbun.writer import DISCLAIMER, TemplateWriter
 
 FIX = Path(__file__).parent / "fixtures"
 ADMIN, CHANNEL = 111, "@test_channel"
