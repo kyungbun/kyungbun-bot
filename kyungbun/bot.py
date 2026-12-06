@@ -25,7 +25,7 @@ NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 HELP = """🐱 경분이 비서 사용법
 
 /run morning  — 아침 브리핑 지금 만들기
-/run opening  — 장초반 브리핑 지금 만들기
+/run midday   — 오전 시황 브리핑(12:30) 지금 만들기
 /run closing  — 마감시황 지금 만들기
 /run weekly   — 일요일 주간 브리핑(금요일 미국장 + 다음 주 일정) 지금 만들기
 /status       — 오늘 일정과 검수 대기 초안
@@ -276,7 +276,7 @@ class BriefingBot:
             return
         kind = (context.args or [""])[0]
         if kind not in KINDS:
-            await update.message.reply_text("사용법: /run morning | opening | closing | weekly")
+            await update.message.reply_text("사용법: /run morning | midday | closing | weekly")
             return
         await update.message.reply_text(f"🐱 {KIND_LABEL[kind]} 만드는 중이다옹… (1~2분)")
         try:
@@ -363,6 +363,10 @@ class BriefingBot:
     async def _post_init(self, app: Application):
         now = self._now()
         for d in self.store.pending():  # 재시작 전 대기 중이던 초안의 마감 다시 걸기
+            if d.kind not in KINDS:      # 없어진 브리핑 종류(예: 예전 opening)의 초안은 정리
+                d.status = EXPIRED
+                self.store.update(d)
+                continue
             deadline = datetime.fromisoformat(d.deadline)
             if deadline <= now:
                 d.status = EXPIRED

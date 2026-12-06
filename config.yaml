@@ -11,9 +11,9 @@ briefings:
     collect: "07:40"
     deadline: "08:30"
     auto_publish_on_timeout: false
-  opening:            # 09:10 장초반 브리핑
-    collect: "09:10"
-    deadline: "09:40"
+  midday:             # 12:30 오전 시황 브리핑 (오전장 정리)
+    collect: "12:30"
+    deadline: "13:00"
     auto_publish_on_timeout: false   # 몇 주 써보고 숫자가 정확하면 true 로 바꾸세요
   closing:            # 장 마감 시황
     collect: "16:00"
@@ -43,7 +43,7 @@ claude:
 news:
   max_items: 15
   morning: ["뉴욕증시 마감", "코스피 전망", "원달러 환율"]
-  opening: ["코스피 장초반", "특징주", "코스닥 장초반"]
+  midday: ["코스피 오전", "특징주", "코스닥 오전", "오전장 마감"]
   closing: ["마감시황", "코스피 마감", "특징주 마감"]
   weekly: ["뉴욕증시 마감", "다음주 증시 일정", "주간 증시 전망"]
 
@@ -52,7 +52,7 @@ experts:
   max_items: 4               # 브리핑에 넣을 최대 인원
   watch: ["한지영 키움증권"]   # 꼭 챙겨볼 사람 (이름 + 증권사)
   morning: ["증시 전망 연구원", "코스피 전망 증권 연구원", "뉴욕증시 연구원"]
-  opening: ["코스피 장초반 연구원", "증시 전망 연구원"]
+  midday: ["코스피 오전 연구원", "증시 전망 연구원"]
 
 # DART 공시: 이 단어가 제목에 들어간 공시만 모읍니다
 dart:

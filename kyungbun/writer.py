@@ -62,17 +62,20 @@ FORMATS = {
 📅 오늘 일정 (week_start 가 false 이고 DATA today_events 가 있을 때만)
 
 🐱 경분이 한마디: (1~2문장, 규칙 9)""",
-    "opening": """[09:10 장초반 브리핑 형식]
-⏰ {date}({weekday}) 장초반 브리핑 (09:10 기준)
-{mood_emoji} (분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말)
+    "midday": """[12:30 오전 시황 브리핑 형식]
+🕧 {date}({weekday}) 경분이 오전 시황 (12:30 기준)
+{mood_emoji} (오전장 분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말. 오후장 흐름은 단정하지 않고 조심스럽게)
 
-📊 지수
-• 코스피, 코스닥 (현재가, 등락률), 원/달러
+📊 오전장 지수
+• 코스피, 코스닥 (12:30 현재가, 등락률), 원/달러
+• 오전 수급: 개인/외국인/기관 (DATA investor_flows_intraday 가 있을 때만, '장중 잠정'이라고 밝힌다)
 
-🔥 강세 종목 (5개 이내)
+📰 오전장을 움직인 재료 (2개 이내, 뉴스·공시 근거 있는 것만, 언론사 표기)
+
+🔥 오전 강세 종목 (5개 이내)
 • 상승률 상위 중 뉴스·공시로 이유가 확인되는 종목만. 종목명 등락률 - 이유 (언론사)
 
-🧊 약세 종목 (3개 이내)
+🧊 오전 약세 종목 (3개 이내)
 • 같은 기준
 
 🏢 대형주 흐름
@@ -81,8 +84,10 @@ FORMATS = {
 🎙 전문가 시각 (DATA expert_views 가 비었으면 이 섹션 생략, 최대 3명)
 • 증권사 이름: 발언 요약 (언론사)
 
+👀 오후장 체크포인트 (DATA 근거 있는 것만, 2개 이내)
+
 🐱 경분이 한마디: (1~2문장, 규칙 9)
-※ 장 초반 수치는 빠르게 바뀔 수 있다는 점을 첫 인사나 한마디에 자연스럽게 넣는다.""",
+※ 장중 수치는 계속 바뀐다는 점을 첫 인사나 오전 수급 줄에 자연스럽게 넣는다.""",
     "closing": """[장 마감 시황 형식]
 🔔 {date}({weekday}) 경분이 마감시황
 {mood_emoji} (분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말)
@@ -230,7 +235,7 @@ class TemplateWriter:
 
     def write(self, snap: dict, mood: str) -> str:
         m = MOODS[mood]
-        title = {"morning": "☀️ {d} 경분이 아침 브리핑", "opening": "⏰ {d} 장초반 브리핑 (09:10 기준)",
+        title = {"morning": "☀️ {d} 경분이 아침 브리핑", "midday": "🕧 {d} 경분이 오전 시황 (12:30 기준)",
                  "closing": "🔔 {d} 경분이 마감시황",
                  "weekly": "🗓 {d} 경분이 주간 브리핑"}[snap["kind"]].format(
             d=_date_str(snap) + (f"({snap['weekday']})" if snap.get("weekday") else ""))
@@ -256,6 +261,9 @@ class TemplateWriter:
                 lines.append("")
         if snap.get("fx"):
             lines += [f"💱 {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap["fx"]] + [""]
+        for code, f in (snap.get("investor_flows_intraday") or {}).items():
+            lines.append(f"💰 {code} 오전 수급(억원, 장중 잠정) 개인 {_fmt_num(f.get('개인(억원)'), 0)} / "
+                         f"외국인 {_fmt_num(f.get('외국인(억원)'), 0)} / 기관 {_fmt_num(f.get('기관(억원)'), 0)}")
         for code, f in (snap.get("investor_flows") or {}).items():
             lines.append(f"💰 {code} 수급(억원) 개인 {_fmt_num(f.get('개인(억원)'), 0)} / "
                          f"외국인 {_fmt_num(f.get('외국인(억원)'), 0)} / 기관 {_fmt_num(f.get('기관(억원)'), 0)}")

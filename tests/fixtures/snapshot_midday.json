@@ -1,7 +1,7 @@
 {
  "_note": "※ 테스트용 가짜 예시 데이터 (실제 시세 아님)",
- "kind": "opening",
- "as_of": "2026-12-07 09:10 KST",
+ "kind": "midday",
+ "as_of": "2026-12-07 12:30 KST",
  "weekday": "월",
  "kr_indexes": [
   {
@@ -106,5 +106,13 @@
   }
  ],
  "disclosures": [],
- "errors": []
+ "errors": [],
+ "investor_flows_intraday": {
+  "KOSPI": {
+   "date": "20261207",
+   "개인(억원)": -1200.0,
+   "외국인(억원)": 900.0,
+   "기관(억원)": 250.0
+  }
+ }
 }

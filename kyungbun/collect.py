@@ -141,13 +141,17 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["disclosures"] = _dart(settings, errors, (now - timedelta(days=1)).date(), now.date())
         snap["today_events"] = events.on(now.date())
         snap["expert_views"] = _experts(settings, kind, errors, now, max_age_hours=16)
-    elif kind == "opening":
+    elif kind == "midday":
         snap["kr_indexes"] = _kr_indexes(errors)
+        today = now.strftime("%Y%m%d")
+        # 장중 수급은 오늘 날짜 데이터일 때만 (전일 수치가 섞이지 않게)
+        snap["investor_flows_intraday"] = {code: f for code, f in _flows(errors).items()
+                                           if str(f.get("date") or "").replace("-", "")[:8] == today}
         fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
         errors += errs
         snap["fx"] = fx
         snap["rankings"] = _rankings(errors, size=15)
-        snap["news"], errs = news.collect(nq, max_news, max_age_hours=6)
+        snap["news"], errs = news.collect(nq, max_news, max_age_hours=5)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
         snap["expert_views"] = _experts(settings, kind, errors, now, max_age_hours=6)

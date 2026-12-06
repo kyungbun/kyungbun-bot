@@ -43,11 +43,11 @@ def test_mood():
     assert pick_mood(s) == "down"
     s["kr_indexes"][0]["change_pct"] = 0.1
     assert pick_mood(s) == "flat"
-    assert pick_mood({"kind": "opening", "kr_indexes": []}) == "flat"
+    assert pick_mood({"kind": "midday", "kr_indexes": []}) == "flat"
 
 
 # ---------- 작성 ----------
-@pytest.mark.parametrize("kind", ["morning", "opening", "closing"])
+@pytest.mark.parametrize("kind", ["morning", "midday", "closing"])
 def test_template_writer(kind):
     text = TemplateWriter().write(snap(kind), "up")
     assert text.endswith(DISCLAIMER)
@@ -56,10 +56,10 @@ def test_template_writer(kind):
 
 
 def test_prompt_contains_data_and_excludes_errors():
-    s = snap("opening")
+    s = snap("midday")
     s["errors"] = ["naver up KOSDAQ: Timeout"]
     p = build_user_prompt(s, "up")
-    assert "SK하이닉스" in p and "09:10" in p
+    assert "SK하이닉스" in p and "12:30" in p
     assert "Timeout" not in p
 
 
@@ -151,3 +151,20 @@ def test_finalize_removes_unknown_reason_lines_and_links():
     assert "삼성전자" in out and "한진칼" not in out and "엑스게이트" not in out
     assert "(standingout.kr)" in out and "http" not in out and "](" not in out
     assert "• 참고" in out
+
+
+def test_midday_collect_keeps_only_today_flows(monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from kyungbun import collect
+    from tests.test_bot_flow import make_settings
+    monkeypatch.setattr(naver, "index_basic", lambda c: {"code": c, "name": c, "price": 1.0, "change_pct": 0.5})
+    monkeypatch.setattr(naver, "index_trend", lambda c: {"date": "20261207" if c == "KOSPI" else "20261204",
+                                                        "개인(억원)": -1.0, "외국인(억원)": 2.0, "기관(억원)": 3.0})
+    monkeypatch.setattr(naver, "ranking", lambda *a: [])
+    monkeypatch.setattr(yahoo, "quotes", lambda syms: ([], []))
+    monkeypatch.setattr(news, "collect", lambda *a, **k: ([], []))
+    s = collect.build_snapshot("midday", make_settings(), datetime(2026, 12, 7, 12, 30, tzinfo=ZoneInfo("Asia/Seoul")))
+    assert list(s["investor_flows_intraday"]) == ["KOSPI"]       # 코스닥은 전일(12/4) 수치라 제외
+    text = TemplateWriter().write(s, "up")
+    assert "🕧 12/7(월) 경분이 오전 시황 (12:30 기준)" in text and "오전 수급(억원, 장중 잠정)" in text

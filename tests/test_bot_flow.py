@@ -40,7 +40,7 @@ class FakeJobQueue:
 
 def make_settings():
     sched = BriefingSchedule(time(7, 40), time(8, 30), False)
-    return Settings(tz=ZoneInfo("Asia/Seoul"), briefings={k: sched for k in ("morning", "opening", "closing", "weekly")},
+    return Settings(tz=ZoneInfo("Asia/Seoul"), briefings={k: sched for k in ("morning", "midday", "closing", "weekly")},
                     alerts={}, mood_threshold_pct=0.3, claude_model="x", claude_effort="medium", news={}, dart={},
                     extra_holidays=[], telegram_token="t", admin_chat_id=ADMIN, channel_kr=CHANNEL)
 
@@ -129,4 +129,16 @@ def test_writer_failure_falls_back_to_numbers(setup):
 def test_build_app_schedules_jobs():
     app = botmod.BriefingBot(make_settings()).build()
     names = sorted(j.name for j in app.job_queue.jobs())
-    assert names == ["alerts", "closing", "morning", "opening", "weekly"]
+    assert names == ["alerts", "closing", "midday", "morning", "weekly"]
+
+
+def test_old_kind_drafts_are_expired_on_start(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+    from kyungbun.review import EXPIRED, DraftStore
+    b = botmod.BriefingBot(make_settings())
+    b.store = DraftStore(tmp_path / "d.json")
+    old = b.store.new("opening", "예전 초안", "up", "2026-12-07T09:10:00+09:00", "2099-01-01T00:00:00+09:00")
+    app = SimpleNamespace(job_queue=FakeJobQueue(), bot=FakeBot())
+    asyncio.run(b._post_init(app))
+    assert b.store.get(old.id).status == EXPIRED
