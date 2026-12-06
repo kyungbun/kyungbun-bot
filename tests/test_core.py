@@ -138,3 +138,16 @@ def test_news_parse_strips_source():
     </item></channel></rss>"""
     rows = news.parse_feed(rss)
     assert rows[0]["title"] == "코스피 상승" and rows[0]["source"] == "한국경제"
+
+
+def test_finalize_removes_unknown_reason_lines_and_links():
+    draft = ("🔥 오늘의 특징주\n"
+             "• 삼성전자 -5.02% - 챗GPT 쇼크 보도 (파이낸셜뉴스)\n"
+             "• 한진칼 -17.42% - 뚜렷한 재료 확인 안 됨. 거래대금 1,704억원\n"
+             "• 엑스게이트 +22.44% - 이유 불명\n"
+             "• 코스피 주간 +6.63% ([www.standingout.kr](https://www.standingout.kr))\n"
+             "• 참고 https://example.com/a")
+    out = finalize(draft)
+    assert "삼성전자" in out and "한진칼" not in out and "엑스게이트" not in out
+    assert "(standingout.kr)" in out and "http" not in out and "](" not in out
+    assert "• 참고" in out

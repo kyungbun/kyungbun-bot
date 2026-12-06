@@ -22,6 +22,7 @@ def parse_feed(content: bytes, max_age_hours: float = 18) -> list[dict]:
         source = (e.get("source") or {}).get("title", "")
         if source and title.endswith(f" - {source}"):
             title = title[: -len(f" - {source}")].strip()
+        source = source.removeprefix("www.")
         published = e.get("published_parsed")
         ts = calendar.timegm(published) if published else None
         if ts and now - ts > max_age_hours * 3600:
