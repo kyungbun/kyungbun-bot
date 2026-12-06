@@ -103,6 +103,11 @@ nano .env
 `TELEGRAM_BOT_TOKEN`, `CHANNEL_KR`, `ANTHROPIC_API_KEY`, `DART_API_KEY` 를 채웁니다.
 `ADMIN_CHAT_ID` 는 아래 5번에서 알아냅니다.
 
+nano 가 불편하면 키 입력 도우미를 쓰세요 (입력값이 화면·기록에 남지 않음):
+```bash
+.venv/bin/python -m kyungbun setkey
+```
+
 ### 5. 내 텔레그램 ID 알아내기
 ```bash
 .venv/bin/python -m kyungbun run

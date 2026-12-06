@@ -114,11 +114,17 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run", help="봇 실행")
     sub.add_parser("check", help="설정·데이터 출처 점검")
+    sub.add_parser("setkey", help=".env 의 키 바꾸기 (nano 없이)")
     pv = sub.add_parser("preview", help="초안 미리보기 (발송 안 함)")
     pv.add_argument("kind", choices=KINDS)
     pv.add_argument("--offline", action="store_true", help="예시 데이터 사용")
     pv.add_argument("--no-ai", action="store_true", help="AI 없이 숫자만")
     args = p.parse_args(argv)
+
+    if args.cmd == "setkey":
+        from .setkey import main as setkey_main
+        setkey_main()
+        return
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
