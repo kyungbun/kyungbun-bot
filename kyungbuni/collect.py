@@ -10,7 +10,9 @@ from pathlib import Path
 
 from . import events
 from .config import DATA_DIR, Settings
-from .sources import dart, naver, news, yahoo
+from zoneinfo import ZoneInfo
+
+from .sources import cnn, dart, naver, news, yahoo
 
 KR_INDEXES = ["KOSPI", "KOSDAQ"]
 
@@ -59,6 +61,27 @@ def _dart(settings: Settings, errors, start, end):
                 d.get("corp_cls", ["Y", "K"]), d.get("keywords", []), d.get("max_items", 10)) or []
 
 
+def _us_last_session(errors) -> dict:
+    """가장 최근 미국장(일요일에 실행하면 금요일) 지수·업종·빅테크·공포탐욕 지수."""
+    out: dict = {}
+    idx, errs = yahoo.quotes(yahoo.US_INDEX_SYMBOLS)
+    errors += errs
+    out["indexes"] = idx
+    ts = next((r.get("market_time") for r in idx if r.get("market_time")), None)
+    if ts:
+        d = datetime.fromtimestamp(ts, ZoneInfo("America/New_York")).date()
+        out["session_date"] = f"{d.month}/{d.day}({'월화수목금토일'[d.weekday()]})"
+    sectors, errs = yahoo.quotes(yahoo.SECTOR_SYMBOLS)
+    errors += errs
+    out["sectors"] = sorted([r for r in sectors if r.get("change_pct") is not None],
+                            key=lambda r: r["change_pct"], reverse=True)
+    big, errs = yahoo.quotes(yahoo.BIGTECH_SYMBOLS)
+    errors += errs
+    out["bigtech"] = big
+    out["fear_greed"] = _try(errors, "cnn fear&greed", cnn.fear_greed)
+    return out
+
+
 def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -> dict:
     now = now or datetime.now(settings.tz)
     errors: list[str] = []
@@ -96,6 +119,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
     elif kind == "weekly":
+        snap["us_last_session"] = _us_last_session(errors)
         rows, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS)
         errors += errs
         snap["last_week"] = rows

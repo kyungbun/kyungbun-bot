@@ -42,6 +42,28 @@ def quote(symbol: str) -> dict:
     return parse_chart(data)
 
 
+# 일요일 브리핑 '금요일 미국장'에 쓰는 종목
+US_INDEX_SYMBOLS = [
+    ("^GSPC", "S&P500"),
+    ("^IXIC", "나스닥"),
+    ("^DJI", "다우"),
+    ("^RUT", "러셀2000(중소형주)"),
+    ("^SOX", "필라델피아 반도체"),
+    ("^VIX", "VIX(변동성 지수)"),
+    ("^TNX", "미국 10년물 금리(%)"),
+    ("DX-Y.NYB", "달러 인덱스"),
+]
+# S&P500 11개 업종 대표 ETF
+SECTOR_SYMBOLS = [
+    ("XLK", "기술"), ("XLC", "커뮤니케이션"), ("XLY", "임의소비재"), ("XLP", "필수소비재"),
+    ("XLF", "금융"), ("XLV", "헬스케어"), ("XLI", "산업재"), ("XLE", "에너지"),
+    ("XLB", "소재"), ("XLU", "유틸리티"), ("XLRE", "부동산"),
+]
+BIGTECH_SYMBOLS = [
+    ("NVDA", "엔비디아"), ("AAPL", "애플"), ("MSFT", "마이크로소프트"), ("GOOGL", "알파벳"),
+    ("AMZN", "아마존"), ("META", "메타"), ("AVGO", "브로드컴"), ("TSLA", "테슬라"),
+]
+
 # 주간 브리핑 '지난주 성적표'에 쓰는 종목
 WEEKLY_SYMBOLS = [
     ("^KS11", "코스피"),

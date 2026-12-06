@@ -1,4 +1,4 @@
-"""주간 일정 브리핑과 일정 관리(/event) 테스트."""
+"""일요일 주간 브리핑과 일정 관리(/event) 테스트."""
 import asyncio
 import json
 from datetime import date, datetime
@@ -128,3 +128,51 @@ def test_event_commands(monkeypatch, tmp_path):
     n = len(fbot.sent)
     asyncio.run(b.cmd_event(stranger, SimpleNamespace(args=["12-10", "해킹"])))
     assert len(fbot.sent) == n and events.on(date(2026, 12, 10), f) == []
+
+
+# ---------- 금요일 미국장 ----------
+def test_cnn_fear_greed_parse():
+    from kyungbuni.sources import cnn
+    r = cnn.parse_fear_greed({"fear_and_greed": {"score": 39.8285, "rating": "fear", "previous_close": 47.114,
+                                                 "previous_1_week": 29.457, "timestamp": "2026-12-04T23:59:54+00:00"}})
+    assert r["score"] == 39.8 and r["rating_kr"] == "공포" and r["previous_1_week"] == 29.5
+    with pytest.raises(ValueError):
+        cnn.parse_fear_greed({"fear_and_greed": {"score": None}})
+
+
+def test_weekly_template_us_section():
+    text = TemplateWriter().write(weekly_snap(), "up")
+    assert "🇺🇸 금요일 미국장 12/4(금)" in text
+    assert "공포·탐욕 지수 39.8 (공포) · 전일 47.1 · 1주 전 29.5" in text
+    up = text.split("🔥 오른 업종")[1].split("🧊 내린 업종")[0]
+    down = text.split("🧊 내린 업종")[1].split("🏢 빅테크")[0]
+    assert "기술(XLK)" in up and "에너지(XLE)" not in up
+    assert down.strip().startswith("• 에너지(XLE)") and "유틸리티(XLU)" in down
+    assert "엔비디아 🔺+2.30%" in text and text.index("🇺🇸") < text.index("📊 지난주 성적표") < text.index("📅")
+    assert len(text) <= 3800
+
+
+def test_weekly_template_without_us_data():
+    s = weekly_snap()
+    s["us_last_session"] = {"indexes": [], "sectors": [], "bigtech": [], "fear_greed": None}
+    text = TemplateWriter().write(s, "flat")
+    assert "금요일 미국장" not in text and "공포·탐욕" not in text and "지난주 성적표" in text
+
+
+def test_us_last_session_collect(monkeypatch):
+    from kyungbuni import collect
+    from kyungbuni.sources import cnn
+    calls = {}
+
+    def fake_quotes(symbols):
+        calls[symbols[0][0]] = True
+        return [{"symbol": s, "name": n, "price": 1.0, "change_pct": i - 3.0, "market_time": 1796418000}
+                for i, (s, n) in enumerate(symbols)], []
+
+    monkeypatch.setattr(yahoo, "quotes", fake_quotes)
+    monkeypatch.setattr(cnn, "fear_greed", lambda: (_ for _ in ()).throw(RuntimeError("down")))
+    errors = []
+    us = collect._us_last_session(errors)
+    assert us["session_date"] == "12/4(금)"                       # 뉴욕 시간 기준 금요일
+    assert us["sectors"][0]["symbol"] == "XLRE"                  # 등락률 높은 순 정렬
+    assert us["fear_greed"] is None and any("fear" in e for e in errors)  # 한 곳 실패해도 계속

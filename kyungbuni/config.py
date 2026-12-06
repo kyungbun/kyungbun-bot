@@ -15,7 +15,7 @@ ASSETS_DIR = ROOT / "assets"
 
 KINDS = ("morning", "opening", "closing", "weekly")
 KIND_LABEL = {"morning": "아침 브리핑", "opening": "장초반 브리핑", "closing": "마감시황",
-              "weekly": "주간 일정 브리핑"}
+              "weekly": "일요일 주간 브리핑"}
 DEFAULT_TIMES = {"morning": ("07:40", "08:30"), "opening": ("09:10", "09:40"),
                  "closing": ("16:00", "17:30"), "weekly": ("21:00", "22:30")}
 

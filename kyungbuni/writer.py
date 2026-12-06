@@ -88,20 +88,32 @@ FORMATS = {
 👀 내일 체크포인트 (DATA 뉴스 근거 있는 것만, 2개 이내)
 
 🐱 경분이 한마디: (한 줄, '~다옹')""",
-    "weekly": """[일요일 밤 주간 일정 브리핑 형식]
+    "weekly": """[일요일 밤 주간 브리핑 형식]
 🗓 {date}({weekday}) 경분이 주간 브리핑
-{mood_emoji} (지난주를 돌아보는 인사 한 줄, '~다옹')
+{mood_emoji} (한 주를 돌아보는 인사 한 줄, '~다옹')
+
+🇺🇸 금요일 미국장 ({{us_last_session.session_date}})
+• S&P500, 나스닥, 다우, 러셀2000, 필라델피아 반도체 종가와 등락률 한 줄씩
+• VIX, 미국 10년물 금리, 달러 인덱스
+• 공포·탐욕 지수: 점수(등급) - 전일·1주 전과 비교 (fear_greed 가 없으면 이 줄 생략)
+• 미국장을 움직인 이슈 1~2개 (뉴스 근거 있을 때만, 언론사 표기)
+
+🔥 오른 업종 / 🧊 내린 업종
+• sectors 는 등락률 순으로 정렬되어 있다. 상위 3개, 하위 3개를 '기술(XLK) +1.23%' 처럼
+
+🏢 빅테크
+• bigtech 8개를 한두 줄로 압축: '엔비디아 +1.2% · 애플 -0.3% · ...'
 
 📊 지난주 성적표 (최근 5거래일, 비트코인은 7일)
-• 코스피, 코스닥, S&P500, 나스닥, 필라델피아 반도체, 원/달러, 비트코인 주간 등락률 한 줄씩
+• 코스피, 코스닥, S&P500, 나스닥, 필라델피아 반도체, 원/달러, 비트코인 주간 등락률
 
 📅 다음 주 주요 일정 (next_week_range)
 • next_week_events 를 요일별로 그대로 정리: '12/8(월) 22:30 미국 CPI 발표'
 • next_week_events 가 비었으면 '등록된 일정이 없다옹'이라고 쓰고, 기사에서 일정을 지어내지 않는다
 
-📰 이번 주 읽어볼 전망 기사 (3개 이내, 제목 그대로 + 언론사)
+📰 읽어볼 기사 (3개 이내, 제목 그대로 + 언론사)
 
-👀 경분이가 주목하는 포인트 (2개 이내, 위 일정·기사 근거만)
+👀 다음 주 경분이가 주목하는 포인트 (2개 이내, 위 데이터·일정·기사 근거만)
 
 🐱 경분이 한마디: (한 줄, '~다옹')""",
 }
@@ -222,8 +234,28 @@ class TemplateWriter:
     @staticmethod
     def _weekly(snap: dict) -> list[str]:
         lines = []
+        us = snap.get("us_last_session") or {}
+        if us.get("indexes"):
+            lines.append(f"🇺🇸 금요일 미국장 {us.get('session_date', '')}".rstrip())
+            lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in us["indexes"]]
+        fg = us.get("fear_greed")
+        if fg:
+            prev = [f"{label} {fg[k]}" for k, label in (("previous_close", "전일"), ("previous_1_week", "1주 전"))
+                    if fg.get(k) is not None]
+            lines.append(f"• 공포·탐욕 지수 {fg['score']} ({fg['rating_kr']})" + (f" · {' · '.join(prev)}" if prev else ""))
+        sectors = us.get("sectors") or []
+        if sectors:
+            fmt = lambda r: f"• {r['name']}({r['symbol']}) {_fmt_pct(r['change_pct'])}"  # noqa: E731
+            lines.append("\n🔥 오른 업종")
+            lines += [fmt(r) for r in sectors[:3]]
+            lines.append("\n🧊 내린 업종")
+            lines += [fmt(r) for r in sectors[-3:][::-1]]
+        if us.get("bigtech"):
+            lines.append("\n🏢 빅테크")
+            items = [f"{r['name']} {_fmt_pct(r['change_pct'])}" for r in us["bigtech"]]
+            lines += ["• " + " · ".join(items[i:i + 4]) for i in range(0, len(items), 4)]
         if snap.get("last_week"):
-            lines.append("📊 지난주 성적표")
+            lines.append("\n📊 지난주 성적표")
             lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap["last_week"]]
         lines.append("\n📅 다음 주 주요 일정")
         if snap.get("next_week_events"):
@@ -233,7 +265,7 @@ class TemplateWriter:
         else:
             lines.append("• 등록된 일정이 없다옹")
         if snap.get("news"):
-            lines.append("\n📰 읽어볼 주간 전망 기사")
+            lines.append("\n📰 읽어볼 기사")
             lines += [f"• {n['title']} ({n['source']})" for n in snap["news"][:3]]
         lines.append("\n🐱 다음 주도 경분이가 매일 아침 챙겨줄게다옹!")
         return lines

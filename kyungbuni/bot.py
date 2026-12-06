@@ -27,7 +27,7 @@ HELP = """🐱 경분이 비서 사용법
 /run morning  — 아침 브리핑 지금 만들기
 /run opening  — 장초반 브리핑 지금 만들기
 /run closing  — 마감시황 지금 만들기
-/run weekly   — 주간 일정 브리핑 지금 만들기
+/run weekly   — 일요일 주간 브리핑(금요일 미국장 + 다음 주 일정) 지금 만들기
 /status       — 오늘 일정과 검수 대기 초안
 /pause        — 자동 일정 잠시 멈춤 (휴가 등)
 /resume       — 자동 일정 다시 시작
