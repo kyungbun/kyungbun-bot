@@ -1,0 +1,79 @@
+"""전문가 시각 (네이버 뉴스 검색 API) 테스트. 응답 형식 예시 기준이며 실제 기사가 아닙니다."""
+import json
+from pathlib import Path
+
+from kyungbun.sources import experts
+from kyungbun.writer import TemplateWriter, build_user_prompt
+
+FIX = Path(__file__).parent / "fixtures"
+
+SAMPLE = {"items": [
+    {"title": "코스피, 美 반도체 강세에 상승 출발…&quot;메모리 우려 과도&quot;",
+     "originallink": "https://www.hankyung.com/article/1", "link": "https://n.news.naver.com/1",
+     "description": "<b>한지영</b> 키움증권 연구원은 &quot;메모리 업황 둔화 우려는 과도하다&quot;고 말했다.",
+     "pubDate": "Mon, 07 Dec 2026 07:10:00 +0900"},
+    {"title": "증시 전망", "originallink": "https://www.mk.co.kr/news/2", "link": "",
+     "description": "삼성증권 김예시 수석연구원은 FOMC 전까지 관망세가 이어질 것으로 봤다.",
+     "pubDate": "Mon, 07 Dec 2026 06:50:00 +0900"},
+    {"title": "옛 기사", "originallink": "https://www.edaily.co.kr/3", "link": "",
+     "description": "한지영 키움증권 연구원은 이전 전망을 내놨다.",
+     "pubDate": "Mon, 07 Dec 2026 06:00:00 +0900"},
+    {"title": "전문가 없는 기사", "originallink": "https://www.news1.kr/4", "link": "",
+     "description": "이날 코스피는 1% 올랐다. 국내 증권 연구원들은 대체로 낙관했다.",
+     "pubDate": "Mon, 07 Dec 2026 07:00:00 +0900"},
+]}
+NOW = 1796595000  # 2026-12-07 07:50 KST
+
+
+def test_find_expert_both_orders():
+    assert experts.find_expert("한지영 키움증권 연구원은 말했다") == {"name": "한지영", "firm": "키움증권", "title": "연구원"}
+    assert experts.find_expert("키움증권 한지영 연구원은") == {"name": "한지영", "firm": "키움증권", "title": "연구원"}
+    assert experts.find_expert("김예시 NH투자증권 리서치센터장은")["firm"] == "NH투자증권"
+    assert experts.find_expert("국내 증권 연구원들은 낙관했다") is None
+
+
+def test_parse_items_and_press():
+    rows = experts.parse_items(SAMPLE)
+    assert [r["name"] for r in rows] == ["한지영", "김예시", "한지영"]
+    first = rows[0]
+    assert first["source"] == "한국경제" and "<b>" not in first["summary"] and '"메모리' in first["summary"]
+    assert experts.press_name("https://m.mk.co.kr/x") == "매일경제"
+    assert experts.press_name("https://unknown-news.kr/a") == "unknown-news.kr"
+
+
+def test_collect_dedupes_and_limits(monkeypatch):
+    monkeypatch.setattr(experts, "search", lambda q, i, s, display=30: SAMPLE)
+    rows, errors = experts.collect(["a", "b"], "id", "secret", NOW, max_age_hours=16, max_items=4)
+    assert [r["name"] for r in rows] == ["한지영", "김예시"] and errors == []   # 한 사람당 최신 1건
+    assert rows[0]["headline"].startswith("코스피, 美 반도체")
+    rows, _ = experts.collect(["a"], "id", "secret", NOW, max_age_hours=1, max_items=4)
+    assert [r["name"] for r in rows] == ["한지영", "김예시"]                    # 06:00 기사는 1시간 넘어 제외
+
+
+def test_collect_reports_errors(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("401")
+    monkeypatch.setattr(experts, "search", boom)
+    rows, errors = experts.collect(["a"], "id", "secret", NOW)
+    assert rows == [] and "401" in errors[0]
+
+
+def _morning_with_experts():
+    s = json.loads((FIX / "snapshot_morning.json").read_text(encoding="utf-8"))
+    s["expert_views"] = experts.parse_items(SAMPLE)[:2]
+    return s
+
+
+def test_template_and_prompt_include_experts():
+    s = _morning_with_experts()
+    text = TemplateWriter().write(s, "up")
+    assert "🎙 전문가 시각" in text and "• 키움증권 한지영: 코스피, 美 반도체" in text and "(한국경제)" in text
+    p = build_user_prompt(s, "up")
+    assert "expert_views" in p and "한지영" in p and "요약문에 없는 의견" not in p  # 규칙은 시스템 프롬프트에
+
+
+def test_no_keys_no_section():
+    from kyungbun.collect import _experts
+    from tests.test_bot_flow import make_settings
+    errors = []
+    assert _experts(make_settings(), "morning", errors, None, 16) == [] and errors == []

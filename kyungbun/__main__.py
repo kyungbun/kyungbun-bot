@@ -32,7 +32,7 @@ def cmd_preview(settings, kind: str, offline: bool, no_ai: bool):
 
 
 def cmd_check(settings):
-    from .sources import dart, naver, news, yahoo
+    from .sources import dart, experts, naver, news, yahoo
 
     ok = True
 
@@ -47,6 +47,7 @@ def cmd_check(settings):
     line("CHANNEL_KR", settings.channel_kr)
     line("ANTHROPIC_API_KEY", settings.anthropic_api_key)
     print(f"{'✅' if settings.dart_api_key else '➖'} DART_API_KEY (선택)")
+    print(f"{'✅' if settings.naver_client_id and settings.naver_client_secret else '➖'} NAVER_CLIENT_ID/SECRET (선택, 전문가 시각)")
 
     print("\n[데이터 출처]")
     checks = [
@@ -61,6 +62,10 @@ def cmd_check(settings):
     if settings.dart_api_key:
         checks.append(("DART 공시", lambda: dart.disclosures(settings.dart_api_key, date.today(), date.today(),
                                                              ["Y"], [], 3)))
+    if settings.naver_client_id and settings.naver_client_secret:
+        checks.append(("네이버 검색: 전문가 발언 기사", lambda: [
+            f"{r['firm']} {r['name']}: {r['headline']}" for r in experts.parse_items(
+                experts.search("증시 전망 연구원", settings.naver_client_id, settings.naver_client_secret))[:3]]))
     for label, fn in checks:
         try:
             result = fn()

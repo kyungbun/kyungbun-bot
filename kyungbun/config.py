@@ -48,6 +48,8 @@ class Settings:
     channel_kr: str = ""
     anthropic_api_key: str = ""
     dart_api_key: str = ""
+    naver_client_id: str = ""
+    naver_client_secret: str = ""
     raw: dict = field(default_factory=dict)
 
 
@@ -81,5 +83,7 @@ def load_settings(config_path: Path | None = None) -> Settings:
         channel_kr=os.getenv("CHANNEL_KR", "").strip(),
         anthropic_api_key=os.getenv("ANTHROPIC_API_KEY", "").strip(),
         dart_api_key=os.getenv("DART_API_KEY", "").strip(),
+        naver_client_id=os.getenv("NAVER_CLIENT_ID", "").strip(),
+        naver_client_secret=os.getenv("NAVER_CLIENT_SECRET", "").strip(),
         raw=cfg,
     )

@@ -12,7 +12,7 @@ from . import events
 from .config import DATA_DIR, Settings
 from zoneinfo import ZoneInfo
 
-from .sources import cnn, dart, naver, news, yahoo
+from .sources import cnn, dart, experts, naver, news, yahoo
 
 KR_INDEXES = ["KOSPI", "KOSDAQ"]
 
@@ -61,6 +61,17 @@ def _dart(settings: Settings, errors, start, end):
                 d.get("corp_cls", ["Y", "K"]), d.get("keywords", []), d.get("max_items", 10)) or []
 
 
+def _experts(settings: Settings, kind: str, errors, now: datetime, max_age_hours: float) -> list[dict]:
+    if not (settings.naver_client_id and settings.naver_client_secret):
+        return []
+    cfg = settings.raw.get("experts", {}) or {}
+    queries = list(cfg.get("watch", [])) + list(cfg.get(kind, []))
+    rows, errs = experts.collect(queries, settings.naver_client_id, settings.naver_client_secret,
+                                 now.timestamp(), max_age_hours, int(cfg.get("max_items", 4)))
+    errors += errs
+    return rows
+
+
 def _us_last_session(errors) -> dict:
     """가장 최근 미국장(일요일에 실행하면 금요일) 지수·업종·빅테크·공포탐욕 지수."""
     out: dict = {}
@@ -99,6 +110,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         errors += errs
         snap["disclosures"] = _dart(settings, errors, (now - timedelta(days=1)).date(), now.date())
         snap["today_events"] = events.on(now.date())
+        snap["expert_views"] = _experts(settings, kind, errors, now, max_age_hours=16)
     elif kind == "opening":
         snap["kr_indexes"] = _kr_indexes(errors)
         fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
@@ -108,6 +120,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=6)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
+        snap["expert_views"] = _experts(settings, kind, errors, now, max_age_hours=6)
     elif kind == "closing":
         snap["kr_indexes"] = _kr_indexes(errors)
         snap["investor_flows"] = _flows(errors)
