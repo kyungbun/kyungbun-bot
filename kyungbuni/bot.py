@@ -270,11 +270,15 @@ class BriefingBot:
 
     async def cmd_run(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not self._is_admin(update):
+            await update.message.reply_text(
+                f"관리자만 쓸 수 있는 명령이다옹. 내 ID {update.effective_user.id} 가 "
+                f"서버 .env 의 ADMIN_CHAT_ID 와 같은지 확인해주세요.")
             return
         kind = (context.args or [""])[0]
         if kind not in KINDS:
             await update.message.reply_text("사용법: /run morning | opening | closing | weekly")
             return
+        await update.message.reply_text(f"🐱 {KIND_LABEL[kind]} 만드는 중이다옹… (1~2분)")
         try:
             await self.produce(kind, context.bot, context.job_queue, manual=True)
         except Exception as e:  # noqa: BLE001
