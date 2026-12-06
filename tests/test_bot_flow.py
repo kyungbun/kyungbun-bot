@@ -40,7 +40,7 @@ class FakeJobQueue:
 
 def make_settings():
     sched = BriefingSchedule(time(7, 40), time(8, 30), False)
-    return Settings(tz=ZoneInfo("Asia/Seoul"), briefings={k: sched for k in ("morning", "opening", "closing")},
+    return Settings(tz=ZoneInfo("Asia/Seoul"), briefings={k: sched for k in ("morning", "opening", "closing", "weekly")},
                     alerts={}, mood_threshold_pct=0.3, claude_model="x", claude_effort="medium", news={}, dart={},
                     extra_holidays=[], telegram_token="t", admin_chat_id=ADMIN, channel_kr=CHANNEL)
 
@@ -129,4 +129,4 @@ def test_writer_failure_falls_back_to_numbers(setup):
 def test_build_app_schedules_jobs():
     app = botmod.BriefingBot(make_settings()).build()
     names = sorted(j.name for j in app.job_queue.jobs())
-    assert names == ["alerts", "closing", "morning", "opening"]
+    assert names == ["alerts", "closing", "morning", "opening", "weekly"]

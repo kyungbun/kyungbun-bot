@@ -11,7 +11,7 @@ import re
 
 import anthropic
 
-from .mood import MOODS
+from .mood import MOODS, WEEKLY_LINES
 
 log = logging.getLogger(__name__)
 
@@ -86,6 +86,22 @@ FORMATS = {
 📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
 
 👀 내일 체크포인트 (DATA 뉴스 근거 있는 것만, 2개 이내)
+
+🐱 경분이 한마디: (한 줄, '~다옹')""",
+    "weekly": """[일요일 밤 주간 일정 브리핑 형식]
+🗓 {date}({weekday}) 경분이 주간 브리핑
+{mood_emoji} (지난주를 돌아보는 인사 한 줄, '~다옹')
+
+📊 지난주 성적표 (최근 5거래일, 비트코인은 7일)
+• 코스피, 코스닥, S&P500, 나스닥, 필라델피아 반도체, 원/달러, 비트코인 주간 등락률 한 줄씩
+
+📅 다음 주 주요 일정 (next_week_range)
+• next_week_events 를 요일별로 그대로 정리: '12/8(월) 22:30 미국 CPI 발표'
+• next_week_events 가 비었으면 '등록된 일정이 없다옹'이라고 쓰고, 기사에서 일정을 지어내지 않는다
+
+📰 이번 주 읽어볼 전망 기사 (3개 이내, 제목 그대로 + 언론사)
+
+👀 경분이가 주목하는 포인트 (2개 이내, 위 일정·기사 근거만)
 
 🐱 경분이 한마디: (한 줄, '~다옹')""",
 }
@@ -170,8 +186,10 @@ class TemplateWriter:
     def write(self, snap: dict, mood: str) -> str:
         m = MOODS[mood]
         title = {"morning": "☀️ {d} 경분이 아침 브리핑", "opening": "⏰ {d} 장초반 브리핑 (09:10 기준)",
-                 "closing": "🔔 {d} 경분이 마감시황"}[snap["kind"]].format(d=_date_str(snap))
-        lines = [title, f"{m['emoji']} {m['line']}", ""]
+                 "closing": "🔔 {d} 경분이 마감시황",
+                 "weekly": "🗓 {d} 경분이 주간 브리핑"}[snap["kind"]].format(d=_date_str(snap))
+        greeting = WEEKLY_LINES[mood] if snap["kind"] == "weekly" else m["line"]
+        lines = [title, f"{m['emoji']} {greeting}", ""]
         if snap.get("global_markets"):
             lines.append("🌎 해외 시장")
             lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap["global_markets"]]
@@ -197,7 +215,28 @@ class TemplateWriter:
         if snap.get("today_events"):
             lines.append("\n📅 오늘 일정")
             lines += [f"• {e}" for e in snap["today_events"]]
+        if snap["kind"] == "weekly":
+            lines += self._weekly(snap)
         return finalize("\n".join(lines))
+
+    @staticmethod
+    def _weekly(snap: dict) -> list[str]:
+        lines = []
+        if snap.get("last_week"):
+            lines.append("📊 지난주 성적표")
+            lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap["last_week"]]
+        lines.append("\n📅 다음 주 주요 일정")
+        if snap.get("next_week_events"):
+            for day in snap["next_week_events"]:
+                _, mm, dd = day["date"].split("-")
+                lines += [f"• {int(mm)}/{int(dd)}({day['weekday']}) {item}" for item in day["items"]]
+        else:
+            lines.append("• 등록된 일정이 없다옹")
+        if snap.get("news"):
+            lines.append("\n📰 읽어볼 주간 전망 기사")
+            lines += [f"• {n['title']} ({n['source']})" for n in snap["news"][:3]]
+        lines.append("\n🐱 다음 주도 경분이가 매일 아침 챙겨줄게다옹!")
+        return lines
 
     def revise(self, draft: str, instruction: str, snap: dict | None = None) -> str:
         raise RuntimeError("AI 수정은 Claude API 키가 있어야 합니다. 직접 고친 전체 문장을 답장으로 보내주세요.")

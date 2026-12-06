@@ -42,6 +42,40 @@ def quote(symbol: str) -> dict:
     return parse_chart(data)
 
 
+# 주간 브리핑 '지난주 성적표'에 쓰는 종목
+WEEKLY_SYMBOLS = [
+    ("^KS11", "코스피"),
+    ("^KQ11", "코스닥"),
+    ("^GSPC", "S&P500"),
+    ("^IXIC", "나스닥"),
+    ("^SOX", "필라델피아 반도체"),
+    ("KRW=X", "원/달러 환율"),
+    ("BTC-USD", "비트코인(달러)"),
+]
+
+
+def parse_weekly(data: dict, bars: int = 5) -> dict:
+    """일봉 종가로 최근 bars 거래일(약 1주) 등락률."""
+    result = data["chart"]["result"][0]
+    closes = [c for c in (result.get("indicators", {}).get("quote", [{}])[0].get("close") or []) if c is not None]
+    if len(closes) < bars + 1:
+        raise ValueError("주간 비교에 필요한 일봉이 부족합니다")
+    last, base = closes[-1], closes[-1 - bars]
+    return {"price": last, "week_ago": base, "change": last - base, "change_pct": (last - base) / base * 100}
+
+
+def weekly(symbols: list[tuple[str, str]]) -> tuple[list[dict], list[str]]:
+    rows, errors = [], []
+    for sym, name in symbols:
+        try:
+            data = get_json(URL.format(symbol=sym), params={"range": "1mo", "interval": "1d"})
+            # 비트코인은 주말에도 거래되므로 7일 전과 비교
+            rows.append({"symbol": sym, "name": name, **parse_weekly(data, 7 if sym == "BTC-USD" else 5)})
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"yahoo weekly {sym}: {e}")
+    return rows, errors
+
+
 def quotes(symbols: list[tuple[str, str]]) -> tuple[list[dict], list[str]]:
     rows, errors = [], []
     for sym, name in symbols:

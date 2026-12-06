@@ -1,0 +1,92 @@
+{
+ "_note": "※ 테스트용 가짜 예시 데이터 (실제 시세 아님)",
+ "kind": "weekly",
+ "as_of": "2026-12-06 21:00 KST",
+ "weekday": "일",
+ "last_week": [
+  {
+   "symbol": "^KS11",
+   "name": "코스피",
+   "price": 2645.9,
+   "week_ago": 2599.12,
+   "change": 46.78,
+   "change_pct": 1.8
+  },
+  {
+   "symbol": "^KQ11",
+   "name": "코스닥",
+   "price": 749.8,
+   "week_ago": 754.33,
+   "change": -4.53,
+   "change_pct": -0.6
+  },
+  {
+   "symbol": "^GSPC",
+   "name": "S&P500",
+   "price": 6850.1,
+   "week_ago": 6789.0,
+   "change": 61.1,
+   "change_pct": 0.9
+  },
+  {
+   "symbol": "^IXIC",
+   "name": "나스닥",
+   "price": 23120.5,
+   "week_ago": 22756.4,
+   "change": 364.1,
+   "change_pct": 1.6
+  },
+  {
+   "symbol": "^SOX",
+   "name": "필라델피아 반도체",
+   "price": 7400.2,
+   "week_ago": 7108.74,
+   "change": 291.46,
+   "change_pct": 4.1
+  },
+  {
+   "symbol": "KRW=X",
+   "name": "원/달러 환율",
+   "price": 1376.9,
+   "week_ago": 1388.0,
+   "change": -11.1,
+   "change_pct": -0.8
+  },
+  {
+   "symbol": "BTC-USD",
+   "name": "비트코인(달러)",
+   "price": 98200,
+   "week_ago": 95155.04,
+   "change": 3044.96,
+   "change_pct": 3.2
+  }
+ ],
+ "next_week_range": "2026-12-07 ~ 2026-12-13",
+ "next_week_events": [
+  {
+   "date": "2026-12-08",
+   "weekday": "화",
+   "items": [
+    "22:30 미국 11월 CPI 발표 (예시)"
+   ]
+  },
+  {
+   "date": "2026-12-10",
+   "weekday": "목",
+   "items": [
+    "04:00 미국 FOMC 금리 결정 (예시)",
+    "예시전자 실적 발표 (예시)"
+   ]
+  }
+ ],
+ "news": [
+  {
+   "title": "[주간증시전망] FOMC 앞두고 관망세…반도체 실적 주목",
+   "source": "한국경제",
+   "link": "https://example.com",
+   "published_ts": null,
+   "query": "예시"
+  }
+ ],
+ "errors": []
+}

@@ -8,13 +8,11 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import yaml
-
+from . import events
 from .config import DATA_DIR, Settings
 from .sources import dart, naver, news, yahoo
 
 KR_INDEXES = ["KOSPI", "KOSDAQ"]
-EVENTS_FILE = DATA_DIR / "events.yaml"
 
 
 def _try(errors: list[str], label: str, fn, *args, **kwargs):
@@ -61,14 +59,6 @@ def _dart(settings: Settings, errors, start, end):
                 d.get("corp_cls", ["Y", "K"]), d.get("keywords", []), d.get("max_items", 10)) or []
 
 
-def load_events(day) -> list[str]:
-    """data/events.yaml 에 직접 적어둔 오늘 일정. 형식:  "2026-12-08": ["11:00 중국 수출입 지표", ...]"""
-    if not EVENTS_FILE.exists():
-        return []
-    data = yaml.safe_load(EVENTS_FILE.read_text(encoding="utf-8")) or {}
-    return [str(x) for x in data.get(day.isoformat(), []) or []]
-
-
 def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -> dict:
     now = now or datetime.now(settings.tz)
     errors: list[str] = []
@@ -85,7 +75,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=16)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, (now - timedelta(days=1)).date(), now.date())
-        snap["today_events"] = load_events(now.date())
+        snap["today_events"] = events.on(now.date())
     elif kind == "opening":
         snap["kr_indexes"] = _kr_indexes(errors)
         fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
@@ -105,6 +95,15 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=10)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
+    elif kind == "weekly":
+        rows, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS)
+        errors += errs
+        snap["last_week"] = rows
+        start, end = events.next_week_range(now.date())
+        snap["next_week_range"] = f"{start.isoformat()} ~ {end.isoformat()}"
+        snap["next_week_events"] = events.between(start, end)
+        snap["news"], errs = news.collect(nq, max_news, max_age_hours=72)
+        errors += errs
     else:
         raise ValueError(f"unknown briefing kind: {kind}")
 

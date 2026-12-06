@@ -19,6 +19,10 @@ briefings:
     collect: "16:00"
     deadline: "17:30"
     auto_publish_on_timeout: false
+  weekly:             # 일요일 밤 주간 일정 브리핑 (일요일에만 실행)
+    collect: "21:00"
+    deadline: "22:30"
+    auto_publish_on_timeout: false
 
 # 장중 실시간 속보 (지수 급변 / 환율 급변만, 사실 정보라 검수 없이 바로 발송)
 alerts:
@@ -41,6 +45,7 @@ news:
   morning: ["뉴욕증시 마감", "코스피 전망", "원달러 환율"]
   opening: ["코스피 장초반", "특징주", "코스닥 장초반"]
   closing: ["마감시황", "코스피 마감", "특징주 마감"]
+  weekly: ["다음주 증시 일정", "주간 증시 전망", "이번주 주요 일정 증시"]
 
 # DART 공시: 이 단어가 제목에 들어간 공시만 모읍니다
 dart:

@@ -10,7 +10,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOpti
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
-from . import alerts
+from . import alerts, events
 from .collect import build_snapshot, save_snapshot
 from .config import ASSETS_DIR, KIND_LABEL, KINDS, Settings
 from .market_calendar import is_trading_day
@@ -27,10 +27,16 @@ HELP = """🐱 경분이 비서 사용법
 /run morning  — 아침 브리핑 지금 만들기
 /run opening  — 장초반 브리핑 지금 만들기
 /run closing  — 마감시황 지금 만들기
+/run weekly   — 주간 일정 브리핑 지금 만들기
 /status       — 오늘 일정과 검수 대기 초안
 /pause        — 자동 일정 잠시 멈춤 (휴가 등)
 /resume       — 자동 일정 다시 시작
 /id           — 내 텔레그램 ID 확인
+
+📅 일정 관리 (아침·주간 브리핑에 들어갑니다)
+/event 12-10 22:30 미국 CPI 발표  — 일정 추가
+/events       — 앞으로 2주 일정 보기
+/delevent 12-10 1  — 12/10의 1번 일정 삭제
 
 초안 수정 방법 (초안 메시지에 '답장'으로 보내기)
 • 고친 전체 문장을 보내면 → 그 내용으로 교체
@@ -96,7 +102,10 @@ class BriefingBot:
             if self.paused:
                 log.info("paused: skip %s", kind)
                 return
-            if not is_trading_day(now.date(), self.s.extra_holidays):
+            if kind == "weekly":
+                if now.weekday() != 6:  # 주간 브리핑은 일요일에만
+                    return
+            elif not is_trading_day(now.date(), self.s.extra_holidays):
                 log.info("휴장일: skip %s", kind)
                 return
         await self._tell_admin(bot, f"⏳ {KIND_LABEL[kind]} 데이터 수집·작성 중이다옹… (1~3분)")
@@ -264,7 +273,7 @@ class BriefingBot:
             return
         kind = (context.args or [""])[0]
         if kind not in KINDS:
-            await update.message.reply_text("사용법: /run morning | opening | closing")
+            await update.message.reply_text("사용법: /run morning | opening | closing | weekly")
             return
         try:
             await self.produce(kind, context.bot, context.job_queue, manual=True)
@@ -284,7 +293,8 @@ class BriefingBot:
                  f"• 발송 채널: {self.s.channel_kr or '❌ 미설정'}", "", "⏰ 일정"]
         for k in KINDS:
             b = self.s.briefings[k]
-            lines.append(f"• {KIND_LABEL[k]}: {b.collect:%H:%M} 작성 → {b.deadline:%H:%M} 승인 마감")
+            when = "일요일 " if k == "weekly" else ""
+            lines.append(f"• {KIND_LABEL[k]}: {when}{b.collect:%H:%M} 작성 → {b.deadline:%H:%M} 승인 마감")
         pend = self.store.pending()
         lines += ["", f"📝 검수 대기: {len(pend)}건"] + [f"• #{d.id} {KIND_LABEL[d.kind]}" for d in pend]
         await update.message.reply_text("\n".join(lines))
@@ -298,6 +308,49 @@ class BriefingBot:
         if self._is_admin(update):
             self.paused = False
             await update.message.reply_text("▶️ 자동 일정을 다시 시작했다옹!")
+
+    async def cmd_event(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_admin(update):
+            return
+        args = context.args or []
+        if len(args) < 2:
+            await update.message.reply_text("사용법: /event 12-10 22:30 미국 CPI 발표\n(날짜는 12-10, 12/10, 2026-12-10 모두 됩니다)")
+            return
+        try:
+            day = events.parse_date(args[0], self._now().date())
+        except ValueError as e:
+            await update.message.reply_text(str(e))
+            return
+        text = " ".join(args[1:])
+        events.add(day, text)
+        await update.message.reply_text(f"📅 {day.month}/{day.day}({events.WEEKDAYS[day.weekday()]}) 일정 추가했다옹:\n• {text}")
+
+    async def cmd_events(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_admin(update):
+            return
+        today = self._now().date()
+        days = events.between(today, today + timedelta(days=14))
+        if not days:
+            await update.message.reply_text("앞으로 2주 동안 등록된 일정이 없다옹. /event 로 추가해요.")
+            return
+        lines = ["📅 앞으로 2주 일정 (삭제: /delevent 날짜 번호)"]
+        for d in days:
+            _, mm, dd = d["date"].split("-")
+            lines.append(f"\n{int(mm)}/{int(dd)}({d['weekday']})")
+            lines += [f"  {i}. {item}" for i, item in enumerate(d["items"], 1)]
+        await update.message.reply_text("\n".join(lines))
+
+    async def cmd_delevent(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_admin(update):
+            return
+        args = context.args or []
+        try:
+            day = events.parse_date(args[0], self._now().date())
+            removed = events.remove(day, int(args[1]))
+        except (IndexError, ValueError) as e:
+            await update.message.reply_text(f"사용법: /delevent 12-10 1  ({e})")
+            return
+        await update.message.reply_text(f"🗑 삭제했다옹: {removed}")
 
     async def on_error(self, update: object, context: ContextTypes.DEFAULT_TYPE):
         log.error("telegram error", exc_info=context.error)
@@ -325,6 +378,9 @@ class BriefingBot:
         app.add_handler(CommandHandler("status", self.cmd_status))
         app.add_handler(CommandHandler("pause", self.cmd_pause))
         app.add_handler(CommandHandler("resume", self.cmd_resume))
+        app.add_handler(CommandHandler("event", self.cmd_event))
+        app.add_handler(CommandHandler("events", self.cmd_events))
+        app.add_handler(CommandHandler("delevent", self.cmd_delevent))
         app.add_handler(CallbackQueryHandler(self.on_button))
         app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.REPLY & filters.TEXT & ~filters.COMMAND,
                                        self.on_reply))

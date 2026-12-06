@@ -8,6 +8,13 @@ MOODS = {
 }
 
 
+WEEKLY_LINES = {
+    "up": "지난주는 빨간불이었다옹!",
+    "down": "지난주는 파란불… 다음 주는 힘내자옹",
+    "flat": "지난주는 숨 고르기였다옹.",
+}
+
+
 def _pct(rows: list[dict], key: str, value: str) -> float | None:
     for r in rows or []:
         if r.get(key) == value and r.get("change_pct") is not None:
@@ -16,7 +23,9 @@ def _pct(rows: list[dict], key: str, value: str) -> float | None:
 
 
 def pick_mood(snap: dict, threshold: float = 0.3) -> str:
-    if snap.get("kind") == "morning":
+    if snap.get("kind") == "weekly":
+        pct = _pct(snap.get("last_week", []), "symbol", "^KS11")
+    elif snap.get("kind") == "morning":
         rows = snap.get("global_markets", [])
         vals = [v for v in (_pct(rows, "symbol", "^GSPC"), _pct(rows, "symbol", "^IXIC")) if v is not None]
         pct = sum(vals) / len(vals) if vals else None
