@@ -5,11 +5,12 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from . import events
 from .config import DATA_DIR, Settings
+from .market_calendar import previous_trading_day
 from zoneinfo import ZoneInfo
 
 from .sources import cnn, dart, experts, naver, news, yahoo
@@ -93,6 +94,21 @@ def _us_last_session(errors) -> dict:
     return out
 
 
+WEEKDAYS = "월화수목금토일"
+
+
+def session_label(session: date, today: date, overnight: str) -> str:
+    """바로 전날이면 '간밤'/'전일', 주말·휴일을 건너뛰었으면 '지난 금요일(12/4)'."""
+    if (today - session).days <= 1:
+        return overnight
+    return f"지난 {WEEKDAYS[session.weekday()]}요일({session.month}/{session.day})"
+
+
+def _us_session_date(rows: list[dict]) -> date | None:
+    ts = next((r.get("market_time") for r in rows if r.get("symbol") == "^GSPC" and r.get("market_time")), None)
+    return datetime.fromtimestamp(ts, ZoneInfo("America/New_York")).date() if ts else None
+
+
 def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -> dict:
     now = now or datetime.now(settings.tz)
     errors: list[str] = []
@@ -105,7 +121,21 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         rows, errs = yahoo.quotes(yahoo.MORNING_SYMBOLS)
         errors += errs
         snap["global_markets"] = rows
+        today = now.date()
+        us_day = _us_session_date(rows) or today - timedelta(days=1)
+        snap["us_session"] = {"date": f"{us_day.month}/{us_day.day}({WEEKDAYS[us_day.weekday()]})",
+                              "label": session_label(us_day, today, "간밤")}
+        kr_day = previous_trading_day(today, settings.extra_holidays)
+        snap["kr_previous_session"] = {"date": f"{kr_day.month}/{kr_day.day}({WEEKDAYS[kr_day.weekday()]})",
+                                       "label": session_label(kr_day, today, "전일")}
         snap["kr_previous_close"] = _kr_indexes(errors)
+        # 월요일(또는 연휴 뒤 첫 개장일): 지난주 성적표 + 이번 주 일정
+        snap["week_start"] = today.weekday() == 0 or (today - kr_day).days >= 3
+        if snap["week_start"]:
+            wk, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS)
+            errors += errs
+            snap["last_week"] = wk
+            snap["this_week_events"] = events.between(today, today + timedelta(days=6 - today.weekday()))
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=16)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, (now - timedelta(days=1)).date(), now.date())

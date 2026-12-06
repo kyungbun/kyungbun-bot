@@ -1,0 +1,69 @@
+"""월요일(주말·휴일 뒤) 아침 브리핑: '간밤' 대신 '지난 금요일', 지난주 성적표, 이번 주 일정."""
+import json
+from datetime import date, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from kyungbun import collect, events
+from kyungbun.market_calendar import previous_trading_day
+from kyungbun.sources import naver, news, yahoo
+from kyungbun.writer import TemplateWriter, build_user_prompt
+
+KST = ZoneInfo("Asia/Seoul")
+FRI_CLOSE_TS = 1796418000   # 2026-12-04(금) 16:00 뉴욕
+MON_CLOSE_TS = 1796677200   # 2026-12-07(월) 16:00 뉴욕
+
+
+def test_previous_trading_day_and_labels():
+    assert previous_trading_day(date(2026, 12, 7)) == date(2026, 12, 4)      # 월 -> 금
+    assert previous_trading_day(date(2026, 12, 8)) == date(2026, 12, 7)      # 화 -> 월
+    assert previous_trading_day(date(2027, 1, 4)) == date(2026, 12, 30)      # 연말 휴장·신정 건너뜀
+    assert collect.session_label(date(2026, 12, 4), date(2026, 12, 7), "간밤") == "지난 금요일(12/4)"
+    assert collect.session_label(date(2026, 12, 7), date(2026, 12, 8), "간밤") == "간밤"
+
+
+def _fake_sources(monkeypatch, us_ts, tmp_path):
+    monkeypatch.setattr(yahoo, "quotes", lambda syms: ([{"symbol": s, "name": n, "price": 100.0, "change_pct": -1.5,
+                                                          "market_time": us_ts} for s, n in syms], []))
+    monkeypatch.setattr(yahoo, "weekly", lambda syms: ([{"symbol": s, "name": n, "price": 100.0, "change_pct": 2.0}
+                                                         for s, n in syms], []))
+    monkeypatch.setattr(naver, "index_basic", lambda code: {"code": code, "name": code, "price": 5000.0, "change_pct": -5.0})
+    monkeypatch.setattr(news, "collect", lambda *a, **k: ([], []))
+    f = tmp_path / "events.yaml"
+    events.add(date(2026, 12, 10), "04:00 FOMC", f)
+    events.add(date(2026, 12, 15), "다음 주 일정", f)
+    monkeypatch.setattr(events, "on", lambda d: [])
+    original_between = events.between
+    monkeypatch.setattr(events, "between", lambda s, e: original_between(s, e, f))
+
+
+def test_monday_morning_snapshot_and_template(monkeypatch, tmp_path):
+    from tests.test_bot_flow import make_settings
+    _fake_sources(monkeypatch, FRI_CLOSE_TS, tmp_path)
+    snap = collect.build_snapshot("morning", make_settings(), datetime(2026, 12, 7, 7, 40, tzinfo=KST))
+    assert snap["us_session"] == {"date": "12/4(금)", "label": "지난 금요일(12/4)"}
+    assert snap["kr_previous_session"]["label"] == "지난 금요일(12/4)"
+    assert snap["week_start"] and len(snap["last_week"]) == len(yahoo.WEEKLY_SYMBOLS)
+    assert snap["this_week_events"] == [{"date": "2026-12-10", "weekday": "목", "items": ["04:00 FOMC"]}]
+
+    text = TemplateWriter().write(snap, "down")
+    assert "간밤" not in text and "전일" not in text
+    assert "☀️ 12/7(월) 경분이 아침 브리핑" in text
+    assert "새로운 한 주 시작이다옹! 지난 금요일(12/4) 미국장은 파란불이었다옹." in text
+    assert "(12/4)) " not in text and "(12/4(금))" not in text
+    assert "새로운 한 주 시작이다옹!" in text and "🌎 지난 금요일(12/4) 미국장" in text
+    assert "🇰🇷 지난 금요일(12/4) 국내 지수" in text
+    assert "📊 지난주 성적표" in text and "12/10(목) 04:00 FOMC" in text and "다음 주 일정" not in text
+
+    p = build_user_prompt(snap, "down")
+    assert "지난 금요일(12/4)" in p and "'간밤', '어젯밤', '전날 밤'이라는 말을 절대 쓰지 않는다" in p
+
+
+def test_tuesday_morning_is_overnight(monkeypatch, tmp_path):
+    from tests.test_bot_flow import make_settings
+    _fake_sources(monkeypatch, MON_CLOSE_TS, tmp_path)
+    snap = collect.build_snapshot("morning", make_settings(), datetime(2026, 12, 8, 7, 40, tzinfo=KST))
+    assert snap["us_session"]["label"] == "간밤" and snap["kr_previous_session"]["label"] == "전일"
+    assert not snap["week_start"] and "last_week" not in snap
+    text = TemplateWriter().write(snap, "up")
+    assert "🌎 간밤 미국장" in text and "지난주 성적표" not in text and "새로운 한 주" not in text

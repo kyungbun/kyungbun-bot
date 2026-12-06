@@ -11,7 +11,7 @@ import re
 
 import anthropic
 
-from .mood import MOODS, WEEKLY_LINES
+from .mood import MONDAY_WORD, MOODS, WEEKLY_LINES
 
 log = logging.getLogger(__name__)
 
@@ -35,24 +35,29 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
 FORMATS = {
     "morning": """[아침 장전 브리핑 형식]
 ☀️ {date}({weekday}) 경분이 아침 브리핑
-{mood_emoji} (오늘 분위기 인사 한 줄, '~다옹')
+{mood_emoji} (오늘 분위기 인사 한 줄, '~다옹'. week_start 가 true 면 새로운 한 주를 여는 인사)
 
-🇺🇸 간밤 미국장
+🇺🇸 (DATA us_session.label) 미국장 ((DATA us_session.date))
 • 3대 지수, 필라델피아 반도체, VIX 한 줄씩
 • 미국장을 움직인 이슈 1~2개 (뉴스 근거)
+※ 미국장 시점은 반드시 us_session.label 로 부른다. label 이 '간밤'이 아니면(주말·휴일 뒤) '간밤', '어젯밤', '전날 밤'이라는 말을 절대 쓰지 않는다.
 
 💱 환율·금리·원자재
 • 원/달러, 미국 10년물, 유가, 금, 비트코인 중 의미 있는 것
+
+📊 지난주 성적표 (week_start 가 true 이고 DATA last_week 가 있을 때만)
+• 코스피, 코스닥, S&P500, 나스닥, 반도체, 원/달러, 비트코인 주간 등락률
 
 🎙 전문가 시각 (DATA expert_views 가 비었으면 이 섹션 생략, 최대 4명)
 • 증권사 이름: 발언 요약 (언론사)
 
 🇰🇷 오늘 국장 체크포인트 (3개 이내)
 • 미국장 흐름이 국내 어떤 업종에 연결될지 (근거 있는 것만)
-• 전일 코스피/코스닥 종가
+• (kr_previous_session.label) 코스피/코스닥 종가. '전일'이 아니면 '지난 금요일(12/4) 종가'처럼 쓴다
 
 📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
-📅 오늘 일정 (DATA today_events 가 비었으면 이 섹션 생략)
+📅 이번 주 주요 일정 (week_start 가 true 일 때 DATA this_week_events 를 요일별로. 비었으면 생략, 일정을 지어내지 않는다)
+📅 오늘 일정 (week_start 가 false 이고 DATA today_events 가 있을 때만)
 
 🐱 경분이 한마디: (한 줄, '~다옹')""",
     "opening": """[09:10 장초반 브리핑 형식]
@@ -220,14 +225,24 @@ class TemplateWriter:
         m = MOODS[mood]
         title = {"morning": "☀️ {d} 경분이 아침 브리핑", "opening": "⏰ {d} 장초반 브리핑 (09:10 기준)",
                  "closing": "🔔 {d} 경분이 마감시황",
-                 "weekly": "🗓 {d} 경분이 주간 브리핑"}[snap["kind"]].format(d=_date_str(snap))
+                 "weekly": "🗓 {d} 경분이 주간 브리핑"}[snap["kind"]].format(
+            d=_date_str(snap) + (f"({snap['weekday']})" if snap.get("weekday") else ""))
         greeting = WEEKLY_LINES[mood] if snap["kind"] == "weekly" else m["line"]
+        us = snap.get("us_session") or {}
+        if snap.get("week_start"):
+            greeting = f"새로운 한 주 시작이다옹! {us.get('label', '지난주')} 미국장은 {MONDAY_WORD[mood]}다옹."
         lines = [title, f"{m['emoji']} {greeting}", ""]
         if snap.get("global_markets"):
-            lines.append("🌎 해외 시장")
+            if us:
+                lines.append(f"🌎 {us['label']} 미국장·해외 시장" + (f" ({us['date']})" if us["label"] == "간밤" else ""))
+            else:
+                lines.append("🌎 해외 시장")
             lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap["global_markets"]]
             lines.append("")
-        for key, label in (("kr_previous_close", "🇰🇷 전일 국내 지수"), ("kr_indexes", "📊 국내 지수")):
+        kr_prev = snap.get("kr_previous_session") or {}
+        prev_title = (f"🇰🇷 {kr_prev['label']} 국내 지수" + (f" ({kr_prev['date']})" if kr_prev["label"] == "전일" else "")
+                      if kr_prev else "🇰🇷 전일 국내 지수")
+        for key, label in (("kr_previous_close", prev_title), ("kr_indexes", "📊 국내 지수")):
             if snap.get(key):
                 lines.append(label)
                 lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap[key]]
@@ -248,7 +263,16 @@ class TemplateWriter:
         if snap.get("expert_views"):
             lines.append("\n🎙 전문가 시각 (관련 기사)")
             lines += [f"• {x['firm']} {x['name']}: {x['headline']} ({x['source']})" for x in snap["expert_views"][:4]]
-        if snap.get("today_events"):
+        if snap.get("week_start"):
+            if snap.get("last_week"):
+                lines.append("\n📊 지난주 성적표")
+                lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap["last_week"]]
+            if snap.get("this_week_events"):
+                lines.append("\n📅 이번 주 주요 일정")
+                for day in snap["this_week_events"]:
+                    _, mm, dd = day["date"].split("-")
+                    lines += [f"• {int(mm)}/{int(dd)}({day['weekday']}) {item}" for item in day["items"]]
+        elif snap.get("today_events"):
             lines.append("\n📅 오늘 일정")
             lines += [f"• {e}" for e in snap["today_events"]]
         if snap["kind"] == "weekly":

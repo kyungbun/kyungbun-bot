@@ -14,6 +14,8 @@ WEEKLY_LINES = {
     "flat": "지난주는 숨 고르기였다옹.",
 }
 
+MONDAY_WORD = {"up": "빨간불이었", "down": "파란불이었", "flat": "숨 고르기였"}
+
 
 def _pct(rows: list[dict], key: str, value: str) -> float | None:
     for r in rows or []:
