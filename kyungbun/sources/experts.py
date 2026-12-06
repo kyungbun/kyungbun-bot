@@ -1,12 +1,14 @@
 """증권사 전문가 시각: 네이버 뉴스 검색 API에서 '○○ 연구원은 …' 처럼 전문가 발언이 인용된 기사 요약문을 모읍니다.
 
-- 네이버 개발자센터(developers.naver.com)의 '검색' API 키가 필요합니다 (무료, 하루 25,000회).
+- NAVER API HUB (네이버 클라우드 콘솔) 의 'NAVER 검색 > 뉴스' Application 키가 필요합니다.
+  (2026-07-31부터 developers.naver.com 에서는 검색 API 를 새로 신청할 수 없습니다.)
 - 기사 원문은 가져오지 않습니다. API 가 주는 제목·요약문(1~2문장)만 쓰고, 언론사를 표기합니다.
 """
 from __future__ import annotations
 
 import html
 import re
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlparse
 
@@ -14,7 +16,7 @@ import requests
 
 from . import TIMEOUT
 
-URL = "https://openapi.naver.com/v1/search/news.json"
+URL = "https://naverapihub.apigw.ntruss.com/search/v1/news"
 
 # 전문가 직함
 TITLES = r"(?:수석연구원|선임연구원|책임연구원|연구원|리서치센터장|센터장|애널리스트|전략가|팀장|본부장|이사|상무|전무|위원)"
@@ -64,6 +66,16 @@ def find_expert(text: str) -> dict | None:
     return None
 
 
+def _parse_ts(value: str) -> float | None:
+    """'Mon, 07 Dec 2026 07:10:00 +0900' 또는 '2026-12-07T07:10:00+09:00' -> timestamp."""
+    for parse in (parsedate_to_datetime, datetime.fromisoformat):
+        try:
+            return parse(value).timestamp()
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
 def parse_items(data: dict) -> list[dict]:
     rows = []
     for it in data.get("items", []):
@@ -71,10 +83,7 @@ def parse_items(data: dict) -> list[dict]:
         expert = find_expert(desc) or find_expert(title)
         if not expert:
             continue
-        try:
-            ts = parsedate_to_datetime(it.get("pubDate", "")).timestamp()
-        except (TypeError, ValueError):
-            ts = None
+        ts = _parse_ts(it.get("pubDate", ""))
         rows.append({**expert, "headline": title, "summary": desc,
                      "source": press_name(it.get("originallink") or it.get("link")),
                      "link": it.get("originallink") or it.get("link", ""), "published_ts": ts})
@@ -83,7 +92,7 @@ def parse_items(data: dict) -> list[dict]:
 
 def search(query: str, client_id: str, client_secret: str, display: int = 30) -> dict:
     r = requests.get(URL, params={"query": query, "display": display, "sort": "date"},
-                     headers={"X-Naver-Client-Id": client_id, "X-Naver-Client-Secret": client_secret},
+                     headers={"X-NCP-APIGW-API-KEY-ID": client_id, "X-NCP-APIGW-API-KEY": client_secret},
                      timeout=TIMEOUT)
     r.raise_for_status()
     return r.json()

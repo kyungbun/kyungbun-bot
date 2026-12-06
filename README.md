@@ -45,9 +45,11 @@
 
 아침·장초반 브리핑에 "키움증권 한지영: …" 처럼 증권사 연구원 발언 요약을 넣습니다.
 
-1. developers.naver.com 로그인 → Application → 애플리케이션 등록
-2. 사용 API: **검색**, 환경: WEB 설정, URL: `http://localhost`
-3. 나온 Client ID / Client Secret 을 서버 `.env` 의 `NAVER_CLIENT_ID=`, `NAVER_CLIENT_SECRET=` 에 입력
+네이버 검색 API 는 2026-07-31부터 **네이버 클라우드의 NAVER API HUB** 에서만 새로 신청할 수 있습니다.
+
+1. console.ncloud.com 로그인 → Services → Application Service → **NAVER API HUB** → 이용 신청 (약관 동의)
+2. Application → **Application 등록** → **NAVER 검색 > 뉴스** 선택, 이름 `kyungbun-bot`
+3. Application 의 인증 정보에 나온 Client ID / Client Secret 을 서버 `.env` 의 `NAVER_CLIENT_ID=`, `NAVER_CLIENT_SECRET=` 에 입력
 4. `systemctl restart kyungbun`
 
 꼭 챙겨볼 사람은 `config.yaml` 의 `experts.watch` 에 "이름 증권사" 로 추가합니다.
@@ -61,7 +63,7 @@
 | 공포·탐욕 지수 | CNN Fear & Greed (공식 API 아님) |
 | 뉴스 제목 | 구글 뉴스 RSS (기사 원문은 가져오지 않음, 언론사 표기) |
 | 공시 | DART 오픈API |
-| 전문가 시각 (증권사 연구원 발언) | 네이버 뉴스 검색 API: 기사 제목·요약문만 사용, 언론사 표기 (키 없으면 섹션 생략) |
+| 전문가 시각 (증권사 연구원 발언) | 네이버 뉴스 검색 API (NAVER API HUB): 기사 제목·요약문만 사용, 언론사 표기 (키 없으면 섹션 생략) |
 | 주간 등락률 | 야후 파이낸스 (최근 5거래일, 비트코인은 7일) |
 | 오늘·다음 주 일정 | 텔레그램 `/event` 로 등록 (`data/events.yaml` 에 저장) |
 

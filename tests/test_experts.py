@@ -77,3 +77,23 @@ def test_no_keys_no_section():
     from tests.test_bot_flow import make_settings
     errors = []
     assert _experts(make_settings(), "morning", errors, None, 16) == [] and errors == []
+
+
+def test_hub_request_and_iso_dates(monkeypatch):
+    seen = {}
+
+    class R:
+        def raise_for_status(self): pass
+        def json(self): return {"items": []}
+
+    def fake_get(url, params, headers, timeout):
+        seen.update(url=url, headers=headers, params=params)
+        return R()
+
+    monkeypatch.setattr(experts.requests, "get", fake_get)
+    experts.search("증시", "ID", "SECRET")
+    assert seen["url"] == "https://naverapihub.apigw.ntruss.com/search/v1/news"
+    assert seen["headers"] == {"X-NCP-APIGW-API-KEY-ID": "ID", "X-NCP-APIGW-API-KEY": "SECRET"}
+    assert seen["params"]["sort"] == "date"
+    assert experts._parse_ts("2026-12-07T07:10:00+09:00") == experts._parse_ts("Mon, 07 Dec 2026 07:10:00 +0900")
+    assert experts._parse_ts("엉뚱한 값") is None
