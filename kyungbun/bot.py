@@ -25,7 +25,8 @@ NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 HELP = """🐱 경분이 비서 사용법
 
 /run morning  — 아침 브리핑 지금 만들기
-/run midday   — 오전 시황 브리핑(12:30) 지금 만들기
+/run early    — 오전 장 시황 브리핑(10:00) 지금 만들기
+/run midday   — 오전장 브리핑(12:30) 지금 만들기
 /run closing  — 마감시황 지금 만들기
 /run weekly   — 일요일 주간 브리핑(금요일 미국장 + 다음 주 일정) 지금 만들기
 /status       — 오늘 일정과 검수 대기 초안
@@ -276,7 +277,7 @@ class BriefingBot:
             return
         kind = (context.args or [""])[0]
         if kind not in KINDS:
-            await update.message.reply_text("사용법: /run morning | midday | closing | weekly")
+            await update.message.reply_text("사용법: /run morning | early | midday | closing | weekly")
             return
         await update.message.reply_text(f"🐱 {KIND_LABEL[kind]} 만드는 중이다옹… (1~2분)")
         try:

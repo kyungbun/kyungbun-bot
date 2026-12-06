@@ -14,7 +14,7 @@ def snap(kind):
 
 
 def test_template_has_no_cat_speech_and_has_remark():
-    for kind in ("morning", "midday", "closing", "weekly"):
+    for kind in ("morning", "early", "midday", "closing", "weekly"):
         for mood in ("up", "down", "flat"):
             text = TemplateWriter().write(snap(kind), mood)
             assert "다옹" not in text and "츄르" not in text

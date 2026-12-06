@@ -13,10 +13,10 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 ASSETS_DIR = ROOT / "assets"
 
-KINDS = ("morning", "midday", "closing", "weekly")
-KIND_LABEL = {"morning": "아침 브리핑", "midday": "오전 시황 브리핑", "closing": "마감시황",
+KINDS = ("morning", "early", "midday", "closing", "weekly")
+KIND_LABEL = {"morning": "아침 브리핑", "early": "오전 장 시황 브리핑(10:00)", "midday": "오전장 브리핑(12:30)", "closing": "마감시황",
               "weekly": "일요일 주간 브리핑"}
-DEFAULT_TIMES = {"morning": ("07:40", "08:30"), "midday": ("12:30", "13:00"),
+DEFAULT_TIMES = {"morning": ("07:45", "08:30"), "early": ("10:00", "10:30"), "midday": ("12:30", "13:00"),
                  "closing": ("16:00", "17:30"), "weekly": ("21:00", "22:30")}
 
 

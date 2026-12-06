@@ -47,7 +47,7 @@ def test_mood():
 
 
 # ---------- 작성 ----------
-@pytest.mark.parametrize("kind", ["morning", "midday", "closing"])
+@pytest.mark.parametrize("kind", ["morning", "early", "midday", "closing"])
 def test_template_writer(kind):
     text = TemplateWriter().write(snap(kind), "up")
     assert text.endswith(DISCLAIMER)
@@ -167,4 +167,14 @@ def test_midday_collect_keeps_only_today_flows(monkeypatch):
     s = collect.build_snapshot("midday", make_settings(), datetime(2026, 12, 7, 12, 30, tzinfo=ZoneInfo("Asia/Seoul")))
     assert list(s["investor_flows_intraday"]) == ["KOSPI"]       # 코스닥은 전일(12/4) 수치라 제외
     text = TemplateWriter().write(s, "up")
-    assert "🕧 12/7(월) 경분이 오전 시황 (12:30 기준)" in text and "오전 수급(억원, 장중 잠정)" in text
+    assert "🕧 12/7(월) 경분이 오전장 브리핑 (12:30 기준)" in text and "오전 수급(억원, 장중 잠정)" in text
+
+
+def test_four_daily_briefings_schedule():
+    from kyungbun.config import load_settings
+    s = load_settings()
+    times = {k: (b.collect.strftime("%H:%M"), b.deadline.strftime("%H:%M")) for k, b in s.briefings.items()}
+    assert times["morning"] == ("07:45", "08:30") and times["early"] == ("10:00", "10:30")
+    assert times["midday"] == ("12:30", "13:00") and times["closing"] == ("16:00", "17:30")
+    text = TemplateWriter().write(snap("early"), "up")
+    assert "⏰ 12/7(월) 경분이 오전 장 시황 (10:00 기준)" in text
