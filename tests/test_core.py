@@ -178,3 +178,7 @@ def test_four_daily_briefings_schedule():
     assert times["midday"] == ("12:30", "13:00") and times["closing"] == ("16:00", "17:30")
     text = TemplateWriter().write(snap("early"), "up")
     assert "⏰ 12/7(월) 경분이 오전 장 시황 (10:00 기준)" in text
+
+
+def test_ai_red_down_arrow_is_replaced():
+    assert "🔻" not in finalize("• 코스피 🔻-5.01%") and "🔽-5.01%" in finalize("• 코스피 🔻-5.01%")

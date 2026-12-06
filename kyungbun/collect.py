@@ -122,6 +122,13 @@ def _us_session_date(rows: list[dict]) -> date | None:
     return datetime.fromtimestamp(ts, ZoneInfo("America/New_York")).date() if ts else None
 
 
+US_CLOSE_SYMBOLS = {"^GSPC", "^IXIC", "^DJI", "^SOX", "^VIX", "EWY", "^TNX", "^RUT", "DX-Y.NYB"}
+
+
+def _hm(now: datetime) -> str:
+    return f"{now.month}/{now.day} {now:%H:%M} 기준"
+
+
 def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -> dict:
     now = now or datetime.now(settings.tz)
     errors: list[str] = []
@@ -141,6 +148,11 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         kr_day = previous_trading_day(today, settings.extra_holidays)
         snap["kr_previous_session"] = {"date": f"{kr_day.month}/{kr_day.day}({WEEKDAYS[kr_day.weekday()]})",
                                        "label": session_label(kr_day, today, "전일")}
+        for r in rows:
+            r["basis"] = "미국 종가" if r["symbol"] in US_CLOSE_SYMBOLS else "실시간"
+        snap["basis"] = {"us_close": f"{snap['us_session']['date']} 미국 종가 기준", "live": _hm(now),
+                         "kr_previous": f"{snap['kr_previous_session']['date']} 종가 기준",
+                         "last_week": f"{snap['kr_previous_session']['date']} 종가 기준, 1주 전 대비"}
         snap["kr_previous_close"] = _kr_indexes(errors)
         # 월요일(또는 연휴 뒤 첫 개장일): 지난주 성적표 + 이번 주 일정
         snap["week_start"] = today.weekday() == 0 or (today - kr_day).days >= 3
@@ -158,6 +170,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["disclosures"] = _dart(settings, errors, (now - timedelta(days=1)).date(), now.date())
         snap["expert_views"] = _experts(settings, kind, errors, now, max_age_hours=16)
     elif kind in ("early", "midday"):
+        snap["basis"] = {"live": _hm(now)}
         snap["kr_indexes"] = _kr_indexes(errors)
         today = now.strftime("%Y%m%d")
         # 장중 수급은 오늘 날짜 데이터일 때만 (전일 수치가 섞이지 않게)
@@ -172,6 +185,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
         snap["expert_views"] = _experts(settings, kind, errors, now, max_age_hours=6)
     elif kind == "closing":
+        snap["basis"] = {"kr_close": f"{now.month}/{now.day} 종가 기준", "live": _hm(now)}
         snap["kr_indexes"] = _kr_indexes(errors)
         snap["investor_flows"] = _flows(errors)
         fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
@@ -183,6 +197,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
     elif kind == "weekly":
         snap["us_last_session"] = _us_last_session(errors)
+        day = snap["us_last_session"].get("session_date", "직전 거래일")
+        snap["basis"] = {"us_close": f"{day} 미국 종가 기준",
+                         "last_week": f"{day} 종가 기준, 1주 전 대비"}
         rows, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS)
         errors += errs
         snap["last_week"] = rows

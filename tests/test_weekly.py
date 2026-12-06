@@ -142,7 +142,7 @@ def test_cnn_fear_greed_parse():
 
 def test_weekly_template_us_section():
     text = TemplateWriter().write(weekly_snap(), "up")
-    assert "🇺🇸 금요일 미국장 12/4(금)" in text
+    assert "🇺🇸 금요일 미국장 (12/4(금) 미국 종가 기준)" in text
     assert "공포·탐욕 지수 39.8 (공포) · 전일 47.1 · 1주 전 29.5" in text
     up = text.split("🔥 오른 업종")[1].split("🧊 내린 업종")[0]
     down = text.split("🧊 내린 업종")[1].split("🏢 빅테크")[0]

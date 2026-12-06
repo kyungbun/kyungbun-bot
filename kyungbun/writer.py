@@ -28,26 +28,27 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
 3. 매수·매도 권유, 목표가, '지금 담아라' 같은 표현, 수익 보장 표현은 쓰지 않는다. 관찰과 정리만 한다.
 4. 말투: 고양이 말투('~다옹', '~냥')와 귀여운 의성어는 쓰지 않는다. 현직 애널리스트가 직접 쓰는 것처럼 차분한 존댓말('~습니다')로 쓴다. 첫 인사 1~2문장은 시장 분위기를 담담하게 짚고, 전망은 단정하지 않고 조심스럽게 쓴다(예: '오늘은 조심스럽게 장을 지켜보겠습니다', '변동성이 이어질 가능성이 있어 보입니다'). 본문은 짧고 건조한 개조식(•)으로 쓴다.
 5. 텔레그램 일반 텍스트로 쓴다. 마크다운 기호(**, ##, 표, 백틱, [글자](주소) 링크)와 인터넷 주소(URL)는 쓰지 않는다. 이모지는 섹션 제목에만 쓴다.
-6. 숫자 표기: 지수는 소수 둘째 자리, 등락률은 +1.23% / -0.45% 처럼 부호를 붙인다. 상승은 🔺, 하락은 🔻 를 쓴다.
+6. 숫자 표기: 지수는 소수 둘째 자리, 등락률은 +1.23% / -0.45% 처럼 부호를 붙인다. 상승은 🔺(빨강), 하락은 🔽(파랑)을 쓴다. 🔻는 쓰지 않는다.
 7. 전체 2,500자 이내. DATA의 errors 항목(수집 실패)은 본문에 언급하지 않는다. '기준일은 ~이다' 같은 작성 메모나 설명문은 쓰지 않는다.
 8. expert_views 는 증권사 전문가 발언이 인용된 기사 요약문이다. 'summary'에 실제로 있는 내용만 한 줄로 요약하고, 요약문에 없는 의견을 그 사람이 한 말처럼 쓰지 않는다. 기사 문장을 길게 그대로 옮기지 말고 핵심만 짧게 바꿔 쓴다. 형식: '• 키움증권 한지영: 요약 (언론사)'
 9. '🐱 경분이 한마디:'는 투자자에게 사람이 직접 건네는 말 1~2문장이다. 하락한 날은 위로와 격려(버티면 지나간다, 원칙을 다시 떠올린다, 쉬어가는 것도 괜찮다 같은 마음), 오른 날은 들뜨지 않는 차분함, 보합인 날은 여유를 담는다. 그날 시장 상황(지수, 업종, 일정)을 한 조각 녹여 매번 새로 쓴다. DATA recent_remarks 에 있는 최근 한마디와 같은 문장·같은 비유·같은 문장 구조를 반복하지 않는다. 매수·매도 권유, '화이팅', 느낌표 남발, 이모지, '여러분의 성공 투자를 응원합니다' 같은 상투적인 AI 말투는 쓰지 않는다.
-10. 맨 마지막 줄은 정확히 다음 문장이다: {DISCLAIMER}"""
+10. 숫자(지수·등락률·환율)가 있는 섹션은 제목 끝 괄호에 언제 기준인지 DATA basis 값을 그대로 쓴다. 예: '📊 지난주 성적표 (12/4(금) 종가 기준, 1주 전 대비)', '💱 환율·원자재 (12/7 07:45 기준)'. 미국 종가 항목(global_markets 의 basis 가 '미국 종가')과 실시간 항목(환율·선물·원자재·비트코인)을 한 섹션에 섞지 않는다.
+11. 맨 마지막 줄은 정확히 다음 문장이다: {DISCLAIMER}"""
 
 FORMATS = {
     "morning": """[아침 장전 브리핑 형식]
 ☀️ {date}({weekday}) 경분이 아침 브리핑
 {mood_emoji} (오늘 분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말. week_start 가 true 면 새로운 한 주를 여는 인사)
 
-🇺🇸 (DATA us_session.label) 미국장 ((DATA us_session.date))
-• 3대 지수, 필라델피아 반도체, VIX 한 줄씩
+🇺🇸 (DATA us_session.label) 미국장 (DATA basis.us_close)
+• 3대 지수, 필라델피아 반도체, VIX, 미국 10년물 금리 한 줄씩
 • 미국장을 움직인 이슈 1~2개 (뉴스 근거)
 ※ 미국장 시점은 반드시 us_session.label 로 부른다. label 이 '간밤'이 아니면(주말·휴일 뒤) '간밤', '어젯밤', '전날 밤'이라는 말을 절대 쓰지 않는다.
 
-💱 환율·금리·원자재
-• 원/달러, 미국 10년물, 유가, 금, 비트코인 중 의미 있는 것
+💱 환율·원자재 (DATA basis.live)
+• 원/달러, 유가, 금, 비트코인, 미국 지수 선물 중 의미 있는 것
 
-📊 지난주 성적표 (week_start 가 true 이고 DATA last_week 가 있을 때만)
+📊 지난주 성적표 (DATA basis.last_week) (week_start 가 true 이고 DATA last_week 가 있을 때만)
 • 코스피, 코스닥, S&P500, 나스닥, 반도체, 원/달러, 비트코인 주간 등락률
 
 🎙 전문가 시각 (DATA expert_views 가 비었으면 이 섹션 생략, 최대 4명)
@@ -55,7 +56,7 @@ FORMATS = {
 
 🇰🇷 오늘 국장 체크포인트 (3개 이내)
 • 미국장 흐름이 국내 어떤 업종에 연결될지 (근거 있는 것만)
-• (kr_previous_session.label) 코스피/코스닥 종가. '전일'이 아니면 '지난 금요일(12/4) 종가'처럼 쓴다
+• 코스피/코스닥 종가 (DATA basis.kr_previous 를 괄호로)
 
 📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
 📅 이번 주 주요 일정 (week_start 가 true 일 때 DATA this_week_events 를 요일별로, 시장 영향이 큰 것 위주 10개 이내. 비었으면 생략, 일정을 지어내지 않는다. 시각은 한국 시간)
@@ -66,7 +67,7 @@ FORMATS = {
 ⏰ {date}({weekday}) 경분이 오전 장 시황 (10:00 기준)
 {mood_emoji} (개장 후 분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말. 남은 장은 단정하지 않고 조심스럽게)
 
-📊 지수
+📊 지수 (DATA basis.live)
 • 코스피, 코스닥 (10:00 현재가, 등락률), 원/달러
 • 아침 브리핑에서 짚은 미국장 흐름이 개장 후 어떻게 반영됐는지 한 줄 (DATA 근거 있을 때만)
 
@@ -88,7 +89,7 @@ FORMATS = {
 🕧 {date}({weekday}) 경분이 오전장 브리핑 (12:30 기준)
 {mood_emoji} (오전장 분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말. 오후장 흐름은 단정하지 않고 조심스럽게)
 
-📊 오전장 지수
+📊 오전장 지수 (DATA basis.live)
 • 코스피, 코스닥 (12:30 현재가, 등락률), 원/달러
 • 오전 수급: 개인/외국인/기관 (DATA investor_flows_intraday 가 있을 때만, '장중 잠정'이라고 밝힌다)
 
@@ -114,7 +115,7 @@ FORMATS = {
 🔔 {date}({weekday}) 경분이 마감시황
 {mood_emoji} (분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말)
 
-📊 지수 마감
+📊 지수 마감 (DATA basis.kr_close)
 • 코스피, 코스닥 종가와 등락률, 원/달러
 • 수급: 개인/외국인/기관 순매수 (억원, DATA 있을 때만)
 
@@ -133,7 +134,7 @@ FORMATS = {
 🗓 {date}({weekday}) 경분이 주간 브리핑
 {mood_emoji} (한 주를 돌아보는 인사 1~2문장, 차분한 존댓말)
 
-🇺🇸 금요일 미국장 ({{us_last_session.session_date}})
+🇺🇸 금요일 미국장 (DATA basis.us_close)
 • S&P500, 나스닥, 다우, 러셀2000, 필라델피아 반도체 종가와 등락률 한 줄씩
 • VIX, 미국 10년물 금리, 달러 인덱스
 • 공포·탐욕 지수: 점수(등급) - 전일·1주 전과 비교 (fear_greed 가 없으면 이 줄 생략)
@@ -145,7 +146,7 @@ FORMATS = {
 🏢 빅테크
 • bigtech 8개를 한두 줄로 압축: '엔비디아 +1.2% · 애플 -0.3% · ...'
 
-📊 지난주 성적표 (최근 5거래일, 비트코인은 7일)
+📊 지난주 성적표 (DATA basis.last_week)
 • 코스피, 코스닥, S&P500, 나스닥, 필라델피아 반도체, 원/달러, 비트코인 주간 등락률
 
 📅 다음 주 주요 일정 (next_week_range)
@@ -184,6 +185,7 @@ URL = re.compile(r"\s*\(?https?://\S+\)?")
 
 def clean(text: str) -> str:
     """금지 문구가 든 줄 삭제, 마크다운 링크는 글자만, 맨 URL 제거."""
+    text = text.replace("🔻", "🔽")  # 하락은 파란 화살표로 통일
     text = MD_LINK.sub(lambda m: m.group(1).removeprefix("www."), text)
     text = URL.sub("", text)
     return "\n".join(line for line in text.splitlines()
@@ -249,7 +251,7 @@ def _fmt_num(v, digits=2):
 def _fmt_pct(v):
     if v is None:
         return ""
-    mark = "🔺" if v > 0 else "🔻" if v < 0 else ""
+    mark = "🔺" if v > 0 else "🔽" if v < 0 else ""
     return f"{mark}{v:+.2f}%"
 
 
@@ -268,23 +270,30 @@ class TemplateWriter:
         if snap.get("week_start"):
             greeting = f"새로운 한 주가 시작됐습니다. {us.get('label', '지난주')} 미국 증시는 {MONDAY_WORD[mood]} 마감했습니다."
         lines = [title, f"{m['emoji']} {greeting}", ""]
+        basis = snap.get("basis") or {}
         if snap.get("global_markets"):
-            if us:
-                lines.append(f"🌎 {us['label']} 미국장·해외 시장" + (f" ({us['date']})" if us["label"] == "간밤" else ""))
-            else:
-                lines.append("🌎 해외 시장")
-            lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap["global_markets"]]
+            closes = [r for r in snap["global_markets"] if r.get("basis") != "실시간"]
+            lives = [r for r in snap["global_markets"] if r.get("basis") == "실시간"]
+            title = f"🇺🇸 {us['label']} 미국장" if us else "🌎 해외 시장"
+            lines.append(title + (f" ({basis['us_close']})" if basis.get("us_close") else ""))
+            lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in closes]
+            if lives:
+                lines.append("\n💱 환율·선물·원자재" + (f" ({basis['live']})" if basis.get("live") else ""))
+                lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in lives]
             lines.append("")
         kr_prev = snap.get("kr_previous_session") or {}
-        prev_title = (f"🇰🇷 {kr_prev['label']} 국내 지수" + (f" ({kr_prev['date']})" if kr_prev["label"] == "전일" else "")
-                      if kr_prev else "🇰🇷 전일 국내 지수")
-        for key, label in (("kr_previous_close", prev_title), ("kr_indexes", "📊 국내 지수")):
+        prev_title = (f"🇰🇷 {kr_prev['label']} 국내 지수" if kr_prev else "🇰🇷 전일 국내 지수") + (
+            f" ({basis['kr_previous']})" if basis.get("kr_previous") else "")
+        now_basis = basis.get("kr_close") or basis.get("live")
+        now_title = "📊 국내 지수" + (f" ({now_basis})" if now_basis else "")
+        for key, label in (("kr_previous_close", prev_title), ("kr_indexes", now_title)):
             if snap.get(key):
                 lines.append(label)
                 lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap[key]]
                 lines.append("")
         if snap.get("fx"):
-            lines += [f"💱 {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap["fx"]] + [""]
+            when = f" ({basis['live']})" if basis.get("live") else ""
+            lines += [f"💱 {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}{when}" for r in snap["fx"]] + [""]
         for code, f in (snap.get("investor_flows_intraday") or {}).items():
             lines.append(f"💰 {code} 오전 수급(억원, 장중 잠정) 개인 {_fmt_num(f.get('개인(억원)'), 0)} / "
                          f"외국인 {_fmt_num(f.get('외국인(억원)'), 0)} / 기관 {_fmt_num(f.get('기관(억원)'), 0)}")
@@ -304,7 +313,7 @@ class TemplateWriter:
             lines += [f"• {x['firm']} {x['name']}: {x['headline']} ({x['source']})" for x in snap["expert_views"][:4]]
         if snap.get("week_start"):
             if snap.get("last_week"):
-                lines.append("\n📊 지난주 성적표")
+                lines.append("\n📊 지난주 성적표" + (f" ({basis['last_week']})" if basis.get("last_week") else ""))
                 lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap["last_week"]]
             if snap.get("this_week_events"):
                 lines.append("\n📅 이번 주 주요 일정")
@@ -325,8 +334,9 @@ class TemplateWriter:
     def _weekly(snap: dict) -> list[str]:
         lines = []
         us = snap.get("us_last_session") or {}
+        basis = snap.get("basis") or {}
         if us.get("indexes"):
-            lines.append(f"🇺🇸 금요일 미국장 {us.get('session_date', '')}".rstrip())
+            lines.append("🇺🇸 금요일 미국장" + (f" ({basis['us_close']})" if basis.get("us_close") else ""))
             lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in us["indexes"]]
         fg = us.get("fear_greed")
         if fg:
@@ -345,7 +355,7 @@ class TemplateWriter:
             items = [f"{r['name']} {_fmt_pct(r['change_pct'])}" for r in us["bigtech"]]
             lines += ["• " + " · ".join(items[i:i + 4]) for i in range(0, len(items), 4)]
         if snap.get("last_week"):
-            lines.append("\n📊 지난주 성적표")
+            lines.append("\n📊 지난주 성적표" + (f" ({basis['last_week']})" if basis.get("last_week") else ""))
             lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap["last_week"]]
         lines.append("\n📅 다음 주 주요 일정")
         if snap.get("next_week_events"):

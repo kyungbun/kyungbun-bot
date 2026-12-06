@@ -52,9 +52,9 @@ def test_monday_morning_snapshot_and_template(monkeypatch, tmp_path):
     assert "☀️ 12/7(월) 경분이 아침 브리핑" in text
     assert "새로운 한 주가 시작됐습니다. 지난 금요일(12/4) 미국 증시는 약세로 마감했습니다." in text
     assert "(12/4)) " not in text and "(12/4(금))" not in text
-    assert "🌎 지난 금요일(12/4) 미국장" in text
-    assert "🇰🇷 지난 금요일(12/4) 국내 지수" in text
-    assert "📊 지난주 성적표" in text and "12/10(목) 04:00 FOMC" in text and "다음 주 일정" not in text
+    assert "🇺🇸 지난 금요일(12/4) 미국장 (12/4(금) 미국 종가 기준)" in text
+    assert "🇰🇷 지난 금요일(12/4) 국내 지수 (12/4(금) 종가 기준)" in text
+    assert "📊 지난주 성적표 (12/4(금) 종가 기준, 1주 전 대비)" in text and "12/10(목) 04:00 FOMC" in text and "다음 주 일정" not in text
 
     p = build_user_prompt(snap, "down")
     assert "지난 금요일(12/4)" in p and "'간밤', '어젯밤', '전날 밤'이라는 말을 절대 쓰지 않는다" in p
@@ -67,4 +67,15 @@ def test_tuesday_morning_is_overnight(monkeypatch, tmp_path):
     assert snap["us_session"]["label"] == "간밤" and snap["kr_previous_session"]["label"] == "전일"
     assert not snap["week_start"] and "last_week" not in snap
     text = TemplateWriter().write(snap, "up")
-    assert "🌎 간밤 미국장" in text and "지난주 성적표" not in text and "새로운 한 주" not in text
+    assert "🇺🇸 간밤 미국장 (12/7(월) 미국 종가 기준)" in text and "지난주 성적표" not in text and "새로운 한 주" not in text
+
+
+def test_arrows_and_live_section(monkeypatch, tmp_path):
+    from tests.test_bot_flow import make_settings
+    _fake_sources(monkeypatch, FRI_CLOSE_TS, tmp_path)
+    snap = collect.build_snapshot("morning", make_settings(), datetime(2026, 12, 7, 7, 45, tzinfo=KST))
+    text = TemplateWriter().write(snap, "down")
+    assert "🔻" not in text and "🔽-1.50%" in text
+    assert "💱 환율·선물·원자재 (12/7 07:45 기준)" in text
+    close_part = text.split("💱")[0]
+    assert "원/달러" not in close_part and "S&P500 100.00" in close_part     # 종가와 실시간을 섞지 않음

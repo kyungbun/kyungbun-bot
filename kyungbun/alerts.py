@@ -50,7 +50,7 @@ def evaluate(st: dict, indexes: list[dict], fx: dict | None, cfg: dict, time_lab
         if line:
             pct = r["change_pct"]
             word = "상승" if pct > 0 else "하락"
-            mark = "🔺" if pct > 0 else "🔻"
+            mark = "🔺" if pct > 0 else "🔽"
             messages.append(
                 f"🚨 경분이 속보 ({time_label} 기준)\n\n"
                 f"{INDEX_NAME.get(r['code'], r['code'])} {mark}{pct:+.2f}% ({r['price']:,.2f})\n"
