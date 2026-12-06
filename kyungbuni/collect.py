@@ -1,0 +1,121 @@
+"""브리핑 종류별로 필요한 데이터를 모아 하나의 스냅샷(dict)으로 만듭니다.
+
+어떤 출처가 실패해도 나머지는 계속 모으고, 실패 내역은 snapshot["errors"] 에 남깁니다.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import yaml
+
+from .config import DATA_DIR, Settings
+from .sources import dart, naver, news, yahoo
+
+KR_INDEXES = ["KOSPI", "KOSDAQ"]
+EVENTS_FILE = DATA_DIR / "events.yaml"
+
+
+def _try(errors: list[str], label: str, fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"{label}: {type(e).__name__}: {e}")
+        return None
+
+
+def _kr_indexes(errors):
+    rows = []
+    for code in KR_INDEXES:
+        r = _try(errors, f"naver index {code}", naver.index_basic, code)
+        if r:
+            rows.append(r)
+    return rows
+
+
+def _flows(errors):
+    out = {}
+    for code in KR_INDEXES:
+        r = _try(errors, f"naver trend {code}", naver.index_trend, code)
+        if r:
+            out[code] = r
+    return out
+
+
+def _rankings(errors, size=15):
+    out = {}
+    for market in KR_INDEXES:
+        for kind, label in (("up", "상승률 상위"), ("down", "하락률 상위"), ("marketValue", "시가총액 상위")):
+            r = _try(errors, f"naver {kind} {market}", naver.ranking, kind, market, size)
+            if r:
+                out[f"{market} {label}"] = r
+    return out
+
+
+def _dart(settings: Settings, errors, start, end):
+    if not settings.dart_api_key:
+        return []
+    d = settings.dart
+    return _try(errors, "dart", dart.disclosures, settings.dart_api_key, start, end,
+                d.get("corp_cls", ["Y", "K"]), d.get("keywords", []), d.get("max_items", 10)) or []
+
+
+def load_events(day) -> list[str]:
+    """data/events.yaml 에 직접 적어둔 오늘 일정. 형식:  "2026-12-08": ["11:00 중국 수출입 지표", ...]"""
+    if not EVENTS_FILE.exists():
+        return []
+    data = yaml.safe_load(EVENTS_FILE.read_text(encoding="utf-8")) or {}
+    return [str(x) for x in data.get(day.isoformat(), []) or []]
+
+
+def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -> dict:
+    now = now or datetime.now(settings.tz)
+    errors: list[str] = []
+    snap: dict = {"kind": kind, "as_of": now.strftime("%Y-%m-%d %H:%M KST"),
+                  "weekday": "월화수목금토일"[now.weekday()]}
+    nq = settings.news.get(kind, [])
+    max_news = int(settings.news.get("max_items", 15))
+
+    if kind == "morning":
+        rows, errs = yahoo.quotes(yahoo.MORNING_SYMBOLS)
+        errors += errs
+        snap["global_markets"] = rows
+        snap["kr_previous_close"] = _kr_indexes(errors)
+        snap["news"], errs = news.collect(nq, max_news, max_age_hours=16)
+        errors += errs
+        snap["disclosures"] = _dart(settings, errors, (now - timedelta(days=1)).date(), now.date())
+        snap["today_events"] = load_events(now.date())
+    elif kind == "opening":
+        snap["kr_indexes"] = _kr_indexes(errors)
+        fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
+        errors += errs
+        snap["fx"] = fx
+        snap["rankings"] = _rankings(errors, size=15)
+        snap["news"], errs = news.collect(nq, max_news, max_age_hours=6)
+        errors += errs
+        snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
+    elif kind == "closing":
+        snap["kr_indexes"] = _kr_indexes(errors)
+        snap["investor_flows"] = _flows(errors)
+        fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
+        errors += errs
+        snap["fx"] = fx
+        snap["rankings"] = _rankings(errors, size=15)
+        snap["news"], errs = news.collect(nq, max_news, max_age_hours=10)
+        errors += errs
+        snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
+    else:
+        raise ValueError(f"unknown briefing kind: {kind}")
+
+    snap["errors"] = errors
+    return snap
+
+
+def save_snapshot(snap: dict) -> Path:
+    folder = DATA_DIR / "snapshots"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = snap["as_of"].replace(" ", "_").replace(":", "")[:15]
+    path = folder / f"{stamp}_{snap['kind']}.json"
+    path.write_text(json.dumps(snap, ensure_ascii=False, indent=1), encoding="utf-8")
+    return path

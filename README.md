@@ -1,0 +1,117 @@
+# 🐱 경분이네 국내주식 브리핑 봇
+
+매일 정해진 시각에 국내 시장 데이터를 모아 Claude가 경분이 말투로 브리핑을 쓰고,
+**내 텔레그램으로 검수 요청 → 버튼으로 승인 → 채널 발송**까지 자동으로 처리합니다.
+
+## 하루 일정 (개장일만, 공휴일·주말 자동 건너뜀)
+
+| 시각 | 하는 일 | 승인 마감 |
+|---|---|---|
+| 07:40 | 아침 장전 브리핑 초안 → 검수 요청 | 08:30 |
+| 09:10 | 장초반 브리핑 초안 → 검수 요청 | 09:40 |
+| 16:00 | 마감시황 초안 → 검수 요청 | 17:30 |
+| 장중 5분마다 | 코스피·코스닥 ±2% 이상, 환율 ±10원 이상 급변 시 **속보 바로 발송** (하루 최대 3건) | - |
+
+시각, 마감, 자동 발송 여부, 속보 기준은 모두 `config.yaml` 에서 바꿀 수 있습니다.
+
+## 핸드폰에서 검수하는 법
+
+초안이 오면 아래 버튼을 누르면 됩니다.
+
+- **✅ 승인·발송**: 채널에 바로 올라감
+- **🔄 다시 쓰기**: 같은 데이터로 AI가 새로 씀
+- **❌ 취소**: 발송 안 함
+
+고치고 싶으면 초안 메시지를 길게 눌러 **답장**으로 보냅니다.
+- 고친 **전체 문장**을 보내면 그대로 교체
+- **`!`로 시작**하면 AI에게 수정 요청: `!더 짧게`, `!삼성전자 얘기는 빼줘`
+
+봇 명령어: `/status` `/run morning|opening|closing` `/pause` `/resume` `/help`
+
+## 데이터 출처
+
+| 정보 | 출처 |
+|---|---|
+| 국내 지수, 수급, 상승·하락·시총 순위 | 네이버 증권(모바일) |
+| 미국 지수, 환율, 선물, 금리, 원자재 | 야후 파이낸스 |
+| 뉴스 제목 | 구글 뉴스 RSS (기사 원문은 가져오지 않음, 언론사 표기) |
+| 공시 | DART 오픈API |
+| 오늘 일정 | `data/events.yaml` 에 직접 입력 (AI가 일정을 지어내지 않도록) |
+
+데이터 하나가 실패해도 나머지로 초안을 만들고, 검수 메시지에 무엇이 빠졌는지 알려줍니다.
+Claude 호출이 실패하면 숫자만 넣은 비상 초안을 보냅니다.
+
+> ⚠️ 네이버·야후는 공식 API가 아니라서 사이트가 바뀌면 일부 항목이 빠질 수 있습니다.
+> 서버에서 `check` 명령으로 수시로 점검하세요.
+
+---
+
+## 서버 설치 (네이버 클라우드, Ubuntu)
+
+### 1. 서버 접속
+내 PC나 핸드폰 SSH 앱(Termius 등)에서 접속합니다.
+```bash
+ssh -i 내키파일.pem ubuntu@서버공인IP
+```
+(네이버 클라우드는 처음 접속 시 root 계정과 관리자 비밀번호를 쓰는 경우도 있습니다. 콘솔의 "서버 접속 가이드"를 따르세요.)
+
+### 2. 코드 올리기
+서버에서 GitHub 저장소를 받습니다.
+```bash
+git clone https://github.com/kyungbun/kyungbun-bot.git
+```
+
+### 3. 설치 (한 번만)
+```bash
+cd ~/kyungbun-bot
+bash deploy/install.sh
+```
+
+### 4. 키 입력
+```bash
+nano .env
+```
+`TELEGRAM_BOT_TOKEN`, `CHANNEL_KR`, `ANTHROPIC_API_KEY`, `DART_API_KEY` 를 채웁니다.
+`ADMIN_CHAT_ID` 는 아래 5번에서 알아냅니다.
+
+### 5. 내 텔레그램 ID 알아내기
+```bash
+.venv/bin/python -m kyungbuni run
+```
+텔레그램에서 내 봇에게 `/start` 를 보내면 내 ID 를 알려줍니다.
+`Ctrl+C` 로 끄고, `.env` 의 `ADMIN_CHAT_ID=` 에 그 숫자를 넣습니다.
+
+### 6. 점검
+```bash
+.venv/bin/python -m kyungbuni check
+```
+모든 항목이 ✅ 인지 확인합니다.
+
+### 7. 미리보기 (채널에 안 올라감)
+```bash
+.venv/bin/python -m kyungbuni preview morning
+```
+
+### 8. 봇 켜기 (24시간 자동 실행)
+```bash
+sudo systemctl start kyungbuni
+sudo systemctl status kyungbuni
+```
+로그 보기: `journalctl -u kyungbuni -f`
+설정을 바꾼 뒤 재시작: `sudo systemctl restart kyungbuni`
+
+---
+
+## 비용 참고
+
+- Claude(Opus 5.5, effort medium): 하루 3회 브리핑 기준 월 수 달러 수준 (재작성·AI 수정을 많이 하면 늘어남)
+- 비용을 더 줄이려면 `config.yaml` 의 `claude.model` 을 `claude-sonnet-5-5` 로 바꿀 수 있습니다.
+- Claude가 드물게 요청을 거절하면 서버가 다른 모델로 자동 재시도하도록 설정되어 있습니다 (`fallbacks="default"`).
+
+## 개발자용
+
+```bash
+pip install -r requirements.txt pytest
+python -m pytest -q                              # 테스트
+python -m kyungbuni preview closing --offline    # 예시 데이터로 미리보기
+```

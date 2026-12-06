@@ -1,0 +1,71 @@
+"""검수 대기 중인 초안 저장소 (봇이 재시작돼도 유지되도록 JSON 파일에 저장)."""
+from __future__ import annotations
+
+import json
+import threading
+import uuid
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from .config import DATA_DIR
+
+PENDING, PUBLISHED, CANCELLED, EXPIRED = "pending", "published", "cancelled", "expired"
+
+
+@dataclass
+class Draft:
+    id: str
+    kind: str
+    text: str
+    mood: str
+    created_at: str
+    deadline: str
+    status: str = PENDING
+    snapshot_path: str = ""
+    admin_message_ids: list[int] = field(default_factory=list)
+    channel_message_id: int | None = None
+    note: str = ""
+
+
+class DraftStore:
+    def __init__(self, path: Path | None = None):
+        self.path = path or DATA_DIR / "drafts.json"
+        self._lock = threading.Lock()
+        self._drafts: dict[str, Draft] = {}
+        if self.path.exists():
+            raw = json.loads(self.path.read_text(encoding="utf-8") or "{}")
+            self._drafts = {k: Draft(**v) for k, v in raw.items()}
+
+    def _save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # 최근 200개만 보관
+        items = sorted(self._drafts.values(), key=lambda d: d.created_at)[-200:]
+        self._drafts = {d.id: d for d in items}
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({d.id: asdict(d) for d in items}, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def new(self, kind, text, mood, created_at, deadline, snapshot_path="", note="") -> Draft:
+        with self._lock:
+            d = Draft(id=uuid.uuid4().hex[:8], kind=kind, text=text, mood=mood, created_at=created_at,
+                      deadline=deadline, snapshot_path=snapshot_path, note=note)
+            self._drafts[d.id] = d
+            self._save()
+            return d
+
+    def get(self, draft_id: str) -> Draft | None:
+        return self._drafts.get(draft_id)
+
+    def by_admin_message(self, message_id: int) -> Draft | None:
+        for d in self._drafts.values():
+            if message_id in d.admin_message_ids:
+                return d
+        return None
+
+    def update(self, d: Draft) -> None:
+        with self._lock:
+            self._drafts[d.id] = d
+            self._save()
+
+    def pending(self) -> list[Draft]:
+        return [d for d in self._drafts.values() if d.status == PENDING]

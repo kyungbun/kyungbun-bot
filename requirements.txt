@@ -1,0 +1,7 @@
+anthropic>=2.0,<3
+python-telegram-bot[job-queue]>=22.0,<23
+feedparser>=6.0
+holidays>=0.60
+python-dotenv>=1.0
+PyYAML>=6.0
+requests>=2.31

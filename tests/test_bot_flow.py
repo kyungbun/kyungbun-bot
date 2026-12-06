@@ -1,0 +1,132 @@
+"""가짜 텔레그램으로 '초안 작성 → 검수 요청 → 답장 수정 → 승인 → 채널 발송' 흐름을 확인합니다."""
+import asyncio
+import json
+from datetime import time
+from pathlib import Path
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from kyungbuni import bot as botmod
+from kyungbuni.config import BriefingSchedule, Settings
+from kyungbuni.review import CANCELLED, PUBLISHED, DraftStore
+from kyungbuni.writer import DISCLAIMER, TemplateWriter
+
+FIX = Path(__file__).parent / "fixtures"
+ADMIN, CHANNEL = 111, "@test_channel"
+
+
+class FakeBot:
+    def __init__(self):
+        self.sent, self._id = [], 100
+
+    async def send_message(self, chat_id, text, **kw):
+        self._id += 1
+        self.sent.append(SimpleNamespace(chat_id=chat_id, text=text, kw=kw, message_id=self._id))
+        return self.sent[-1]
+
+    async def send_photo(self, chat_id, photo, **kw):
+        return await self.send_message(chat_id, "[photo]")
+
+
+class FakeJobQueue:
+    def __init__(self):
+        self.jobs = []
+
+    def run_once(self, cb, when, data=None, name=None):
+        self.jobs.append(SimpleNamespace(cb=cb, when=when, data=data, name=name))
+
+
+def make_settings():
+    sched = BriefingSchedule(time(7, 40), time(8, 30), False)
+    return Settings(tz=ZoneInfo("Asia/Seoul"), briefings={k: sched for k in ("morning", "opening", "closing")},
+                    alerts={}, mood_threshold_pct=0.3, claude_model="x", claude_effort="medium", news={}, dart={},
+                    extra_holidays=[], telegram_token="t", admin_chat_id=ADMIN, channel_kr=CHANNEL)
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    snap = json.loads((FIX / "snapshot_closing.json").read_text(encoding="utf-8"))
+    monkeypatch.setattr(botmod, "build_snapshot", lambda kind, s, now: snap)
+    monkeypatch.setattr(botmod, "save_snapshot", lambda s: tmp_path / "snap.json")
+    (tmp_path / "snap.json").write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(botmod, "ASSETS_DIR", tmp_path)  # 표정 이미지 없음
+    b = botmod.BriefingBot(make_settings())
+    b.store = DraftStore(tmp_path / "drafts.json")
+    b.writer = TemplateWriter()
+    return b, FakeBot(), FakeJobQueue()
+
+
+def update_for(user_id, **kw):
+    return SimpleNamespace(effective_user=SimpleNamespace(id=user_id), **kw)
+
+
+def test_full_review_flow(setup):
+    b, fbot, jq = setup
+    asyncio.run(b.produce("closing", fbot, jq, manual=True))
+
+    d = b.store.pending()[0]
+    preview = fbot.sent[-1]
+    assert preview.chat_id == ADMIN and preview.text == d.text and "reply_markup" in preview.kw
+    assert jq.jobs and jq.jobs[0].data == d.id                       # 승인 마감 예약
+
+    # 1) 초안에 답장해서 직접 교체
+    reply = SimpleNamespace(text="직접 고친 마감시황", reply_to_message=SimpleNamespace(message_id=preview.message_id),
+                            reply_text=fbot.send_message)
+    asyncio.run(b.on_reply(update_for(ADMIN, message=reply), SimpleNamespace(bot=fbot)))
+    d = b.store.get(d.id)
+    assert d.text.startswith("직접 고친 마감시황") and d.text.endswith(DISCLAIMER)
+
+    # 2) 남이 버튼을 누르면 무시
+    answers = []
+
+    async def answer(text=None):
+        answers.append(text)
+
+    async def noop(*a, **k):
+        return None
+
+    q = SimpleNamespace(data=f"ok:{d.id}", answer=answer, edit_message_reply_markup=noop,
+                        message=SimpleNamespace(reply_text=lambda t, **k: fbot.send_message(ADMIN, t, **k)))
+    asyncio.run(b.on_button(update_for(999, callback_query=q), SimpleNamespace(bot=fbot)))
+    assert answers == ["권한이 없습니다."] and b.store.get(d.id).status != PUBLISHED
+
+    # 3) 운영자가 승인하면 채널로 발송
+    asyncio.run(b.on_button(update_for(ADMIN, callback_query=q), SimpleNamespace(bot=fbot)))
+    channel_msgs = [m for m in fbot.sent if m.chat_id == CHANNEL]
+    assert len(channel_msgs) == 1 and channel_msgs[0].text.startswith("직접 고친 마감시황")
+    assert b.store.get(d.id).status == PUBLISHED
+
+    # 4) 같은 초안을 다시 승인해도 두 번 나가지 않음
+    asyncio.run(b.on_button(update_for(ADMIN, callback_query=q), SimpleNamespace(bot=fbot)))
+    assert len([m for m in fbot.sent if m.chat_id == CHANNEL]) == 1
+
+
+def test_deadline_cancels_when_not_auto(setup):
+    b, fbot, jq = setup
+    asyncio.run(b.produce("closing", fbot, jq, manual=True))
+    d = b.store.pending()[0]
+    ctx = SimpleNamespace(bot=fbot, job=SimpleNamespace(data=d.id))
+    asyncio.run(b.on_deadline(ctx))
+    assert b.store.get(d.id).status == "expired"
+    assert not [m for m in fbot.sent if m.chat_id == CHANNEL]
+
+
+def test_writer_failure_falls_back_to_numbers(setup):
+    b, fbot, jq = setup
+
+    class Broken:
+        def write(self, snap, mood):
+            raise RuntimeError("api down")
+
+    b.writer = Broken()
+    asyncio.run(b.produce("closing", fbot, jq, manual=True))
+    d = b.store.pending()[0]
+    assert "AI 작성 실패" in d.note and "코스피" in d.text
+
+
+def test_build_app_schedules_jobs():
+    app = botmod.BriefingBot(make_settings()).build()
+    names = sorted(j.name for j in app.job_queue.jobs())
+    assert names == ["alerts", "closing", "morning", "opening"]

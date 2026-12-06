@@ -1,0 +1,210 @@
+"""스냅샷 데이터를 경분이 말투 브리핑으로 씁니다.
+
+- ClaudeWriter: Claude API 사용 (기본)
+- TemplateWriter: API 키가 없거나 Claude 호출이 실패할 때 숫자만으로 만드는 비상용 초안
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+
+import anthropic
+
+from .mood import MOODS
+
+log = logging.getLogger(__name__)
+
+DISCLAIMER = "⚠️ 정보 제공 목적이며 투자 권유가 아닙니다."
+MAX_CHARS = 3800  # 텔레그램 한 메시지 한도 4096자보다 여유 있게
+
+SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리핑'의 작가 '경분이'다. 경분이는 경제분석(경분)을 하는 안경 쓴 치즈냥 애널리스트 고양이다.
+독자는 출근길에 3분 안에 시장을 파악하고 싶은 한국 개인 투자자다.
+
+반드시 지킬 규칙:
+1. DATA에 있는 숫자와 사실만 쓴다. DATA에 없는 수치·일정·종목·원인은 절대 만들지 않는다. 근거가 없으면 그 줄을 빼거나 '뚜렷한 재료 확인 안 됨'이라고 쓴다.
+2. 종목이 오르고 내린 이유는 DATA의 뉴스 제목이나 공시에 근거가 있을 때만 쓰고, 끝에 근거 언론사를 괄호로 단다. 예: (한국경제)
+3. 매수·매도 권유, 목표가, '지금 담아라' 같은 표현, 수익 보장 표현은 쓰지 않는다. 관찰과 정리만 한다.
+4. 말투: 첫 인사 한 줄과 마지막 '경분이 한마디'에만 '~다옹' 고양이 말투를 쓴다. 본문은 짧고 건조한 개조식(•)으로 쓴다.
+5. 텔레그램 일반 텍스트로 쓴다. 마크다운 기호(**, ##, 표, 백틱)는 쓰지 않는다. 이모지는 섹션 제목에만 쓴다.
+6. 숫자 표기: 지수는 소수 둘째 자리, 등락률은 +1.23% / -0.45% 처럼 부호를 붙인다. 상승은 🔺, 하락은 🔻 를 쓴다.
+7. 전체 2,500자 이내. DATA의 errors 항목(수집 실패)은 본문에 언급하지 않는다.
+8. 맨 마지막 줄은 정확히 다음 문장이다: {DISCLAIMER}"""
+
+FORMATS = {
+    "morning": """[아침 장전 브리핑 형식]
+☀️ {date}({weekday}) 경분이 아침 브리핑
+{mood_emoji} (오늘 분위기 인사 한 줄, '~다옹')
+
+🇺🇸 간밤 미국장
+• 3대 지수, 필라델피아 반도체, VIX 한 줄씩
+• 미국장을 움직인 이슈 1~2개 (뉴스 근거)
+
+💱 환율·금리·원자재
+• 원/달러, 미국 10년물, 유가, 금, 비트코인 중 의미 있는 것
+
+🇰🇷 오늘 국장 체크포인트 (3개 이내)
+• 미국장 흐름이 국내 어떤 업종에 연결될지 (근거 있는 것만)
+• 전일 코스피/코스닥 종가
+
+📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
+📅 오늘 일정 (DATA today_events 가 비었으면 이 섹션 생략)
+
+🐱 경분이 한마디: (한 줄, '~다옹')""",
+    "opening": """[09:10 장초반 브리핑 형식]
+⏰ {date}({weekday}) 장초반 브리핑 (09:10 기준)
+{mood_emoji} (분위기 인사 한 줄, '~다옹')
+
+📊 지수
+• 코스피, 코스닥 (현재가, 등락률), 원/달러
+
+🔥 강세 종목 (5개 이내)
+• 상승률 상위 중 거래대금이 크거나 시총 상위인 종목 위주. 종목명 등락률 - 이유(뉴스·공시 근거 있을 때만)
+
+🧊 약세 종목 (3개 이내)
+• 같은 기준
+
+🏢 대형주 흐름
+• 시가총액 상위 종목 움직임 1~2줄
+
+🐱 경분이 한마디: (한 줄, '~다옹')
+※ 장 초반 수치는 빠르게 바뀔 수 있다는 점을 한마디 안에 자연스럽게 넣는다.""",
+    "closing": """[장 마감 시황 형식]
+🔔 {date}({weekday}) 경분이 마감시황
+{mood_emoji} (분위기 인사 한 줄, '~다옹')
+
+📊 지수 마감
+• 코스피, 코스닥 종가와 등락률, 원/달러
+• 수급: 개인/외국인/기관 순매수 (억원, DATA 있을 때만)
+
+🔥 오늘의 특징주 (5개 이내, 근거 있는 것만)
+• 종목명 등락률 - 이유 (언론사)
+
+🏢 대형주 흐름
+• 시가총액 상위 종목 움직임 1~2줄
+
+📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
+
+👀 내일 체크포인트 (DATA 뉴스 근거 있는 것만, 2개 이내)
+
+🐱 경분이 한마디: (한 줄, '~다옹')""",
+}
+
+
+def _date_str(snap: dict) -> str:
+    y, m, d = snap["as_of"][:10].split("-")
+    return f"{int(m)}/{int(d)}"
+
+
+def build_user_prompt(snap: dict, mood: str) -> str:
+    fmt = FORMATS[snap["kind"]].format(date=_date_str(snap), weekday=snap.get("weekday", ""),
+                                      mood_emoji=MOODS[mood]["emoji"])
+    data = {k: v for k, v in snap.items() if k != "errors"}
+    return (f"{fmt}\n\n오늘 경분이 표정: {MOODS[mood]['label']} (대표 대사: '{MOODS[mood]['line']}')\n\n"
+            f"DATA (수집 시각 {snap['as_of']}):\n{json.dumps(data, ensure_ascii=False, default=str)}\n\n"
+            "위 형식과 규칙대로 브리핑 본문만 출력해라.")
+
+
+def finalize(text: str) -> str:
+    text = re.sub(r"\n{3,}", "\n\n", text.strip())
+    if DISCLAIMER not in text:
+        text += "\n\n" + DISCLAIMER
+    if len(text) > MAX_CHARS:
+        body = text.replace(DISCLAIMER, "").rstrip()
+        text = body[: MAX_CHARS - len(DISCLAIMER) - 5].rstrip() + "…\n\n" + DISCLAIMER
+    return text
+
+
+class ClaudeWriter:
+    def __init__(self, api_key: str, model: str = "claude-opus-5-5", effort: str = "medium"):
+        self.client = anthropic.Anthropic(api_key=api_key, timeout=180.0)
+        self.model = model
+        self.effort = effort
+
+    def _ask(self, user_content: str) -> str:
+        # Opus 5.5 는 생각(thinking)이 항상 켜져 있고 effort 로 깊이를 조절합니다.
+        # fallbacks="default": 안전 필터가 드물게 거절하면 서버가 다른 모델로 자동 재시도합니다.
+        response = self.client.beta.messages.create(
+            model=self.model,
+            max_tokens=16000,
+            system=SYSTEM_PROMPT,
+            output_config={"effort": self.effort},
+            betas=["server-side-fallback-2026-07-01"],
+            fallbacks="default",
+            messages=[{"role": "user", "content": user_content}],
+        )
+        if response.stop_reason == "refusal":
+            raise RuntimeError("Claude가 요청을 거절했습니다 (refusal)")
+        text = "".join(b.text for b in response.content if b.type == "text")
+        if not text.strip():
+            raise RuntimeError(f"Claude 응답이 비어 있습니다 (stop_reason={response.stop_reason})")
+        return text
+
+    def write(self, snap: dict, mood: str) -> str:
+        return finalize(self._ask(build_user_prompt(snap, mood)))
+
+    def revise(self, draft: str, instruction: str, snap: dict | None = None) -> str:
+        data = ""
+        if snap:
+            data = "\n\n참고 DATA:\n" + json.dumps({k: v for k, v in snap.items() if k != "errors"},
+                                                  ensure_ascii=False, default=str)
+        prompt = (f"아래 브리핑 초안을 운영자의 수정 요청대로 고쳐라. 규칙은 그대로 지키고, "
+                  f"고친 브리핑 본문만 출력해라.\n\n수정 요청: {instruction}\n\n초안:\n{draft}{data}")
+        return finalize(self._ask(prompt))
+
+
+def _fmt_num(v, digits=2):
+    return "-" if v is None else f"{v:,.{digits}f}"
+
+
+def _fmt_pct(v):
+    if v is None:
+        return ""
+    mark = "🔺" if v > 0 else "🔻" if v < 0 else ""
+    return f"{mark}{v:+.2f}%"
+
+
+class TemplateWriter:
+    """AI 없이 숫자만으로 만드는 비상용 초안."""
+
+    def write(self, snap: dict, mood: str) -> str:
+        m = MOODS[mood]
+        title = {"morning": "☀️ {d} 경분이 아침 브리핑", "opening": "⏰ {d} 장초반 브리핑 (09:10 기준)",
+                 "closing": "🔔 {d} 경분이 마감시황"}[snap["kind"]].format(d=_date_str(snap))
+        lines = [title, f"{m['emoji']} {m['line']}", ""]
+        if snap.get("global_markets"):
+            lines.append("🌎 해외 시장")
+            lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap["global_markets"]]
+            lines.append("")
+        for key, label in (("kr_previous_close", "🇰🇷 전일 국내 지수"), ("kr_indexes", "📊 국내 지수")):
+            if snap.get(key):
+                lines.append(label)
+                lines += [f"• {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap[key]]
+                lines.append("")
+        if snap.get("fx"):
+            lines += [f"💱 {r['name']} {_fmt_num(r['price'])} {_fmt_pct(r['change_pct'])}" for r in snap["fx"]] + [""]
+        for code, f in (snap.get("investor_flows") or {}).items():
+            lines.append(f"💰 {code} 수급(억원) 개인 {_fmt_num(f.get('개인(억원)'), 0)} / "
+                         f"외국인 {_fmt_num(f.get('외국인(억원)'), 0)} / 기관 {_fmt_num(f.get('기관(억원)'), 0)}")
+        for name, rows in (snap.get("rankings") or {}).items():
+            if "시가총액" in name:
+                continue
+            lines.append(f"\n{name}")
+            lines += [f"• {r['name']} {_fmt_pct(r['change_pct'])}" for r in rows[:5]]
+        if snap.get("disclosures"):
+            lines.append("\n📌 주요 공시")
+            lines += [f"• {d['company']} - {d['title']}" for d in snap["disclosures"][:5]]
+        if snap.get("today_events"):
+            lines.append("\n📅 오늘 일정")
+            lines += [f"• {e}" for e in snap["today_events"]]
+        return finalize("\n".join(lines))
+
+    def revise(self, draft: str, instruction: str, snap: dict | None = None) -> str:
+        raise RuntimeError("AI 수정은 Claude API 키가 있어야 합니다. 직접 고친 전체 문장을 답장으로 보내주세요.")
+
+
+def make_writer(settings):
+    if settings.anthropic_api_key:
+        return ClaudeWriter(settings.anthropic_api_key, settings.claude_model, settings.claude_effort)
+    log.warning("ANTHROPIC_API_KEY 가 없어 숫자만 들어간 비상용 초안으로 작성합니다.")
+    return TemplateWriter()

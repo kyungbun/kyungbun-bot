@@ -1,0 +1,132 @@
+"""사용법
+  python -m kyungbuni run                       봇 실행 (서버에서 계속 켜두는 명령)
+  python -m kyungbuni check                     키 설정·데이터 출처 점검
+  python -m kyungbuni preview morning           실제 데이터로 초안만 만들어 화면에 출력 (발송 안 함)
+  python -m kyungbuni preview closing --offline 인터넷 없이 예시 데이터로 출력 (AI 키 있으면 AI 사용)
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+from datetime import date
+
+from .config import KINDS, ROOT, load_settings
+
+
+def cmd_preview(settings, kind: str, offline: bool, no_ai: bool):
+    from .collect import build_snapshot
+    from .mood import pick_mood
+    from .writer import TemplateWriter, make_writer
+
+    if offline:
+        snap = json.loads((ROOT / "tests" / "fixtures" / f"snapshot_{kind}.json").read_text(encoding="utf-8"))
+    else:
+        snap = build_snapshot(kind, settings)
+    mood = pick_mood(snap, settings.mood_threshold_pct)
+    writer = TemplateWriter() if no_ai else make_writer(settings)
+    if snap.get("errors"):
+        print("※ 수집 실패:", *snap["errors"], sep="\n  ", file=sys.stderr)
+    print(writer.write(snap, mood))
+
+
+def cmd_check(settings):
+    from .sources import dart, naver, news, yahoo
+
+    ok = True
+
+    def line(label, good, detail=""):
+        nonlocal ok
+        ok &= bool(good)
+        print(f"{'✅' if good else '❌'} {label}" + (f"  — {detail}" if detail else ""))
+
+    print("[설정]")
+    line("TELEGRAM_BOT_TOKEN", settings.telegram_token)
+    line("ADMIN_CHAT_ID", settings.admin_chat_id, "비었으면 봇 실행 후 /start 로 확인")
+    line("CHANNEL_KR", settings.channel_kr)
+    line("ANTHROPIC_API_KEY", settings.anthropic_api_key)
+    print(f"{'✅' if settings.dart_api_key else '➖'} DART_API_KEY (선택)")
+
+    print("\n[데이터 출처]")
+    checks = [
+        ("야후: S&P500", lambda: yahoo.quote("^GSPC")),
+        ("야후: 원/달러", lambda: yahoo.quote("KRW=X")),
+        ("네이버: 코스피 지수", lambda: naver.index_basic("KOSPI")),
+        ("네이버: 코스피 수급", lambda: naver.index_trend("KOSPI")),
+        ("네이버: 코스피 상승률 순위", lambda: naver.ranking("up", "KOSPI", 3)),
+        ("네이버: 코스피 시총 순위", lambda: naver.ranking("marketValue", "KOSPI", 3)),
+        ("구글뉴스: '코스피'", lambda: news.search("코스피")[:3]),
+    ]
+    if settings.dart_api_key:
+        checks.append(("DART 공시", lambda: dart.disclosures(settings.dart_api_key, date.today(), date.today(),
+                                                             ["Y"], [], 3)))
+    for label, fn in checks:
+        try:
+            result = fn()
+            empty = not result or (isinstance(result, dict) and all(v is None for k, v in result.items()
+                                                                    if k not in ("code", "name")))
+            line(label, not empty, json.dumps(result, ensure_ascii=False, default=str)[:200])
+        except Exception as e:  # noqa: BLE001
+            line(label, False, f"{type(e).__name__}: {e}")
+
+    print("\n[연결]")
+    if settings.anthropic_api_key:
+        try:
+            import anthropic
+            m = anthropic.Anthropic(api_key=settings.anthropic_api_key).models.retrieve(settings.claude_model)
+            line("Claude API", True, m.id)
+        except Exception as e:  # noqa: BLE001
+            line("Claude API", False, f"{type(e).__name__}: {e}")
+    if settings.telegram_token:
+        import asyncio
+
+        from telegram import Bot
+
+        async def tg():
+            async with Bot(settings.telegram_token) as bot:
+                me = await bot.get_me()
+                line("텔레그램 봇", True, f"@{me.username}")
+                if settings.channel_kr:
+                    try:
+                        chat = await bot.get_chat(settings.channel_kr)
+                        member = await bot.get_chat_member(chat.id, me.id)
+                        line("채널 관리자 권한", member.status == "administrator",
+                             f"{chat.title} / 봇 상태: {member.status}")
+                    except Exception as e:  # noqa: BLE001
+                        line("채널 연결", False, f"{e} (봇을 채널 관리자로 추가했는지 확인)")
+        try:
+            asyncio.run(tg())
+        except Exception as e:  # noqa: BLE001
+            line("텔레그램 봇", False, f"{type(e).__name__}: {e}")
+
+    print("\n" + ("모두 정상이다옹! 🐱" if ok else "❌ 표시된 항목을 확인하세요."))
+    return 0 if ok else 1
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="kyungbuni", description="경분이네 국내주식 브리핑 봇")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("run", help="봇 실행")
+    sub.add_parser("check", help="설정·데이터 출처 점검")
+    pv = sub.add_parser("preview", help="초안 미리보기 (발송 안 함)")
+    pv.add_argument("kind", choices=KINDS)
+    pv.add_argument("--offline", action="store_true", help="예시 데이터 사용")
+    pv.add_argument("--no-ai", action="store_true", help="AI 없이 숫자만")
+    args = p.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    settings = load_settings()
+
+    if args.cmd == "run":
+        from .bot import run
+        run(settings)
+    elif args.cmd == "check":
+        sys.exit(cmd_check(settings))
+    elif args.cmd == "preview":
+        cmd_preview(settings, args.kind, args.offline, args.no_ai)
+
+
+if __name__ == "__main__":
+    main()

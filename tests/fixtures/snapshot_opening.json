@@ -1,0 +1,110 @@
+{
+ "_note": "※ 테스트용 가짜 예시 데이터 (실제 시세 아님)",
+ "kind": "opening",
+ "as_of": "2026-12-07 09:10 KST",
+ "weekday": "월",
+ "kr_indexes": [
+  {
+   "code": "KOSPI",
+   "name": "코스피",
+   "price": 2638.5,
+   "change": 28.5,
+   "change_pct": 1.08,
+   "market_status": "OPEN",
+   "traded_at": null
+  },
+  {
+   "code": "KOSDAQ",
+   "name": "코스닥",
+   "price": 752.4,
+   "change": 7.37,
+   "change_pct": 0.98,
+   "market_status": "OPEN",
+   "traded_at": null
+  }
+ ],
+ "fx": [
+  {
+   "symbol": "KRW=X",
+   "name": "원/달러 환율",
+   "price": 1378.2,
+   "prev_close": 1386.38,
+   "change": -8.18,
+   "change_pct": -0.59
+  }
+ ],
+ "rankings": {
+  "KOSPI 상승률 상위": [
+   {
+    "name": "SK하이닉스",
+    "code": "000660",
+    "price": 198000,
+    "change_pct": 4.2,
+    "trading_value_million_krw": 350000,
+    "market_cap": null
+   },
+   {
+    "name": "예시반도체",
+    "code": "000001",
+    "price": 15200,
+    "change_pct": 12.5,
+    "trading_value_million_krw": 42000,
+    "market_cap": null
+   },
+   {
+    "name": "삼성전자",
+    "code": "005930",
+    "price": 72000,
+    "change_pct": 2.4,
+    "trading_value_million_krw": 410000,
+    "market_cap": null
+   }
+  ],
+  "KOSPI 하락률 상위": [
+   {
+    "name": "예시화학",
+    "code": "000002",
+    "price": 33000,
+    "change_pct": -5.1,
+    "trading_value_million_krw": 8000,
+    "market_cap": null
+   }
+  ],
+  "KOSPI 시가총액 상위": [
+   {
+    "name": "삼성전자",
+    "code": "005930",
+    "price": 72000,
+    "change_pct": 2.4,
+    "trading_value_million_krw": 410000,
+    "market_cap": null
+   },
+   {
+    "name": "SK하이닉스",
+    "code": "000660",
+    "price": 198000,
+    "change_pct": 4.2,
+    "trading_value_million_krw": 350000,
+    "market_cap": null
+   }
+  ]
+ },
+ "news": [
+  {
+   "title": "SK하이닉스, 미 반도체 강세에 장초반 4%대 상승",
+   "source": "머니투데이",
+   "link": "https://example.com",
+   "published_ts": null,
+   "query": "예시"
+  },
+  {
+   "title": "[특징주] 예시반도체, 대규모 공급계약 소식에 급등",
+   "source": "이데일리",
+   "link": "https://example.com",
+   "published_ts": null,
+   "query": "예시"
+  }
+ ],
+ "disclosures": [],
+ "errors": []
+}

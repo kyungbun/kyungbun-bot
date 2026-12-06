@@ -1,0 +1,52 @@
+# 경분이네 국내주식 브리핑 봇 설정
+# 시간은 모두 한국 시간(KST)입니다. 이 파일을 고친 뒤에는 봇을 재시작하세요.
+
+timezone: Asia/Seoul
+
+# 브리핑 일정
+#   collect : 수집·요약을 시작해 나에게 검수 요청을 보내는 시각
+#   deadline: 이 시각까지 승인이 없으면 처리 (auto_publish_on_timeout: true 면 자동 발송, false 면 취소)
+briefings:
+  morning:            # 아침 장전 브리핑
+    collect: "07:40"
+    deadline: "08:30"
+    auto_publish_on_timeout: false
+  opening:            # 09:10 장초반 브리핑
+    collect: "09:10"
+    deadline: "09:40"
+    auto_publish_on_timeout: false   # 몇 주 써보고 숫자가 정확하면 true 로 바꾸세요
+  closing:            # 장 마감 시황
+    collect: "16:00"
+    deadline: "17:30"
+    auto_publish_on_timeout: false
+
+# 장중 실시간 속보 (지수 급변 / 환율 급변만, 사실 정보라 검수 없이 바로 발송)
+alerts:
+  enabled: true
+  check_every_minutes: 5
+  index_move_pct: 2.0        # 코스피·코스닥이 전일 대비 ±2% 를 넘으면 알림, 이후 ±3%, ±4% ... 처음 넘을 때마다
+  fx_move_won: 10            # 원/달러가 전일 대비 ±10원, ±20원 ... 을 처음 넘을 때마다
+  max_per_day: 3             # 하루 최대 속보 수
+
+# 국장 상승/하락/보합 표정 기준 (%)
+mood_threshold_pct: 0.3
+
+claude:
+  model: claude-opus-5-5
+  effort: medium             # low / medium / high  (높을수록 꼼꼼하지만 느리고 비쌈)
+
+# 구글 뉴스 검색어 (브리핑 종류별)
+news:
+  max_items: 15
+  morning: ["뉴욕증시 마감", "코스피 전망", "원달러 환율"]
+  opening: ["코스피 장초반", "특징주", "코스닥 장초반"]
+  closing: ["마감시황", "코스피 마감", "특징주 마감"]
+
+# DART 공시: 이 단어가 제목에 들어간 공시만 모읍니다
+dart:
+  corp_cls: ["Y", "K"]       # Y=코스피, K=코스닥
+  keywords: ["단일판매", "공급계약", "유상증자", "무상증자", "영업(잠정)실적", "자기주식", "합병", "분할", "최대주주변경"]
+  max_items: 10
+
+# 거래소 휴장일 추가 (공휴일·12/31·5/1 은 자동 처리). 예: ["2027-06-03"]
+extra_holidays: []

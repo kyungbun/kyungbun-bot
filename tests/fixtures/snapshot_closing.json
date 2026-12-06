@@ -1,0 +1,110 @@
+{
+ "_note": "※ 테스트용 가짜 예시 데이터 (실제 시세 아님)",
+ "kind": "closing",
+ "as_of": "2026-12-07 16:00 KST",
+ "weekday": "월",
+ "kr_indexes": [
+  {
+   "code": "KOSPI",
+   "name": "코스피",
+   "price": 2645.9,
+   "change": 35.98,
+   "change_pct": 1.36,
+   "market_status": "OPEN",
+   "traded_at": null
+  },
+  {
+   "code": "KOSDAQ",
+   "name": "코스닥",
+   "price": 749.8,
+   "change": 4.72,
+   "change_pct": 0.63,
+   "market_status": "OPEN",
+   "traded_at": null
+  }
+ ],
+ "investor_flows": {
+  "KOSPI": {
+   "date": "20261207",
+   "개인(억원)": -6120,
+   "외국인(억원)": 4850,
+   "기관(억원)": 1320
+  }
+ },
+ "fx": [
+  {
+   "symbol": "KRW=X",
+   "name": "원/달러 환율",
+   "price": 1376.9,
+   "prev_close": 1386.33,
+   "change": -9.43,
+   "change_pct": -0.68
+  }
+ ],
+ "rankings": {
+  "KOSPI 상승률 상위": [
+   {
+    "name": "SK하이닉스",
+    "code": "000660",
+    "price": 199500,
+    "change_pct": 5.0,
+    "trading_value_million_krw": 520000,
+    "market_cap": null
+   },
+   {
+    "name": "예시반도체",
+    "code": "000001",
+    "price": 15900,
+    "change_pct": 17.7,
+    "trading_value_million_krw": 61000,
+    "market_cap": null
+   }
+  ],
+  "KOSPI 하락률 상위": [
+   {
+    "name": "예시화학",
+    "code": "000002",
+    "price": 32500,
+    "change_pct": -6.5,
+    "trading_value_million_krw": 9100,
+    "market_cap": null
+   }
+  ],
+  "KOSPI 시가총액 상위": [
+   {
+    "name": "삼성전자",
+    "code": "005930",
+    "price": 72300,
+    "change_pct": 2.8,
+    "trading_value_million_krw": 520000,
+    "market_cap": null
+   },
+   {
+    "name": "SK하이닉스",
+    "code": "000660",
+    "price": 199500,
+    "change_pct": 5.0,
+    "trading_value_million_krw": 520000,
+    "market_cap": null
+   }
+  ]
+ },
+ "news": [
+  {
+   "title": "[마감시황] 코스피, 외국인 순매수에 1%대 상승…반도체 강세",
+   "source": "한국경제",
+   "link": "https://example.com",
+   "published_ts": null,
+   "query": "예시"
+  },
+  {
+   "title": "예시화학, 3분기 실적 부진에 6% 하락",
+   "source": "서울경제",
+   "link": "https://example.com",
+   "published_ts": null,
+   "query": "예시"
+  }
+ ],
+ "disclosures": [],
+ "errors": []
+}

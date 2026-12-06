@@ -1,0 +1,344 @@
+"""텔레그램 봇: 정해진 시각에 브리핑 초안을 만들어 운영자에게 검수 요청 → 승인 시 채널 발송."""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from datetime import datetime, timedelta, time as dtime
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Update
+from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
+                          MessageHandler, filters)
+
+from . import alerts
+from .collect import build_snapshot, save_snapshot
+from .config import ASSETS_DIR, KIND_LABEL, KINDS, Settings
+from .market_calendar import is_trading_day
+from .mood import MOODS, pick_mood
+from .review import CANCELLED, EXPIRED, PENDING, PUBLISHED, Draft, DraftStore
+from .sources import naver, yahoo
+from .writer import TemplateWriter, finalize, make_writer
+
+log = logging.getLogger(__name__)
+NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
+
+HELP = """🐱 경분이 비서 사용법
+
+/run morning  — 아침 브리핑 지금 만들기
+/run opening  — 장초반 브리핑 지금 만들기
+/run closing  — 마감시황 지금 만들기
+/status       — 오늘 일정과 검수 대기 초안
+/pause        — 자동 일정 잠시 멈춤 (휴가 등)
+/resume       — 자동 일정 다시 시작
+/id           — 내 텔레그램 ID 확인
+
+초안 수정 방법 (초안 메시지에 '답장'으로 보내기)
+• 고친 전체 문장을 보내면 → 그 내용으로 교체
+• 느낌표(!)로 시작하면 → AI에게 수정 요청
+  예) !더 짧게 줄여줘
+  예) !삼성전자 내용은 빼줘"""
+
+
+class BriefingBot:
+    def __init__(self, settings: Settings):
+        self.s = settings
+        self.store = DraftStore()
+        self.writer = make_writer(settings)
+        self.paused = False
+
+    # ---------- 공통 ----------
+    def _is_admin(self, update: Update) -> bool:
+        user = update.effective_user
+        return bool(user and self.s.admin_chat_id and user.id == self.s.admin_chat_id)
+
+    def _now(self) -> datetime:
+        return datetime.now(self.s.tz)
+
+    async def _tell_admin(self, bot, text: str, **kw):
+        if self.s.admin_chat_id:
+            return await bot.send_message(self.s.admin_chat_id, text, link_preview_options=NO_PREVIEW, **kw)
+
+    @staticmethod
+    def _keyboard(d: Draft) -> InlineKeyboardMarkup:
+        return InlineKeyboardMarkup([[
+            InlineKeyboardButton("✅ 승인·발송", callback_data=f"ok:{d.id}"),
+            InlineKeyboardButton("🔄 다시 쓰기", callback_data=f"re:{d.id}"),
+            InlineKeyboardButton("❌ 취소", callback_data=f"no:{d.id}"),
+        ]])
+
+    async def _send_preview(self, bot, d: Draft, errors: list[str] | None = None):
+        deadline = datetime.fromisoformat(d.deadline).strftime("%H:%M")
+        info = [f"📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})",
+                f"• 경분이 표정: {MOODS[d.mood]['label']}",
+                f"• 승인 마감: {deadline} (" + ("지나면 자동 발송" if self.s.briefings[d.kind].auto_publish_on_timeout
+                                               else "지나면 자동 취소") + ")"]
+        if d.note:
+            info.append(f"• ⚠️ {d.note}")
+        if errors:
+            info.append(f"• 데이터 수집 실패 {len(errors)}건 (해당 정보는 빠짐): " + "; ".join(errors)[:600])
+        info.append("• 고치려면 아래 초안에 답장하세요 (! 로 시작하면 AI 수정)")
+        m1 = await self._tell_admin(bot, "\n".join(info))
+        m2 = await self._tell_admin(bot, d.text, reply_markup=self._keyboard(d))
+        d.admin_message_ids += [m.message_id for m in (m1, m2) if m]
+        self.store.update(d)
+
+    def _load_snapshot(self, d: Draft) -> dict | None:
+        try:
+            with open(d.snapshot_path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    # ---------- 브리핑 만들기 ----------
+    async def produce(self, kind: str, bot, job_queue, manual: bool = False):
+        now = self._now()
+        if not manual:
+            if self.paused:
+                log.info("paused: skip %s", kind)
+                return
+            if not is_trading_day(now.date(), self.s.extra_holidays):
+                log.info("휴장일: skip %s", kind)
+                return
+        await self._tell_admin(bot, f"⏳ {KIND_LABEL[kind]} 데이터 수집·작성 중이다옹… (1~3분)")
+
+        snap = await asyncio.to_thread(build_snapshot, kind, self.s, now)
+        path = await asyncio.to_thread(save_snapshot, snap)
+        mood = pick_mood(snap, self.s.mood_threshold_pct)
+        note = ""
+        try:
+            text = await asyncio.to_thread(self.writer.write, snap, mood)
+        except Exception as e:  # noqa: BLE001
+            log.exception("writer failed")
+            text = TemplateWriter().write(snap, mood)
+            note = f"AI 작성 실패로 숫자만 넣은 비상 초안입니다 ({type(e).__name__}: {str(e)[:150]})"
+
+        deadline = datetime.combine(now.date(), self.s.briefings[kind].deadline, self.s.tz)
+        if manual or deadline <= now + timedelta(minutes=5):
+            deadline = now + timedelta(minutes=40)
+        d = self.store.new(kind, text, mood, now.isoformat(), deadline.isoformat(), str(path), note)
+        await self._send_preview(bot, d, snap.get("errors"))
+        job_queue.run_once(self.on_deadline, when=deadline, data=d.id, name=f"deadline-{d.id}")
+
+    async def job_briefing(self, context: ContextTypes.DEFAULT_TYPE):
+        kind = context.job.data
+        try:
+            await self.produce(kind, context.bot, context.job_queue)
+        except Exception as e:  # noqa: BLE001
+            log.exception("briefing job failed")
+            await self._tell_admin(context.bot, f"🚨 {KIND_LABEL[kind]} 만들기 실패: {type(e).__name__}: {e}\n"
+                                                f"/run {kind} 로 다시 시도해보세요.")
+
+    # ---------- 발송 ----------
+    async def publish(self, bot, d: Draft):
+        if not self.s.channel_kr:
+            raise RuntimeError("CHANNEL_KR 이 .env 에 없습니다")
+        for ext in ("png", "jpg", "jpeg", "webp"):
+            img = ASSETS_DIR / f"mood_{d.mood}.{ext}"
+            if img.exists():
+                with open(img, "rb") as f:
+                    await bot.send_photo(self.s.channel_kr, photo=f)
+                break
+        msg = await bot.send_message(self.s.channel_kr, d.text, link_preview_options=NO_PREVIEW)
+        d.status, d.channel_message_id = PUBLISHED, msg.message_id
+        self.store.update(d)
+
+    async def on_deadline(self, context: ContextTypes.DEFAULT_TYPE):
+        d = self.store.get(context.job.data)
+        if not d or d.status != PENDING:
+            return
+        if self.s.briefings[d.kind].auto_publish_on_timeout:
+            await self.publish(context.bot, d)
+            await self._tell_admin(context.bot, f"⏰ 승인 마감이 지나 #{d.id} {KIND_LABEL[d.kind]}을(를) 자동 발송했다옹.")
+        else:
+            d.status = EXPIRED
+            self.store.update(d)
+            await self._tell_admin(context.bot, f"⏰ 승인 마감이 지나 #{d.id} {KIND_LABEL[d.kind]}을(를) 취소했다옹. "
+                                                f"필요하면 /run {d.kind}")
+
+    # ---------- 버튼 / 답장 ----------
+    async def on_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        q = update.callback_query
+        if not self._is_admin(update):
+            await q.answer("권한이 없습니다.")
+            return
+        action, _, draft_id = (q.data or "").partition(":")
+        d = self.store.get(draft_id)
+        if not d or d.status != PENDING:
+            await q.answer("이미 처리된 초안입니다.")
+            await q.edit_message_reply_markup(None)
+            return
+        await q.answer()
+        await q.edit_message_reply_markup(None)
+        if action == "ok":
+            try:
+                await self.publish(context.bot, d)
+                await q.message.reply_text(f"✅ #{d.id} 채널에 발송 완료다옹!")
+            except Exception as e:  # noqa: BLE001
+                log.exception("publish failed")
+                await q.message.reply_text(f"🚨 발송 실패: {type(e).__name__}: {e}", reply_markup=self._keyboard(d))
+        elif action == "no":
+            d.status = CANCELLED
+            self.store.update(d)
+            await q.message.reply_text(f"❌ #{d.id} 취소했다옹.")
+        elif action == "re":
+            await q.message.reply_text("🔄 다시 쓰는 중이다옹…")
+            snap = self._load_snapshot(d)
+            if not snap:
+                await q.message.reply_text("저장된 데이터가 없어 다시 쓸 수 없습니다. /run 으로 새로 만들어주세요.")
+                return
+            try:
+                d.text = await asyncio.to_thread(self.writer.write, snap, d.mood)
+            except Exception as e:  # noqa: BLE001
+                await q.message.reply_text(f"다시 쓰기 실패: {e}", reply_markup=self._keyboard(d))
+                return
+            await self._send_preview(context.bot, d)
+
+    async def on_reply(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_admin(update):
+            return
+        msg = update.message
+        d = self.store.by_admin_message(msg.reply_to_message.message_id)
+        if not d:
+            await msg.reply_text("어떤 초안인지 못 찾았다옹. 초안 메시지에 '답장'으로 보내주세요.")
+            return
+        if d.status != PENDING:
+            await msg.reply_text(f"#{d.id} 는 이미 처리됐습니다 ({d.status}).")
+            return
+        text = msg.text.strip()
+        if text.startswith("!"):
+            await msg.reply_text("✏️ AI가 고치는 중이다옹…")
+            try:
+                d.text = await asyncio.to_thread(self.writer.revise, d.text, text[1:].strip(), self._load_snapshot(d))
+            except Exception as e:  # noqa: BLE001
+                await msg.reply_text(f"AI 수정 실패: {e}")
+                return
+        else:
+            d.text = finalize(text)
+        await self._send_preview(context.bot, d)
+
+    # ---------- 실시간 속보 ----------
+    async def job_alerts(self, context: ContextTypes.DEFAULT_TYPE):
+        now = self._now()
+        if self.paused or not is_trading_day(now.date(), self.s.extra_holidays):
+            return
+        if not (dtime(9, 5) <= now.time() <= dtime(15, 30)):
+            return
+        st = alerts.load_state(now.date().isoformat())
+        if st["count"] >= int(self.s.alerts.get("max_per_day", 3)):
+            return
+        indexes = []
+        for code in alerts.INDEX_NAME:
+            try:
+                indexes.append(await asyncio.to_thread(naver.index_basic, code))
+            except Exception as e:  # noqa: BLE001
+                log.warning("alert index %s: %s", code, e)
+        fx = None
+        try:
+            fx = await asyncio.to_thread(yahoo.quote, yahoo.FX_SYMBOL[0])
+        except Exception as e:  # noqa: BLE001
+            log.warning("alert fx: %s", e)
+        messages = alerts.evaluate(st, indexes, fx, self.s.alerts, now.strftime("%H:%M"))
+        alerts.save_state(st)
+        for text in messages:
+            await context.bot.send_message(self.s.channel_kr, text)
+            await self._tell_admin(context.bot, "📣 속보를 채널에 보냈다옹:\n\n" + text)
+
+    # ---------- 명령어 ----------
+    async def cmd_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        uid = update.effective_user.id
+        if not self.s.admin_chat_id:
+            await update.message.reply_text(
+                f"안녕하세요! 당신의 텔레그램 ID는 {uid} 입니다.\n"
+                f"서버의 .env 파일에 ADMIN_CHAT_ID={uid} 를 적고 봇을 재시작하세요.")
+            return
+        if not self._is_admin(update):
+            await update.message.reply_text("경분이네 브리핑 채널에서 만나요! 🐱")
+            return
+        await update.message.reply_text(HELP)
+
+    async def cmd_id(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        await update.message.reply_text(f"텔레그램 ID: {update.effective_user.id}")
+
+    async def cmd_run(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_admin(update):
+            return
+        kind = (context.args or [""])[0]
+        if kind not in KINDS:
+            await update.message.reply_text("사용법: /run morning | opening | closing")
+            return
+        try:
+            await self.produce(kind, context.bot, context.job_queue, manual=True)
+        except Exception as e:  # noqa: BLE001
+            log.exception("manual run failed")
+            await update.message.reply_text(f"🚨 실패: {type(e).__name__}: {e}")
+
+    async def cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_admin(update):
+            return
+        now = self._now()
+        open_today = is_trading_day(now.date(), self.s.extra_holidays)
+        lines = [f"📋 경분이 상태 ({now:%m/%d %H:%M})",
+                 f"• 자동 일정: {'⏸ 멈춤' if self.paused else '▶️ 작동 중'}",
+                 f"• 오늘은 {'개장일' if open_today else '휴장일 (자동 브리핑 없음)'}",
+                 f"• AI 작성: {'Claude ' + self.s.claude_model if self.s.anthropic_api_key else '❌ 키 없음 (숫자만 초안)'}",
+                 f"• 발송 채널: {self.s.channel_kr or '❌ 미설정'}", "", "⏰ 일정"]
+        for k in KINDS:
+            b = self.s.briefings[k]
+            lines.append(f"• {KIND_LABEL[k]}: {b.collect:%H:%M} 작성 → {b.deadline:%H:%M} 승인 마감")
+        pend = self.store.pending()
+        lines += ["", f"📝 검수 대기: {len(pend)}건"] + [f"• #{d.id} {KIND_LABEL[d.kind]}" for d in pend]
+        await update.message.reply_text("\n".join(lines))
+
+    async def cmd_pause(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if self._is_admin(update):
+            self.paused = True
+            await update.message.reply_text("⏸ 자동 일정을 멈췄다옹. /resume 으로 다시 시작해요.")
+
+    async def cmd_resume(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if self._is_admin(update):
+            self.paused = False
+            await update.message.reply_text("▶️ 자동 일정을 다시 시작했다옹!")
+
+    async def on_error(self, update: object, context: ContextTypes.DEFAULT_TYPE):
+        log.error("telegram error", exc_info=context.error)
+
+    # ---------- 시작 ----------
+    async def _post_init(self, app: Application):
+        now = self._now()
+        for d in self.store.pending():  # 재시작 전 대기 중이던 초안의 마감 다시 걸기
+            deadline = datetime.fromisoformat(d.deadline)
+            if deadline <= now:
+                d.status = EXPIRED
+                self.store.update(d)
+            else:
+                app.job_queue.run_once(self.on_deadline, when=deadline, data=d.id, name=f"deadline-{d.id}")
+        if self.s.admin_chat_id:
+            await app.bot.send_message(self.s.admin_chat_id, "🐱 경분이 비서가 출근했다옹! /help 로 사용법 확인")
+
+    def build(self) -> Application:
+        if not self.s.telegram_token:
+            raise SystemExit("TELEGRAM_BOT_TOKEN 이 .env 에 없습니다.")
+        app = ApplicationBuilder().token(self.s.telegram_token).post_init(self._post_init).build()
+        app.add_handler(CommandHandler(["start", "help"], self.cmd_start))
+        app.add_handler(CommandHandler("id", self.cmd_id))
+        app.add_handler(CommandHandler("run", self.cmd_run))
+        app.add_handler(CommandHandler("status", self.cmd_status))
+        app.add_handler(CommandHandler("pause", self.cmd_pause))
+        app.add_handler(CommandHandler("resume", self.cmd_resume))
+        app.add_handler(CallbackQueryHandler(self.on_button))
+        app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.REPLY & filters.TEXT & ~filters.COMMAND,
+                                       self.on_reply))
+        app.add_error_handler(self.on_error)
+
+        for kind in KINDS:
+            t = self.s.briefings[kind].collect
+            app.job_queue.run_daily(self.job_briefing, time=dtime(t.hour, t.minute, tzinfo=self.s.tz),
+                                    data=kind, name=kind)
+        if self.s.alerts.get("enabled", True) and self.s.channel_kr:
+            minutes = int(self.s.alerts.get("check_every_minutes", 5))
+            app.job_queue.run_repeating(self.job_alerts, interval=minutes * 60, first=30, name="alerts")
+        return app
+
+
+def run(settings: Settings):
+    BriefingBot(settings).build().run_polling(allowed_updates=Update.ALL_TYPES)

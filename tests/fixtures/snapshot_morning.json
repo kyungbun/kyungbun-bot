@@ -1,0 +1,152 @@
+{
+ "_note": "※ 테스트용 가짜 예시 데이터 (실제 시세 아님)",
+ "kind": "morning",
+ "as_of": "2026-12-07 07:40 KST",
+ "weekday": "월",
+ "global_markets": [
+  {
+   "symbol": "^GSPC",
+   "name": "S&P500",
+   "price": 6850.1,
+   "prev_close": 6794.39,
+   "change": 55.71,
+   "change_pct": 0.82
+  },
+  {
+   "symbol": "^IXIC",
+   "name": "나스닥",
+   "price": 23120.5,
+   "prev_close": 22835.06,
+   "change": 285.44,
+   "change_pct": 1.25
+  },
+  {
+   "symbol": "^DJI",
+   "name": "다우",
+   "price": 47210.3,
+   "prev_close": 47064.4,
+   "change": 145.9,
+   "change_pct": 0.31
+  },
+  {
+   "symbol": "^SOX",
+   "name": "필라델피아 반도체",
+   "price": 7400.2,
+   "prev_close": 7191.64,
+   "change": 208.56,
+   "change_pct": 2.9
+  },
+  {
+   "symbol": "^VIX",
+   "name": "VIX(공포지수)",
+   "price": 14.2,
+   "prev_close": 15.12,
+   "change": -0.92,
+   "change_pct": -6.1
+  },
+  {
+   "symbol": "EWY",
+   "name": "한국 ETF(EWY)",
+   "price": 78.4,
+   "prev_close": 77.32,
+   "change": 1.08,
+   "change_pct": 1.4
+  },
+  {
+   "symbol": "KRW=X",
+   "name": "원/달러 환율",
+   "price": 1381.5,
+   "prev_close": 1386.35,
+   "change": -4.85,
+   "change_pct": -0.35
+  },
+  {
+   "symbol": "^TNX",
+   "name": "미국 10년물 금리(%)",
+   "price": 4.12,
+   "prev_close": 4.17,
+   "change": -0.05,
+   "change_pct": -1.2
+  },
+  {
+   "symbol": "CL=F",
+   "name": "WTI 유가",
+   "price": 68.3,
+   "prev_close": 68.85,
+   "change": -0.55,
+   "change_pct": -0.8
+  },
+  {
+   "symbol": "GC=F",
+   "name": "금",
+   "price": 2650.0,
+   "prev_close": 2644.71,
+   "change": 5.29,
+   "change_pct": 0.2
+  },
+  {
+   "symbol": "BTC-USD",
+   "name": "비트코인(달러)",
+   "price": 98200,
+   "prev_close": 96180.22,
+   "change": 2019.78,
+   "change_pct": 2.1
+  }
+ ],
+ "kr_previous_close": [
+  {
+   "code": "KOSPI",
+   "name": "코스피",
+   "price": 2610.33,
+   "change": -10.96,
+   "change_pct": -0.42,
+   "market_status": "OPEN",
+   "traded_at": null
+  },
+  {
+   "code": "KOSDAQ",
+   "name": "코스닥",
+   "price": 745.12,
+   "change": 1.12,
+   "change_pct": 0.15,
+   "market_status": "OPEN",
+   "traded_at": null
+  }
+ ],
+ "news": [
+  {
+   "title": "뉴욕증시, 엔비디아 실적 기대에 반도체주 강세…나스닥 1%대 상승",
+   "source": "한국경제",
+   "link": "https://example.com",
+   "published_ts": null,
+   "query": "예시"
+  },
+  {
+   "title": "파월 '물가 둔화 확인'…12월 금리인하 기대 커져",
+   "source": "연합뉴스",
+   "link": "https://example.com",
+   "published_ts": null,
+   "query": "예시"
+  },
+  {
+   "title": "원/달러 환율 1,380원대 초반 하락 출발 전망",
+   "source": "뉴스1",
+   "link": "https://example.com",
+   "published_ts": null,
+   "query": "예시"
+  }
+ ],
+ "disclosures": [
+  {
+   "company": "예시전자",
+   "market": "코스피",
+   "title": "단일판매ㆍ공급계약체결",
+   "date": "20261206",
+   "link": "https://example.com"
+  }
+ ],
+ "today_events": [
+  "11:00 중국 수출입 지표 (예시)"
+ ],
+ "errors": []
+}
