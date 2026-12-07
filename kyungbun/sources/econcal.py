@@ -260,7 +260,19 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
     while d <= end:
         if d.weekday() < 5:
             try:
-                econ += parse_econ(_get(ECON_URL, econ_query_day(d)), econ_query_day(d))
+                day_items = parse_econ(_get(ECON_URL, econ_query_day(d)), econ_query_day(d))
+                # 나스닥은 가끔 일부 지표가 빠진 응답을 줌 → 보조 캘린더에만 있는 주요 지표는 보충
+                if ff_rows is None:
+                    try:
+                        ff_rows = ffcal.fetch()
+                    except Exception:  # noqa: BLE001
+                        ff_rows = []
+                have = {i["name"] for i in day_items}
+                extra = [i for i in parse_econ(ffcal.to_nasdaq_rows(ff_rows, d), econ_query_day(d)) if i["name"] not in have]
+                if extra:
+                    errors.append(f"econ calendar {d}: 나스닥 응답에 없던 {len(extra)}건을 보조 캘린더(ForexFactory)로 보충 "
+                                  f"({', '.join(i['name'] for i in extra[:3])})")
+                econ += day_items + extra
             except Exception as e:  # noqa: BLE001
                 # 나스닥이 실패한 날은 보조 캘린더(ForexFactory)로 채움
                 if ff_rows is None:

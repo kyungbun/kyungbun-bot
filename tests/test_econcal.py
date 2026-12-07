@@ -185,3 +185,20 @@ def test_forexfactory_backup_when_nasdaq_empty(monkeypatch):
     assert "22:30 🇺🇸 미국 신규 실업수당 청구건수 (예상 220K, 이전 215K)" in days["2026-12-10"]
     assert days["2026-12-09"][0] == "10:30 🇨🇳 중국 소비자물가지수 (예상 0.6%, 이전 0.7%)"
     assert any("ForexFactory" in e for e in errors)
+
+
+def test_forexfactory_fills_events_missing_from_partial_nasdaq(monkeypatch):
+    """나스닥이 성공했지만 일부 지표(중국 CPI)가 빠진 응답이면 보조 캘린더로 보충, 이미 있는 건 중복 안 함."""
+    from kyungbun.sources import ffcal
+    ff = [{"title": "CPI y/y", "country": "CNY", "date": "2026-12-08T20:30:00-05:00", "forecast": "0.6%", "previous": "0.7%"},
+          {"title": "CPI m/m", "country": "USD", "date": "2026-12-10T08:30:00-05:00", "forecast": "0.2%", "previous": "0.3%"}]
+    monkeypatch.setattr(ffcal, "fetch", lambda: ff)
+    us_cpi = [{"gmt": "08:30", "country": "United States", "eventName": "CPI", "consensus": "0.2%", "previous": "0.3%"}]
+    monkeypatch.setattr(econcal, "_get", lambda url, day: us_cpi if (url == econcal.ECON_URL and day == date(2026, 12, 11))
+                        else ([{"gmt": "06:00", "country": "United States", "eventName": "NFIB Small Business Optimism"}]
+                              if url == econcal.ECON_URL else []))
+    items, errors = econcal.collect(date(2026, 12, 7), date(2026, 12, 13), is_trading_day)
+    days = {g["date"]: g["items"] for g in econcal.group(items)}
+    assert "10:30 🇨🇳 중국 소비자물가지수 (예상 0.6%, 이전 0.7%)" in days["2026-12-09"]
+    assert sum("미국 소비자물가지수(CPI)" in t for t in days["2026-12-10"]) == 1
+    assert any("보충" in e and "중국 소비자물가지수" in e for e in errors)
