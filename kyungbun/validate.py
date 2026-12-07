@@ -231,12 +231,17 @@ def _nums(text: str) -> set[str]:
     return {n.replace(",", "") for n in NUM.findall(text)}
 
 
-def check_experts(text: str, snap: dict) -> list[str]:
-    """[7] 전문가 코멘트를 기사 원문 문장(quote)과 대조: 숫자·방향·조건·시간 표현이 달라지면 실패."""
+def check_experts(text: str, snap: dict, judge=None) -> list[str]:
+    """[7] 전문가 코멘트를 기사 원문 문장(quote)과 대조: 숫자·방향·조건·시간 표현이 달라지면 실패.
+
+    방향(뜻) 판정: judge(Claude)가 있으면 원문과 요약을 Claude 가 비교해 판정하고,
+    없거나 실패하면 부정어를 구분하는 단어 규칙(freshness.direction)으로 판정합니다.
+    숫자·조건·시간 표현은 항상 규칙으로도 검사합니다.
+    """
     from .freshness import DAY_WORDS, WEEK_WORDS, direction
 
     views = {v.get("name"): v for v in snap.get("expert_views") or [] if v.get("name")}
-    fails = []
+    fails, pairs = [], []
     for line in text.splitlines():
         m = EXPERT_LINE.match(line)
         if not m or not re.search(r"(증권|투자|자산운용|리서치|연구소|금융)", m["firm"]):
@@ -253,10 +258,7 @@ def check_experts(text: str, snap: dict) -> list[str]:
         extra = _nums(body) - _nums(src)
         if extra:
             fails.append(f"전문가 대조: {name} - 원문에 없는 숫자 {', '.join(sorted(extra))}")
-        d_out, d_src = direction(body), direction(src)
-        if d_out and d_out != d_src:
-            fails.append(f"전문가 대조: {name} - 방향이 원문과 다름 (요약 {'상승' if d_out > 0 else '하락'}, "
-                         f"원문 {'상승' if d_src > 0 else '하락' if d_src < 0 else '방향 없음'})")
+        pairs.append({"name": name, "quote": src, "summary": body})
         if COND.search(src) and not COND.search(body):
             fails.append(f"전문가 대조: {name} - 원문의 조건·가능성 표현이 빠짐")
         for rx, label in ((WEEK_WORDS, "주"), (DAY_WORDS, "날짜")):
@@ -265,6 +267,22 @@ def check_experts(text: str, snap: dict) -> list[str]:
                 fails.append(f"전문가 대조: {name} - 원문의 시간 표현({', '.join(sorted(src_t))})이 빠짐")
             elif out_t - src_t:
                 fails.append(f"전문가 대조: {name} - 원문에 없는 시간 표현({', '.join(sorted(out_t - src_t))})")
+    verdicts = None
+    if pairs and judge:
+        try:
+            verdicts = judge(pairs)
+        except Exception as e:  # noqa: BLE001 - 판정 실패 시 단어 규칙으로
+            fails.append(f"전문가 대조: Claude 판정 실패({type(e).__name__}) → 단어 규칙으로 검사함 (참고)")
+    for p in pairs:
+        if verdicts is not None:
+            v = verdicts.get(p["name"]) or {}
+            if not v.get("same", True):
+                fails.append(f"전문가 대조: {p['name']} - 뜻이 원문과 다름 (Claude 판정: {v.get('reason', '')})")
+            continue
+        d_out, d_src = direction(p["summary"]), direction(p["quote"])
+        if d_out and d_out != d_src:
+            fails.append(f"전문가 대조: {p['name']} - 방향이 원문과 다름 (요약 {'상승' if d_out > 0 else '하락'}, "
+                         f"원문 {'상승' if d_src > 0 else '하락' if d_src < 0 else '방향 없음'})")
     return fails
 
 
@@ -277,7 +295,7 @@ def check_time_words(text: str, kind: str | None) -> list[str]:
     return [f"시간대에 맞지 않는 표현: '{w}' ({writer.TIME_SLOT[kind][0]} 발송분)" for w in banned if w in prose]
 
 
-def check(text: str, snap: dict | None) -> list[str]:
+def check(text: str, snap: dict | None, judge=None) -> list[str]:
     if not snap:
         return ["검증용 데이터(스냅샷)를 찾지 못함"]
     year = int(str(snap.get("as_of", "2026"))[:4])
@@ -290,6 +308,6 @@ def check(text: str, snap: dict | None) -> list[str]:
     fails += check_dates(text, year, int(str(snap.get("as_of", "2026-06"))[5:7] or 6))
     fails += check_cleanliness(text)
     fails += check_repeats(text, snap)
-    fails += check_experts(text, snap)
+    fails += check_experts(text, snap, judge)
     fails += check_time_words(text, snap.get("kind"))
     return fails

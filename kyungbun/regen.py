@@ -192,8 +192,8 @@ def run(settings, day: date, writer, dm: bool = True, refetch: bool = True, say=
                 after = writer.write(snap, mood)
                 before = (d or {}).get("text", "")
                 res = {"kind": kind, "before": before, "after": after,
-                       "before_checks": validate.check(before, snap) if before else ["(그날 초안 없음)"],
-                       "after_checks": validate.check(after, snap),
+                       "before_checks": validate.check(before, snap, getattr(writer, "judge_experts", None)) if before else ["(그날 초안 없음)"],
+                       "after_checks": validate.check(after, snap, getattr(writer, "judge_experts", None)),
                        "expert_audit": snap.get("expert_audit") or [], "news_audit": snap.get("news_audit") or [],
                        "review_notes": snap.get("review_notes") or []}
                 results.append(res)

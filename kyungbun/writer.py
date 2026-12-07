@@ -278,6 +278,40 @@ class ClaudeWriter:
             raise RuntimeError(f"Claude 응답이 비어 있습니다 (stop_reason={response.stop_reason})")
         return text
 
+    def judge_experts(self, pairs: list[dict]) -> dict[str, dict]:
+        """전문가 코멘트 요약이 기사 원문과 같은 뜻인지 Claude 로 판정.
+        pairs: [{"name", "quote"(원문), "summary"(브리핑 문장)}] → {name: {"same": bool, "reason": str}}
+        같은 입력은 다시 묻지 않습니다(수정·재검증 때 비용 절약)."""
+        cache = self.__dict__.setdefault("_judge_cache", {})
+        todo = [p for p in pairs if (p["quote"], p["summary"]) not in cache]
+        if todo:
+            listing = "\n\n".join(f"[{i}] 이름: {p['name']}\n원문: {p['quote']}\n요약: {p['summary']}"
+                                   for i, p in enumerate(todo))
+            prompt = (
+                "아래는 증권사 전문가 발언의 기사 원문과, 그것을 브리핑에 옮긴 요약이다. 각 쌍마다 요약이 원문과 "
+                "같은 뜻인지 판정해라. 다음 중 하나라도 다르면 same=false:\n"
+                "- 시장·지수·업종 방향(상승/하락/중립). '하락 우려 축소'는 하락 전망이 아니다. 부정어·완화 표현에 주의\n"
+                "- 숫자, 조건(~면, ~경우, 가능성), 시점(이번 주, 연말 등)\n"
+                "- 원문에 없는 주장이 추가됨\n"
+                "줄이거나 말을 바꾼 것만으로는 same=true 다.\n"
+                '출력은 JSON 하나만: {"results": [{"i": 0, "same": true, "reason": "한 줄 이유"}]}\n\n' + listing)
+            response = self.client.beta.messages.create(
+                model=self.model, max_tokens=4000,
+                system="너는 금융 기사 인용의 정확성을 검사하는 검수자다. JSON 만 출력한다.",
+                output_config={"effort": "low"}, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+                messages=[{"role": "user", "content": prompt}])
+            raw = "".join(b.text for b in response.content if b.type == "text")
+            m = re.search(r"\{.*\}", raw, re.S)
+            if not m:
+                raise RuntimeError("판정 응답에 JSON 이 없음")
+            got = {int(r["i"]): r for r in json.loads(m[0]).get("results", []) if "i" in r}
+            for i, p in enumerate(todo):
+                if i not in got:
+                    raise RuntimeError(f"판정 응답에 [{i}] 없음")
+                cache[(p["quote"], p["summary"])] = {"same": bool(got[i].get("same")),
+                                                     "reason": str(got[i].get("reason", ""))[:200]}
+        return {p["name"]: cache[(p["quote"], p["summary"])] for p in pairs}
+
     def write(self, snap: dict, mood: str) -> str:
         text = finalize(self._ask(build_user_prompt(snap, mood, remarks.recent())))
         remarks.add(remarks.extract(text))

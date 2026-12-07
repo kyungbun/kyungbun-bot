@@ -38,9 +38,33 @@ def keep(item: dict, now_ts: float, max_age_hours: float = MAX_AGE_HOURS) -> boo
     return not too_old(ts, now_ts, max_age_hours) and not relative_mismatch(text, ts, now_ts)
 
 
+# 방향 단어 바로 뒤에서 뜻을 뒤집는 표현: '하락 우려 축소'(→상승 쪽), '상승 폭 둔화'(→하락 쪽)
+_RISK = r"(?:에\s?대한\s?)?(?:우려|가능성|위험|리스크|압력|압박|폭|부담|공포|여지|전망|베팅|심리)"
+_SHRINK = r"(?:축소|완화|감소|줄|해소|진정|둔화|낮아|약화|후퇴|제한|사라|꺾|반납|일단락)"
+FLIP = re.compile(rf"\S{{0,2}}\s?{_RISK}\S{{0,2}}\s?(?:[이가은는도]\s)?{_SHRINK}")
+# 뜻을 없애는 표현: '하락하지 않', '조정은 제한적', '하락세 멈춰', '하락 없'
+CANCEL = re.compile(r"\S{0,3}\s?(?:[은는이가도]\s)?(?:하지\s?않|되지\s?않|않|없|제한적|멈추|멈췄|멈출|그칠|마무리|끝나|끝났)")
+NEG_BEFORE = re.compile(r"(?:우려|걱정|공포)\S{0,3}\s?$")
+
+
+def _signed_hits(text: str, rx: re.Pattern, sign: int) -> int:
+    total = 0
+    for m in rx.finditer(text):
+        after = text[m.end(): m.end() + 16]
+        if FLIP.match(after):
+            total -= sign                       # '하락 우려 축소' = 상승 쪽 신호
+        elif CANCEL.match(after):
+            continue                            # '하락하지 않을 것' = 방향 없음
+        else:
+            total += sign
+    return total
+
+
 def direction(text: str) -> int:
-    up, down = len(UP.findall(text)), len(DOWN.findall(text))
-    return 1 if up > down else -1 if down > up else 0
+    """상승(+1)·하락(-1)·불명(0). 부정어·축소 표현이 붙으면 뒤집거나 없앱니다.
+    예) '하락 우려 축소' → +1, '상승 폭 둔화' → -1, '하락하지 않을 것' → 0."""
+    score = _signed_hits(text, UP, 1) + _signed_hits(text, DOWN, -1)
+    return 1 if score > 0 else -1 if score < 0 else 0
 
 
 def direction_warnings(views: list[dict], market_pct: float | None, threshold: float = 0.5) -> list[str]:

@@ -99,3 +99,37 @@ def test_block_basis_rejects_live_value_in_close_block():
     ok = "🇺🇸 미국장 (12/4(금) 미국 종가 기준)\n• S&P500 🔻 -1.00%\n\n⏱ 실시간 (12/7 07:40 기준)\n• VIX 🔺 +1.00%"
     assert any("시점 섞임" in f and "VIX" in f for f in validate.check_block_basis(bad, snap))
     assert validate.check_block_basis(ok, snap) == []
+
+
+def test_expert_judge_used_instead_of_words():
+    text = "• 키움증권 한지영: 외국인 수급이 돌아오면 5,300선 회복 가능, 다음 주 FOMC 결과에 따라 변동성 우려 (한국경제)"
+    seen = []
+
+    def judge(pairs):
+        seen.extend(pairs)
+        return {"한지영": {"same": False, "reason": "원문은 하락 우려 축소, 요약은 하락 전망"}}
+    f = validate.check_experts(text, EXP, judge)
+    assert seen and seen[0]["quote"] and seen[0]["summary"].startswith("외국인")
+    assert any("Claude 판정" in x for x in f)
+
+    def broken(pairs):
+        raise TimeoutError
+    f = validate.check_experts(text, EXP, broken)
+    assert any("단어 규칙으로" in x for x in f) and not any("뜻이 원문과 다름" in x for x in f)
+
+
+def test_claude_judge_parses_and_caches():
+    from types import SimpleNamespace
+    from kyungbun.writer import ClaudeWriter
+    calls = []
+
+    def create(**kw):
+        calls.append(kw)
+        txt = '결과:\n{"results": [{"i": 0, "same": false, "reason": "방향 반대"}]}'
+        return SimpleNamespace(content=[SimpleNamespace(type="text", text=txt)], stop_reason="end_turn")
+    w = ClaudeWriter.__new__(ClaudeWriter)
+    w.model, w.effort = "m", "medium"
+    w.client = SimpleNamespace(beta=SimpleNamespace(messages=SimpleNamespace(create=create)))
+    pairs = [{"name": "한지영", "quote": "하락 우려 축소", "summary": "하락 전망"}]
+    assert w.judge_experts(pairs) == {"한지영": {"same": False, "reason": "방향 반대"}}
+    assert w.judge_experts(pairs)["한지영"]["same"] is False and len(calls) == 1      # 캐시

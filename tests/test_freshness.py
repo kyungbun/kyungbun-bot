@@ -32,3 +32,16 @@ def test_expert_direction_only_warns():
     warns = freshness.direction_warnings(views, -1.2)
     assert len(warns) == 1 and "한지영" in warns[0] and "확인 필요" in warns[0]
     assert freshness.direction_warnings(views, -0.2) == []
+
+
+def test_direction_handles_negation_and_shrink():
+    d = freshness.direction
+    assert d("하락 우려 축소로 매수세 유입") == 1
+    assert d("하락에 대한 우려가 완화되고 있다") == 1
+    assert d("상승 폭 둔화 예상") == -1
+    assert d("상승폭 축소") == -1
+    assert d("추가 하락하지 않을 것") == 0
+    assert d("조정은 제한적일 것") == 0
+    assert d("하락 우려 확대") == -1
+    assert d("반등이 나올 것") == 1
+    assert d("급락 이후 반등 시도") == 0

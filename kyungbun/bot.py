@@ -125,7 +125,7 @@ class BriefingBot:
 
     async def _send_preview(self, bot, d: Draft, errors: list[str] | None = None):
         deadline = datetime.fromisoformat(d.deadline).strftime("%H:%M")
-        d.checks = validate.check(d.text, self._load_snapshot(d))   # 새 초안·재작성·수정 때마다 다시 검증
+        d.checks = validate.check(d.text, self._load_snapshot(d), getattr(self.writer, "judge_experts", None))   # 새 초안·재작성·수정 때마다 다시 검증
         info = [f"📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})"]
         if d.test:
             sc = self.s.briefings[d.kind]
