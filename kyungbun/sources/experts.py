@@ -139,7 +139,7 @@ def _body(page: str) -> str:
     return clean_text(raw)
 
 
-def quote_sentences(body: str, name: str, limit: int = 600) -> str:
+def quote_sentences(body: str, name: str, limit: int = 1000) -> str:
     """원문에서 전문가 이름이 나온 문장 (+ 바로 뒤 인용 문장). 요약의 근거가 되는 원문."""
     sents = [x.strip() for x in re.split(r"(?<=[.!?])\s+|(?<=다\.)", body) if x.strip()]
     picked: list[str] = []
@@ -149,8 +149,12 @@ def quote_sentences(body: str, name: str, limit: int = 600) -> str:
             nxt = sents[i + 1] if i + 1 < len(sents) else ""
             if nxt and re.search(r"[\"“”']", nxt) and not find_expert(nxt):
                 picked.append(nxt)
-    out = " ".join(dict.fromkeys(picked))
-    return out[:limit]
+    out = ""
+    for sent in dict.fromkeys(picked):          # 문장 단위로 자름 (중간에서 끊으면 대조가 틀어짐)
+        if out and len(out) + len(sent) + 1 > limit:
+            break
+        out = f"{out} {sent}".strip()
+    return out
 
 
 def fetch_article(url: str) -> tuple[float | None, str]:
