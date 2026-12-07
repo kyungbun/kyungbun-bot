@@ -132,6 +132,7 @@ nano 가 불편하면 키 입력 도우미를 쓰세요 (입력값이 화면·�
 ```
 정해진 시간대 밖에서 `/run` 으로 만든 초안은 🧪 테스트 모드로 표시되고 채널 발송 버튼이 꺼집니다.
 테스트 모드는 실시간 데이터 대신 그날 그 시간대 스냅샷(`data/snapshots/`)을 새 코드로 다시 처리해 재현합니다. 스냅샷이 없으면 없다고 알려 줍니다. `/run morning 12/4` 는 그날 스냅샷, `/run morning live` 는 지금 데이터로 테스트합니다. 테스트 실행분은 `data/snapshots/test/` 에 따로 저장됩니다.
+재현할 스냅샷은 그날 채널로 나간 초안의 스냅샷 → 없으면 정해진 수집 시각(아침 07:45)에 가장 가까운 것 순으로 고릅니다(같은 날 밤에 돌린 스냅샷이 있어도 그 값을 쓰지 않음). 고른 파일과 원본 값·재현 값 비교는 서버에서 `.venv/bin/python -m kyungbun replaycheck 2026-12-07` 로 볼 수 있습니다.
 모든 초안은 발송 전 검증(숫자 1:1 대조·기준가·수급·기사 날짜·전문가 원문 대조·일정 요일·시간대 표현·내부 문구)을 거치고, 실패하면 검수 요청에 🚫 항목이 표시되며 자동 발송되지 않습니다.
 
 ### 8. 봇 켜기 (24시간 자동 실행)
@@ -148,7 +149,8 @@ sudo systemctl status kyungbun
 ```bash
 cd ~/kyungbun-bot && git pull && sudo bash deploy/install_autodeploy.sh
 ```
-- 2분마다 GitHub main 을 확인해 새 커밋이 있으면: 임시 폴더에서 문법·import 검사 → 통과하면 반영하고 봇 재시작
+- 2분마다 GitHub main 을 확인해 새 커밋이 있으면: 임시 폴더에서 문법·import 검사 + **테스트 전체(pytest)** → 모두 통과하면 반영하고 봇 재시작
+- 테스트가 하나라도 실패하면 배포하지 않고 지금 버전 유지 + 텔레그램 알림 (실패 개수·테스트 이름 한 줄). pytest 가 없으면 `requirements-dev.txt` 로 자동 설치
 - 검사에 실패하거나 재시작 후 봇이 안 켜지면 이전 버전 유지(되돌림)
 - 결과는 관리자에게만 텔레그램으로: "✅ 배포 완료 (커밋 메시지)" + [regen 오늘] 버튼
 - 텔레그램 명령: `/deploy` 지금 배포, `/regen [날짜]` 재생성 비교, `/status` 현재 커밋·마지막 배포·봇 상태
@@ -167,7 +169,10 @@ cd ~/kyungbun-bot && git pull && sudo bash deploy/install_autodeploy.sh
 ## 개발자용
 
 ```bash
-pip install -r requirements.txt pytest
+pip install -r requirements.txt -r requirements-dev.txt
+git config core.hooksPath .githooks              # push 전 테스트 게이트 켜기 (한 번만)
 python -m pytest -q                              # 테스트
 python -m kyungbun preview closing --offline    # 예시 데이터로 미리보기
+python -m kyungbun replaycheck 2026-12-07        # 스냅샷 원본 값 vs 재현 값 나란히 (AI·외부 요청 없음)
 ```
+- push 전 테스트 게이트(`.githooks/pre-push`): push 하려는 커밋 그대로를 임시 폴더에 꺼내 테스트 전체를 돌리고, 하나라도 실패하면 push 를 막습니다. 파이썬 경로는 `git config hooks.python <경로>` 로 지정 (없으면 `.venv` → `venv` → `python3`).

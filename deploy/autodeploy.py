@@ -5,6 +5,8 @@
  2. 새 커밋을 임시 폴더(git worktree)에 따로 꺼내서 검사 → 지금 돌고 있는 코드는 건드리지 않음
     - requirements.txt 가 바뀌었으면 pip install
     - 문법 검사(compileall) + import 검사 + CLI 도움말 실행
+    - 테스트 전체(pytest) 실행: 하나라도 실패하면 배포하지 않고 지금 버전을 그대로 둔 채 알림
+      (pytest 가 없으면 requirements-dev.txt 로 설치. 설치가 안 되면 역시 배포 보류)
  3. 검사 통과 시에만 실제 폴더를 새 커밋으로 올리고(fast-forward) 봇 재시작 → 켜졌는지 확인
     재시작 후 봇이 안 켜지면 이전 커밋으로 되돌리고 다시 재시작
  4. 결과를 관리자에게만 텔레그램으로: 성공 "✅ 배포 완료 (커밋 메시지)" + [regen 오늘] 버튼, 실패 사유 한 줄
@@ -85,7 +87,45 @@ def save_state(**kw) -> None:
     STATE.write_text(json.dumps(s, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
-def check_candidate(new: str, old: str) -> None:
+class EnvProblem(RuntimeError):
+    """코드가 아니라 서버 환경 문제(테스트 도구 설치 실패 등): 커밋을 '실패'로 찍지 않고 2분마다 다시 시도."""
+
+
+TEST_TIMEOUT = 600
+
+
+def ensure_pytest(work: Path) -> None:
+    if subprocess.run([str(PY), "-c", "import pytest"], capture_output=True).returncode == 0:
+        return
+    req = work / "requirements-dev.txt"
+    try:
+        sh(str(PY), "-m", "pip", "install", "-q", *(["-r", str(req)] if req.exists() else ["pytest"]), timeout=900)
+    except Exception as e:  # noqa: BLE001
+        raise EnvProblem(f"테스트 도구(pytest) 설치 실패: {one_line(e)}") from e
+
+
+def run_tests(work: Path) -> str:
+    """새 커밋의 테스트 전체 실행. 실패하면 예외(한 줄 요약: 몇 개 실패, 어떤 테스트)."""
+    ensure_pytest(work)
+    env = {k: v for k, v in os.environ.items()
+           if not k.endswith(("_KEY", "_TOKEN", "_SECRET", "_ID"))}      # 테스트에 실제 키가 들어가지 않게
+    try:
+        r = subprocess.run([str(PY), "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=work, env=env,
+                           capture_output=True, text=True, timeout=TEST_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"테스트 실패: {TEST_TIMEOUT // 60}분 안에 끝나지 않음") from None
+    out = (r.stdout or "") + (r.stderr or "")
+    summary = next((l.strip("= ").strip() for l in reversed(out.splitlines())
+                    if re.search(r"\d+ (passed|failed|error)", l)), "")
+    if r.returncode != 0:
+        failed = [l.split()[1].split("::")[-1] for l in out.splitlines() if l.startswith(("FAILED ", "ERROR "))]
+        names = ", ".join(failed[:3]) + (" 외" if len(failed) > 3 else "")
+        raise RuntimeError(f"테스트 실패: {summary or f'pytest 종료 코드 {r.returncode}'}"
+                           + (f" ({names})" if names else ""))
+    return summary
+
+
+def check_candidate(new: str, old: str) -> str:
     """새 커밋을 임시 폴더에 꺼내 검사. 실패하면 예외 (실제 폴더·봇은 그대로)."""
     sh("git", "worktree", "prune", check=False)
     tmp = Path(tempfile.mkdtemp(prefix="kyungbun-deploy-"))
@@ -99,6 +139,7 @@ def check_candidate(new: str, old: str) -> None:
         sh(str(PY), "-c", "import kyungbun.bot, kyungbun.collect, kyungbun.writer, kyungbun.validate, kyungbun.regen",
            cwd=work)
         sh(str(PY), "-m", "kyungbun", "--help", cwd=work)
+        return run_tests(work)
     finally:
         sh("git", "worktree", "remove", "--force", str(work), check=False)
         shutil.rmtree(tmp, ignore_errors=True)
@@ -214,10 +255,13 @@ def main() -> int:
         report_failure(f"서버에만 있는 파일과 새 커밋 파일이 겹침: {', '.join(clash[:3])}", short, msg, now_ts, warn)
         return 1
     try:
-        check_candidate(new, old)
+        tests = check_candidate(new, old)
+    except EnvProblem as e:                                 # 서버 환경 문제: 다음 주기에 다시 시도
+        report_failure(f"배포 보류(지금 버전 유지): {one_line(e)}", short, msg, now_ts)
+        return 1
     except Exception as e:  # noqa: BLE001
         save_state(failed_check_commit=new)
-        report_failure(f"새 커밋 검사 실패: {one_line(e)}", short, msg, now_ts)
+        report_failure(f"배포 안 함(지금 버전 {old[:7]} 유지) - 새 커밋 검사 실패: {one_line(e)}", short, msg, now_ts)
         return 1
     try:
         sh("git", "merge", "-q", "--ff-only", new)
@@ -234,7 +278,7 @@ def main() -> int:
     recovered = clear_failure()
     save_state(last_deploy=now, deployed_commit=new, deployed_message=msg, failed_check_commit=None,
                failed_commit=None, last_result=f"배포 완료 {short}")
-    notify(f"✅ 배포 완료 ({msg})\n{old[:7]} → {short}{recovered}", regen_button=True)
+    notify(f"✅ 배포 완료 ({msg})\n{old[:7]} → {short} · 테스트 {tests or '통과'}{recovered}", regen_button=True)
     return 0
 
 

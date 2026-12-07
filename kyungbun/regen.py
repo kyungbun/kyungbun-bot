@@ -47,12 +47,42 @@ def find_drafts(day: date, path: Path | None = None) -> dict[str, dict]:
     return best
 
 
-def find_snapshot(day: date, kind: str, draft: dict | None, folder: Path | None = None) -> Path | None:
-    """그날 그 시간대 스냅샷 (data/snapshots/ 바로 아래만. 테스트 실행분 data/snapshots/test/ 는 제외)."""
+def _snap_minutes(p: Path) -> int | None:
+    """'2026-12-07_0745_morning.json' → 7*60+45."""
+    try:
+        hm = p.name.split("_")[1]
+        return int(hm[:2]) * 60 + int(hm[2:4])
+    except (IndexError, ValueError):
+        return None
+
+
+def snapshot_candidates(day: date, kind: str, folder: Path | None = None) -> list[Path]:
+    """그날 그 종류 스냅샷 전부 (data/snapshots/ 바로 아래만. 테스트 실행분 data/snapshots/test/ 는 제외)."""
+    return sorted((folder or DATA_DIR / "snapshots").glob(f"{day.isoformat()}_*_{kind}.json"))
+
+
+def find_snapshot(day: date, kind: str, draft: dict | None, folder: Path | None = None,
+                  settings=None, drafts_file: Path | None = None) -> Path | None:
+    """그날 그 시간대 스냅샷 하나.
+    1) 초안이 가리키는 스냅샷  2) 그날 채널로 나간 초안의 스냅샷  3) 정해진 수집 시각(아침 07:45)에 가장 가까운 것.
+    예전 코드는 밤에 /run 으로 돌린 것도 같은 폴더에 저장했기 때문에 '마지막 파일'을 고르면 안 됨
+    (12/7 재현이 23:23 데이터를 07:45 라벨로 보여줄 수 있었음)."""
     if draft and draft.get("snapshot_path") and Path(draft["snapshot_path"]).exists():
         return Path(draft["snapshot_path"])
-    found = sorted((folder or DATA_DIR / "snapshots").glob(f"{day.isoformat()}*_{kind}.json"))
-    return found[-1] if found else None
+    found = snapshot_candidates(day, kind, folder)
+    if not found:
+        return None
+    if drafts_file is None and folder is not None:
+        drafts_file = folder.parent / "drafts.json"       # data/snapshots → data/drafts.json
+    sent = find_drafts(day, drafts_file).get(kind)
+    if sent and sent.get("status") == "published":
+        sp = Path(sent.get("snapshot_path") or "")
+        if sp.name in {f.name for f in found}:
+            return next(f for f in found if f.name == sp.name)
+    from .config import DEFAULT_TIMES, _parse_hm
+    target = settings.briefings[kind].collect if settings else _parse_hm(DEFAULT_TIMES[kind][0])
+    goal = target.hour * 60 + target.minute
+    return min(found, key=lambda f: (abs((_snap_minutes(f) if _snap_minutes(f) is not None else 9999) - goal), f.name))
 
 
 def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool = True) -> dict:
@@ -124,12 +154,13 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
 def _upgrade_morning_basis(snap: dict, tz) -> None:
     """예전 스냅샷 재현용: 값마다 시점을 새 규칙으로 다시 계산 (예전 코드는 VIX·10년물을 날짜와 상관없이
     '미국 종가'로 표시). 지난주 성적표는 월요일 아침에서 빠졌으므로 코스피·코스닥 한 줄 데이터로 바꿈."""
-    from .collect import LAST_WEEK_KR, _us_session_date, mark_basis
+    from .collect import LAST_WEEK_KR, _us_session_date, apply_us_intraday, mark_basis
 
     rows = snap.get("global_markets") or []
     us_day = _us_session_date(rows)
     if rows and us_day:
         mark_basis(rows, us_day, tz)
+        apply_us_intraday(snap, rows, _as_of(snap, tz), tz)
     old = snap.pop("last_week", None) or []
     snap.pop("last_week_live", None)
     snap.pop("last_week_kospi", None)
@@ -172,13 +203,13 @@ def morning_prev_close(snap: dict, day: date) -> dict:
 def replay(settings, day: date, kind: str, folder: Path | None = None) -> tuple[dict, Path] | None:
     """테스트 모드: 그날 그 시간대 스냅샷을 새 코드로 다시 처리 (실시간 데이터 대신). 없으면 None.
     기사 원문은 다시 열지 않습니다(그때 확인한 결과 그대로) → 같은 입력으로 재현."""
-    sp = find_snapshot(day, kind, None, folder)
+    sp = find_snapshot(day, kind, None, folder, settings)
     if not sp:
         return None
     old = json.loads(sp.read_text(encoding="utf-8"))
     prev = None
     if kind != "morning":
-        mp = find_snapshot(day, "morning", None, folder)
+        mp = find_snapshot(day, "morning", None, folder, settings)
         if mp:
             prev = morning_prev_close(json.loads(mp.read_text(encoding="utf-8")), day)
     snap = upgrade(old, settings, prev, refetch=False)
@@ -201,7 +232,7 @@ def run(settings, day: date, writer, dm: bool = True, refetch: bool = True, say=
             with usage.metering(meter):
                 for kind in KINDS4:
                     d = drafts.get(kind)
-                    sp = find_snapshot(day, kind, d)
+                    sp = find_snapshot(day, kind, d, settings=settings)
                     if not sp:
                         say(f"[{kind}] 그날 스냅샷이 없어 건너뜀")
                         continue

@@ -44,6 +44,7 @@ FORMATS = {
 • 3대 지수, 필라델피아 반도체, VIX, 미국 10년물 금리 한 줄씩
 • 미국장을 움직인 이슈 1~2개 (뉴스 근거)
 ※ 미국장 시점은 반드시 us_session.label 로 부른다. label 이 '간밤'이 아니면(주말·휴일 뒤) '간밤', '어젯밤', '전날 밤'이라는 말을 절대 쓰지 않는다.
+※ us_session.intraday 가 true 면(미국 장이 열려 있는 시간에 만든 초안) 제목은 '🇺🇸 미국 장중 (DATA basis.us_close)' 그대로 쓰고, '마감', '종가', '마쳤다' 같은 말을 쓰지 않는다 (아직 장중인 값).
 
 💱 환율·원자재 (DATA basis.live)
 • 원/달러, 유가, 금, 비트코인, 미국 지수 선물 중 의미 있는 것
@@ -408,14 +409,16 @@ class TemplateWriter:
             d=_date_str(snap) + (f"({snap['weekday']})" if snap.get("weekday") else ""))
         greeting = WEEKLY_LINES[mood] if snap["kind"] == "weekly" else m["line"]
         us = snap.get("us_session") or {}
-        if snap.get("week_start"):
+        if snap.get("week_start") and us.get("intraday"):
+            greeting = "새로운 한 주가 시작됐습니다. 미국 증시는 지금 장이 열려 있습니다."
+        elif snap.get("week_start"):
             greeting = f"새로운 한 주가 시작됐습니다. {us.get('label', '지난주')} 미국 증시는 {MONDAY_WORD[mood]} 마감했습니다."
         lines = [title, f"{m['emoji']} {greeting}", ""]
         basis = snap.get("basis") or {}
         if snap.get("global_markets"):
             closes = [r for r in snap["global_markets"] if r.get("basis") != "실시간"]
             lives = [r for r in snap["global_markets"] if r.get("basis") == "실시간"]
-            title = f"🇺🇸 {us['label']} 미국장" if us else "🌎 해외 시장"
+            title = ("🇺🇸 미국 장중" if us.get("intraday") else f"🇺🇸 {us['label']} 미국장") if us else "🌎 해외 시장"
             lines.append(title + (f" ({basis['us_close']})" if basis.get("us_close") else ""))
             lines += [f"• {r['name']} {_fmt_row(r)}" for r in closes]
             if lives:

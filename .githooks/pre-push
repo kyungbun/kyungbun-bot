@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# push 전 테스트 게이트: push 하려는 커밋 그대로(작업 중인 파일이 아니라)를 임시 폴더에 꺼내 테스트 전체를 돌리고,
+# 하나라도 실패하면 push 를 막습니다.
+# 설치(한 번):  git config core.hooksPath .githooks
+# 파이썬 지정:  git config hooks.python /경로/venv/bin/python   (없으면 .venv → venv → python3 순)
+set -u
+ROOT="$(git rev-parse --show-toplevel)"
+PY="$(git config hooks.python || true)"
+if [ -z "$PY" ]; then
+  for c in "$ROOT/.venv/bin/python" "$ROOT/venv/bin/python" "$(command -v python3 || true)"; do
+    [ -n "$c" ] && [ -x "$c" ] && { PY="$c"; break; }
+  done
+fi
+"$PY" -c "import pytest" 2>/dev/null || { echo "❌ pre-push: pytest 가 없습니다 ($PY). pip install -r requirements-dev.txt"; exit 1; }
+
+ZERO=0000000000000000000000000000000000000000
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$local_sha" = "$ZERO" ] && continue            # 브랜치 삭제 push
+  work="$(mktemp -d)/src"
+  git worktree add -q --detach "$work" "$local_sha" >/dev/null 2>&1 || { echo "❌ pre-push: 임시 폴더 준비 실패"; exit 1; }
+  echo "▶ push 전 테스트: ${local_sha:0:7} ($remote_ref)"
+  if ! (cd "$work" && "$PY" -m pytest -q -p no:cacheprovider); then
+    echo "❌ 테스트 실패 → push 를 막았습니다. 고친 뒤 다시 push 하세요."
+    status=1
+  fi
+  git worktree remove --force "$work" >/dev/null 2>&1
+  rm -rf "$(dirname "$work")"
+  [ $status -ne 0 ] && break
+done
+exit $status

@@ -315,6 +315,21 @@ def check_time_words(text: str, kind: str | None) -> list[str]:
     return [f"시간대에 맞지 않는 표현: '{w}' ({writer.TIME_SLOT[kind][0]} 발송분)" for w in banned if w in prose]
 
 
+def check_us_intraday(text: str, snap: dict) -> list[str]:
+    """미국 장중에 만든 초안: 미국 블록을 '종가'·'마감'으로 쓰면 실패."""
+    if not (snap.get("us_session") or {}).get("intraday"):
+        return []
+    fails = []
+    if "미국 종가" in text:
+        fails.append("미국 장중 데이터인데 '미국 종가'로 표시")
+    block = next((b for b in text.split("\n\n") if b.lstrip().startswith("🇺🇸")), "")
+    if block and not block.lstrip().startswith("🇺🇸 미국 장중"):
+        fails.append("미국 장중 데이터인데 블록 제목이 '🇺🇸 미국 장중 (HH:MM 기준)'이 아님")
+    if re.search(r"마감|종가|마쳤", block):
+        fails.append("미국 장중 데이터인데 미국 블록에 '마감/종가' 표현")
+    return fails
+
+
 def check(text: str, snap: dict | None, judge=None) -> list[str]:
     if not snap:
         return ["검증용 데이터(스냅샷)를 찾지 못함"]
@@ -322,6 +337,7 @@ def check(text: str, snap: dict | None, judge=None) -> list[str]:
     fails = []
     fails += check_numbers(text, snap)
     fails += check_block_basis(text, snap)
+    fails += check_us_intraday(text, snap)
     fails += [f"기준가/수급 경고: {w}" for w in snap.get("warnings") or []]      # [2][4]
     fails += check_week_vs_day(snap)
     fails += check_news_age(snap)

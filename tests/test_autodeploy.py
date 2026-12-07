@@ -82,8 +82,57 @@ def test_restart_failure_rolls_back(fake):
 def test_check_candidate_on_real_commit(monkeypatch):
     """실제 커밋을 임시 폴더에 꺼내 문법·import 검사 (지금 폴더는 건드리지 않음)."""
     monkeypatch.setattr(ad, "PY", Path(sys.executable))
+    ran = []
+    monkeypatch.setattr(ad, "run_tests", lambda work: ran.append(work) or "1 passed")   # 테스트 안에서 테스트 재귀 방지
     head = ad.sh("git", "rev-parse", "HEAD")
-    ad.check_candidate(head, head)
+    assert ad.check_candidate(head, head) == "1 passed" and ran
+
+
+def _suite(tmp_path, body):
+    work = tmp_path / "src"
+    (work / "tests").mkdir(parents=True)
+    (work / "tests" / "test_x.py").write_text(body, encoding="utf-8")
+    return work
+
+
+def test_run_tests_pass_returns_summary(tmp_path, monkeypatch):
+    monkeypatch.setattr(ad, "PY", Path(sys.executable))
+    out = ad.run_tests(_suite(tmp_path, "def test_a():\n    assert True\n"))
+    assert "1 passed" in out
+
+
+def test_run_tests_failure_names_tests_and_hides_keys(tmp_path, monkeypatch):
+    monkeypatch.setattr(ad, "PY", Path(sys.executable))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "should-not-leak")
+    body = ("import os\n"
+            "def test_ok():\n    assert 'ANTHROPIC_API_KEY' not in os.environ\n"
+            "def test_broken():\n    assert 1 == 2\n")
+    with pytest.raises(RuntimeError) as e:
+        ad.run_tests(_suite(tmp_path, body))
+    msg = str(e.value)
+    assert msg.startswith("테스트 실패: 1 failed, 1 passed") and "test_broken" in msg and "\n" not in msg
+
+
+def test_failed_tests_block_deploy_and_keep_old_version(fake):
+    def check(new, old):
+        raise RuntimeError("테스트 실패: 1 failed, 162 passed in 7.1s (test_broken)")
+    ad.check_candidate = check
+    assert ad.main() == 1
+    assert fake["head"] == "a" * 40                                   # 병합 안 함 → 지금 버전 유지
+    assert not any(c[:2] == ("git", "merge") for c in fake["calls"])
+    assert not any(c[:2] == ("systemctl", "restart") for c in fake["calls"])
+    text = fake["notes"][0][0]
+    assert "배포 안 함(지금 버전 aaaaaaa 유지)" in text and "test_broken" in text
+    assert ad.main() == 0 and len(fake["notes"]) == 1                 # 같은 커밋은 다시 검사·알림 안 함
+
+
+def test_pytest_install_problem_retries_without_marking_commit(fake):
+    def check(new, old):
+        raise ad.EnvProblem("테스트 도구(pytest) 설치 실패: 네트워크")
+    ad.check_candidate = check
+    assert ad.main() == 1 and fake["head"] == "a" * 40
+    assert "배포 보류(지금 버전 유지)" in fake["notes"][0][0]
+    assert ad.load_state().get("failed_check_commit") is None
 
 
 MERGE_ERR = ("git merge -q 실패: error: The following untracked working tree files would be overwritten by merge:\n"

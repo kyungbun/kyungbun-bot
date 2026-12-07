@@ -4,6 +4,7 @@
   python -m kyungbun preview morning           실제 데이터로 초안만 만들어 화면에 출력 (발송 안 함)
   python -m kyungbun preview closing --offline 인터넷 없이 예시 데이터로 출력 (AI 키 있으면 AI 사용)
   python -m kyungbun regen 2026-12-07          그날 4개 브리핑을 새 코드로 다시 만들어 수정 전/후 비교 (관리자 DM)
+  python -m kyungbun replaycheck 2026-12-07    스냅샷 원본 값 vs 재현 값 나란히 (AI·외부 요청 없음)
 """
 from __future__ import annotations
 
@@ -125,6 +126,9 @@ def main(argv=None):
     rg.add_argument("--no-ai", action="store_true", help="AI 없이 숫자만 (비용 없음)")
     rg.add_argument("--no-dm", action="store_true", help="관리자 DM 없이 화면에만")
     rg.add_argument("--no-refetch", action="store_true", help="일정·주간 성적표를 다시 받지 않음")
+    rc = sub.add_parser("replaycheck", help="스냅샷 원본 값과 재현 값을 나란히 비교 (AI·외부 요청 없음)")
+    rc.add_argument("day", type=date.fromisoformat, help="예: 2026-12-07")
+    rc.add_argument("--kind", default="morning", choices=KINDS)
     args = p.parse_args(argv)
 
     if args.cmd == "setkey":
@@ -148,6 +152,9 @@ def main(argv=None):
         from .writer import TemplateWriter, make_writer
         regen_run(settings, args.day, TemplateWriter() if args.no_ai else make_writer(settings),
                   dm=not args.no_dm, refetch=not args.no_refetch)
+    elif args.cmd == "replaycheck":
+        from .replaycheck import report
+        print(report(settings, args.day, args.kind))
 
 
 if __name__ == "__main__":

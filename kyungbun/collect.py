@@ -168,6 +168,31 @@ def mark_basis(rows: list[dict], us_day: date, tz) -> None:
         r["basis"] = "미국 종가" if r.get("symbol") in US_CLOSE_SYMBOLS and _et_date(r) == us_day else "실시간"
 
 
+ET = ZoneInfo("America/New_York")
+
+
+def us_market_open(now: datetime, us_day: date | None) -> bool:
+    """미국 정규장이 열려 있는 시간인지 (뉴욕 시각 평일 09:30~16:00, 한국시간 23:30~06:00 / 서머타임 22:30~05:00)
+    이면서 마지막 S&P500 시세가 오늘(뉴욕) 거래일 것. 휴장일이면 시세 날짜가 달라 False."""
+    et = now.astimezone(ET)
+    return (et.weekday() < 5 and (9, 30) <= (et.hour, et.minute) < (16, 0) and us_day == et.date())
+
+
+def apply_us_intraday(snap: dict, rows: list[dict], now: datetime, tz) -> bool:
+    """미국 장중에 돌린 아침 브리핑(/run morning live): '미국 종가'가 아니라 '미국 장중 (HH:MM 기준)'."""
+    us_day = _us_session_date(rows)
+    if not us_market_open(now, us_day):
+        return False
+    ts = next((r.get("market_time") for r in rows if r.get("symbol") == "^GSPC" and r.get("market_time")), None)
+    hm = datetime.fromtimestamp(ts, tz).strftime("%H:%M") if ts else now.astimezone(tz).strftime("%H:%M")
+    for r in rows:
+        if r.get("basis") == "미국 종가":
+            r["basis"] = "미국 장중"
+    snap["us_session"] = {**(snap.get("us_session") or {}), "label": "미국 장중", "intraday": True}
+    snap.setdefault("basis", {})["us_close"] = f"{hm} 기준"
+    return True
+
+
 def _day_label(d: date) -> str:
     return f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]})"
 
@@ -242,6 +267,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
                                      if str(r.get("traded_at") or "")[:10] in ("", kr_day.isoformat())]
         snap["basis"] = {"us_close": f"{snap['us_session']['date']} 미국 종가 기준", "live": _hm(now),
                          "kr_previous": f"{snap['kr_previous_session']['date']} 종가 기준"}
+        apply_us_intraday(snap, rows, now, settings.tz)       # 미국 장중 실행이면 '미국 장중 (HH:MM 기준)'
         # 아침에 본 '전일 종가'를 하루 기준으로 저장 (이후 브리핑이 같은 기준으로 등락 계산)
         prev = state.prev_close_from_indexes(snap["kr_previous_close"], today)
         # 원/달러: 아침 시점 야후의 전일 종가를 하루 기준으로

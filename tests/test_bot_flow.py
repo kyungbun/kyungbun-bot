@@ -1,7 +1,7 @@
 """가짜 텔레그램으로 '초안 작성 → 검수 요청 → 답장 수정 → 승인 → 채널 발송' 흐름을 확인합니다."""
 import asyncio
 import json
-from datetime import time
+from datetime import date, datetime, time
 from pathlib import Path
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -178,7 +178,7 @@ def test_failed_checks_block_auto_publish(setup):
 
 def _snapdir(tmp_path):
     folder = tmp_path / "snapshots"
-    folder.mkdir(exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
     snap = json.loads((FIX / "snapshot_closing.json").read_text(encoding="utf-8"))
     snap.update(kind="morning", as_of="2026-12-07 07:40 KST")
     (folder / "2026-12-07_0740_morning.json").write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
@@ -344,3 +344,120 @@ def test_replay_old_morning_snapshot_fixes_basis(setup, tmp_path, monkeypatch):
     assert "💱 환율·선물·원자재 (12/7 07:45 기준)" in d.text and "23:23" not in d.text
     assert "📊 지난주 코스피 5,241.55 (🔺+6.63%) · 코스닥 711.39 (🔺+0.34%)" in d.text
     assert not [c for c in d.checks if "시점 섞임" in c or "스냅샷" in c]
+
+
+def _real_0745_and_night(folder, fri_close_vix=True):
+    """12/7 실제 아침 발송본 값(원/달러 1,316.59, VIX 21.67 = 금요일 종가)이 든 07:45 스냅샷과,
+    같은 폴더에 예전 코드가 밤 /run 으로 저장한 23:23 스냅샷(원/달러 1,312.87, VIX 22.74)."""
+    fri = datetime(2026, 12, 4, 16, 0, tzinfo=ZoneInfo("America/New_York")).timestamp()
+    night = datetime(2026, 12, 7, 9, 20, tzinfo=ZoneInfo("America/New_York")).timestamp()
+    sun = datetime(2026, 12, 6, 17, 40, tzinfo=ZoneInfo("America/New_York")).timestamp()
+
+    def snap(as_of, krw, krw_pct, vix, vix_pct, ts_vix, ts_fx):
+        row = lambda sym, name, price, pct, ts: {"symbol": sym, "name": name, "price": price,  # noqa: E731
+                                                 "change_pct": pct, "change": 0.0, "market_time": ts}
+        return {"kind": "morning", "as_of": as_of, "week_start": True,
+                "global_markets": [row("^GSPC", "S&P500", 7297.07, -1.47, fri),
+                                   row("^VIX", "VIX(공포지수)", vix, vix_pct, ts_vix),
+                                   row("KRW=X", "원/달러 환율", krw, krw_pct, ts_fx)],
+                "us_session": {"date": "12/4(금)", "label": "지난 금요일(12/4)"},
+                "basis": {"us_close": "12/4(금) 미국 종가 기준", "live": f"12/7 {as_of[11:16]} 기준"},
+                "this_week_events": [], "news": [], "expert_views": [], "errors": []}
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "2026-12-07_0745_morning.json").write_text(json.dumps(
+        snap("2026-12-07 07:45 KST", 1316.59, 0.12, 21.67, 3.29, fri, sun), ensure_ascii=False), encoding="utf-8")
+    (folder / "2026-12-07_2323_morning.json").write_text(json.dumps(
+        snap("2026-12-07 23:23 KST", 1312.87, -0.40, 22.74, 4.94, night, night), ensure_ascii=False), encoding="utf-8")
+
+
+def test_replay_uses_0745_snapshot_not_night_run(setup, tmp_path, monkeypatch):
+    """같은 날 밤 /run 스냅샷(23:23)이 같은 폴더에 있어도, 재현은 정규 수집 시각(07:45) 스냅샷의 값을 씀.
+    (예전에는 '그날 마지막 파일'을 골라 23:23 값이 나올 수 있었음)"""
+    b, fbot, jq = setup
+    b._now = lambda: datetime(2026, 12, 8, 0, 10, tzinfo=ZoneInfo("Asia/Seoul"))
+    folder = tmp_path / "data" / "snapshots"
+    _real_0745_and_night(folder)
+    b.snap_dir = folder
+    monkeypatch.setattr(botmod, "build_snapshot", lambda *a: pytest.fail("실시간 수집 금지"))
+    asyncio.run(b.produce("morning", fbot, jq, manual=True, source="2026-12-07"))
+    d = b.store.pending()[0]
+    assert d.text.splitlines()[0] == "🧪 스냅샷 재현: 12/7 07:45 데이터"
+    assert "1,316.59" in d.text and "21.67" in d.text
+    assert "1,312.87" not in d.text and "22.74" not in d.text
+    assert any("2026-12-07_0745_morning.json" in m.text for m in fbot.sent)
+
+
+def test_find_snapshot_prefers_published_draft(tmp_path):
+    from kyungbun import regen
+    folder = tmp_path / "data" / "snapshots"
+    _real_0745_and_night(folder)
+    (folder / "2026-12-07_0752_morning.json").write_text("{}", encoding="utf-8")
+    assert regen.find_snapshot(date(2026, 12, 7), "morning", None, folder).name == "2026-12-07_0745_morning.json"
+    (tmp_path / "data" / "drafts.json").write_text(json.dumps({"x": {
+        "kind": "morning", "status": "published", "created_at": "2026-12-07T07:52:00+09:00",
+        "snapshot_path": "/root/kyungbun-bot/data/snapshots/2026-12-07_0752_morning.json"}}), encoding="utf-8")
+    assert regen.find_snapshot(date(2026, 12, 7), "morning", None, folder).name == "2026-12-07_0752_morning.json"
+
+
+def test_replaycheck_side_by_side_without_network(tmp_path, monkeypatch):
+    from kyungbun import replaycheck
+    folder = tmp_path / "data" / "snapshots"
+    _real_0745_and_night(folder)
+    out = replaycheck.report(make_settings(), date(2026, 12, 7), "morning", folder)
+    print("\n" + out)
+    assert "▶ 2026-12-07_0745_morning.json" in out and "외부 요청 시도 0건" in out
+    fx = next(l for l in out.splitlines() if l.startswith("원/달러"))
+    assert fx.count("1,316.59") == 2 and "≠" not in fx and "✅" in fx
+    assert "1,312.87" not in out.split("재현 초안")[1]
+
+
+def _us_rows(ts):
+    return [{"symbol": "^GSPC", "name": "S&P500", "price": 7252.8, "change_pct": -0.61, "change": -44.0, "market_time": ts},
+            {"symbol": "^VIX", "name": "VIX(공포지수)", "price": 23.1, "change_pct": 1.2, "change": 0.3, "market_time": ts},
+            {"symbol": "KRW=X", "name": "원/달러 환율", "price": 1312.87, "change_pct": -0.4, "change": -5.0, "market_time": ts}]
+
+
+@pytest.mark.parametrize("kst,open_", [((2026, 12, 7, 23, 58), True), ((2026, 12, 8, 5, 59), True),
+                                       ((2026, 12, 7, 23, 29), False), ((2026, 12, 8, 6, 0), False),
+                                       ((2026, 12, 8, 7, 45), False)])
+def test_us_market_open_window(kst, open_):
+    """한국시간 23:30~06:00 (12월, 서머타임 아님) 에만 장중."""
+    from kyungbun.collect import us_market_open
+    now = datetime(*kst, tzinfo=ZoneInfo("Asia/Seoul"))
+    us_day = now.astimezone(ZoneInfo("America/New_York")).date()
+    assert us_market_open(now, us_day) is open_
+
+
+def test_morning_live_during_us_session_says_intraday(monkeypatch):
+    """/run morning live 를 미국 장중(12/7 23:58 KST)에 돌리면 '미국 종가 기준' 대신 '미국 장중 (23:58 기준)'."""
+    from kyungbun import collect, validate
+    from kyungbun.writer import TemplateWriter
+    tz = ZoneInfo("Asia/Seoul")
+    now = datetime(2026, 12, 7, 23, 58, tzinfo=tz)
+    ts = now.timestamp()
+    monkeypatch.setattr(collect.yahoo, "quotes", lambda syms: (_us_rows(ts), []))
+    monkeypatch.setattr(collect, "_kr_indexes", lambda errors: [])
+    for name in ("_calendar", "_news", "_experts", "_disclosures", "_last_week_kr"):
+        if hasattr(collect, name):
+            monkeypatch.setattr(collect, name, lambda *a, **k: [])
+    monkeypatch.setattr(collect.state, "update", lambda *a, **k: None)
+    snap = collect.build_snapshot("morning", make_settings(), now)
+    assert snap["us_session"]["intraday"] and snap["basis"]["us_close"] == "23:58 기준"
+    text = TemplateWriter().write(snap, "down")
+    print("\n" + text)
+    assert "🇺🇸 미국 장중 (23:58 기준)" in text and "미국 종가" not in text
+    block = text.split("🇺🇸")[1].split("\n\n")[0]
+    assert "S&P500" in block and "VIX" in block and "원/달러" not in block
+    assert validate.check_us_intraday(text, snap) == []
+    assert validate.check_us_intraday(text.replace("🇺🇸 미국 장중 (23:58 기준)", "🇺🇸 오늘(12/7) 미국장 (12/7(월) 미국 종가 기준)"), snap)
+
+
+def test_morning_at_0745_still_close(monkeypatch):
+    from kyungbun import collect
+    now = datetime(2026, 12, 8, 7, 45, tzinfo=ZoneInfo("Asia/Seoul"))
+    close = datetime(2026, 12, 7, 16, 0, tzinfo=ZoneInfo("America/New_York")).timestamp()
+    snap = {"basis": {"us_close": "12/7(월) 미국 종가 기준"}}
+    rows = _us_rows(close)
+    collect.mark_basis(rows, date(2026, 12, 7), ZoneInfo("Asia/Seoul"))
+    assert not collect.apply_us_intraday(snap, rows, now, ZoneInfo("Asia/Seoul"))
+    assert snap["basis"]["us_close"] == "12/7(월) 미국 종가 기준" and rows[0]["basis"] == "미국 종가"
