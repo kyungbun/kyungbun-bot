@@ -94,14 +94,14 @@
    "title": "SK하이닉스, 미 반도체 강세에 장초반 4%대 상승",
    "source": "머니투데이",
    "link": "https://example.com",
-   "published_ts": null,
+   "published_ts": 1796601600.0,
    "query": "예시"
   },
   {
    "title": "[특징주] 예시반도체, 대규모 공급계약 소식에 급등",
    "source": "이데일리",
    "link": "https://example.com",
-   "published_ts": null,
+   "published_ts": 1796598000.0,
    "query": "예시"
   }
  ],
@@ -114,5 +114,6 @@
    "외국인(억원)": 900.0,
    "기관(억원)": 250.0
   }
- }
+ },
+ "as_of_ts": 1796605200.0
 }

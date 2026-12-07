@@ -144,7 +144,7 @@ def _hm(now: datetime) -> str:
 def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -> dict:
     now = now or datetime.now(settings.tz)
     errors: list[str] = []
-    snap: dict = {"kind": kind, "as_of": now.strftime("%Y-%m-%d %H:%M KST"),
+    snap: dict = {"kind": kind, "as_of": now.strftime("%Y-%m-%d %H:%M KST"), "as_of_ts": now.timestamp(),
                   "weekday": "월화수목금토일"[now.weekday()]}
     nq = settings.news.get(kind, [])
     max_news = int(settings.news.get("max_items", 15))

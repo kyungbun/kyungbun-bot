@@ -264,7 +264,7 @@
    "title": "[주간증시전망] FOMC 앞두고 관망세…반도체 실적 주목",
    "source": "한국경제",
    "link": "https://example.com",
-   "published_ts": null,
+   "published_ts": 1796554800.0,
    "query": "예시"
   }
  ],
@@ -272,5 +272,6 @@
  "basis": {
   "us_close": "12/4(금) 미국 종가 기준",
   "last_week": "12/4(금) 종가 기준, 1주 전 대비"
- }
+ },
+ "as_of_ts": 1796558400.0
 }

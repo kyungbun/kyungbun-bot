@@ -94,17 +94,18 @@
    "title": "[마감시황] 코스피, 외국인 순매수에 1%대 상승…반도체 강세",
    "source": "한국경제",
    "link": "https://example.com",
-   "published_ts": null,
+   "published_ts": 1796623200.0,
    "query": "예시"
   },
   {
    "title": "예시화학, 3분기 실적 부진에 6% 하락",
    "source": "서울경제",
    "link": "https://example.com",
-   "published_ts": null,
+   "published_ts": 1796619600.0,
    "query": "예시"
   }
  ],
  "disclosures": [],
- "errors": []
+ "errors": [],
+ "as_of_ts": 1796626800.0
 }

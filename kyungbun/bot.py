@@ -10,7 +10,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOpti
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
-from . import alerts, events
+from . import alerts, events, validate
 from .collect import build_snapshot, save_snapshot
 from .config import ASSETS_DIR, KIND_LABEL, KINDS, Settings
 from .market_calendar import is_trading_day
@@ -75,12 +75,18 @@ class BriefingBot:
 
     async def _send_preview(self, bot, d: Draft, errors: list[str] | None = None):
         deadline = datetime.fromisoformat(d.deadline).strftime("%H:%M")
+        d.checks = validate.check(d.text, self._load_snapshot(d))   # 새 초안·재작성·수정 때마다 다시 검증
         info = [f"📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})",
                 f"• 경분이 표정: {MOODS[d.mood]['label']}",
                 f"• 승인 마감: {deadline} (" + ("지나면 자동 발송" if self.s.briefings[d.kind].auto_publish_on_timeout
                                                else "지나면 자동 취소") + ")"]
         if d.note:
             info.append(f"• ⚠️ {d.note}")
+        if d.checks:
+            info.append(f"• 🚫 발송 전 검증 실패 {len(d.checks)}건 (자동 발송 안 함, 확인 후 직접 승인):")
+            info += [f"   - {c}" for c in d.checks[:12]]
+        else:
+            info.append("• ✅ 발송 전 검증 통과")
         if errors:
             info.append(f"• 데이터 수집 실패 {len(errors)}건 (해당 정보는 빠짐): " + "; ".join(errors)[:600])
         info.append("• 고치려면 아래 초안에 답장하세요 (! 로 시작하면 AI 수정)")
@@ -156,7 +162,7 @@ class BriefingBot:
         d = self.store.get(context.job.data)
         if not d or d.status != PENDING:
             return
-        if self.s.briefings[d.kind].auto_publish_on_timeout:
+        if self.s.briefings[d.kind].auto_publish_on_timeout and not d.checks:
             await self.publish(context.bot, d)
             await self._tell_admin(context.bot, f"⏰ 승인 마감이 지나 #{d.id} {KIND_LABEL[d.kind]}을(를) 자동 발송했다옹.")
         else:

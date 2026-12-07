@@ -142,3 +142,29 @@ def test_old_kind_drafts_are_expired_on_start(tmp_path):
     app = SimpleNamespace(job_queue=FakeJobQueue(), bot=FakeBot())
     asyncio.run(b._post_init(app))
     assert b.store.get(old.id).status == EXPIRED
+
+
+def test_template_draft_passes_checks(setup):
+    """숫자만 넣은 초안은 데이터와 그대로 일치하므로 검증을 통과해야 합니다."""
+    b, fbot, jq = setup
+    asyncio.run(b.produce("closing", fbot, jq, manual=True))
+    d = b.store.pending()[0]
+    assert d.checks == [], d.checks
+    assert any("✅ 발송 전 검증 통과" in m.text for m in fbot.sent if m.chat_id == ADMIN)
+
+
+def test_failed_checks_block_auto_publish(setup):
+    b, fbot, jq = setup
+    sched = BriefingSchedule(time(16, 0), time(17, 30), True)            # 자동 발송 켜도
+    b.s.briefings["closing"] = sched
+    asyncio.run(b.produce("closing", fbot, jq, manual=True))
+    d = b.store.pending()[0]
+    bad = SimpleNamespace(text="근거 있는 종목 없음으로 생략", reply_to_message=SimpleNamespace(message_id=fbot.sent[-1].message_id),
+                          reply_text=fbot.send_message)
+    d.text = "🔔 마감\n\n🔥 오늘의 특징주\n\n끝입니다.\n\n" + DISCLAIMER     # 빈 섹션이 남은 초안
+    b.store.update(d)
+    asyncio.run(b._send_preview(fbot, d))
+    assert b.store.get(d.id).checks and any("🚫 발송 전 검증 실패" in m.text for m in fbot.sent)
+    asyncio.run(b.on_deadline(SimpleNamespace(bot=fbot, job=SimpleNamespace(data=d.id))))
+    assert not [m for m in fbot.sent if m.chat_id == CHANNEL]
+    del bad

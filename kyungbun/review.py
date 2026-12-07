@@ -25,6 +25,7 @@ class Draft:
     admin_message_ids: list[int] = field(default_factory=list)
     channel_message_id: int | None = None
     note: str = ""
+    checks: list[str] = field(default_factory=list)   # 발송 전 검증 실패 항목 (있으면 자동 발송 안 함)
 
 
 class DraftStore:
