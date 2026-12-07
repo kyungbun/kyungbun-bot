@@ -330,7 +330,7 @@ def check_us_intraday(text: str, snap: dict) -> list[str]:
     return fails
 
 
-def check(text: str, snap: dict | None, judge=None) -> list[str]:
+def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> list[str]:
     if not snap:
         return ["검증용 데이터(스냅샷)를 찾지 못함"]
     year = int(str(snap.get("as_of", "2026"))[:4])
@@ -347,5 +347,8 @@ def check(text: str, snap: dict | None, judge=None) -> list[str]:
     fails += check_article_prices(text, snap)
     fails += check_repeats(text, snap)
     fails += check_experts(text, snap, judge)
+    from . import attribution, repeat
+    fails += attribution.check(text, snap, attribution_judge)
+    fails += repeat.check(text, snap)
     fails += check_time_words(text, snap.get("kind"))
     return fails

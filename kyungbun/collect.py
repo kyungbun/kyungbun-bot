@@ -37,6 +37,24 @@ def _kr_indexes(errors):
     return rows
 
 
+def _fix_preopen(rows: list[dict], today: date, errors) -> list[dict]:
+    """아침: 네이버가 장 시작 전(PREOPEN)이면 어제 종가를 오늘 날짜·등락 0.00%로 줌 → 일별 시세의 직전 거래일 종가로 바꿈.
+    바꾸지 못하면 그 지수는 뺌 (오늘 날짜·0.00%를 전일 종가로 쓰지 않게)."""
+    out = []
+    for r in rows:
+        stale = r.get("market_status") == "PREOPEN" or str(r.get("traded_at") or "")[:10] >= today.isoformat()
+        if not stale:
+            out.append(r)
+            continue
+        fixed = _try(errors, f"naver daily {r.get('code')}", naver.last_close, r.get("code"), r.get("name"),
+                     today.isoformat())
+        if fixed:
+            out.append(fixed)
+        else:
+            errors.append(f"{r.get('name')}: 장 시작 전 시세라 직전 거래일 종가를 못 받아 뺌")
+    return out
+
+
 def _flows(errors):
     out = {}
     for code in KR_INDEXES:
@@ -54,6 +72,63 @@ def _same_prev_close(day: date, rows: list[dict]) -> list[str]:
         prev.update(state.prev_close_from_indexes(missing, day))
         state.update(day, prev_close=prev)
     return state.apply_prev_close([r for r in rows if r not in missing], prev)
+
+
+FX_VS = "전일 서울 종가 대비"
+FUTURES_SYMBOLS = {"ES=F", "NQ=F"}
+KR_OPEN_SYMBOLS = {"EWY"}        # 국장 출발 신호 블록 (미국 종가 기준)
+
+
+def apply_seoul_fx(rows: list[dict], today: date, kind: str, now: datetime, settings: Settings, errors) -> None:
+    """원/달러 등락 기준을 '전일 서울 외환시장 종가(15:30)'로 통일 (아침·10시·12시30분·마감 모두 같은 기준).
+    마감시황(15:30 이후)은 값도 오늘 서울 종가(15:30)로. 기준을 못 받으면 야후 전일 종가 대비라고 그대로 표시."""
+    fx = next((r for r in rows if r.get("symbol") == yahoo.FX_SYMBOL[0]), None)
+    if not fx or fx.get("price") is None:
+        return
+    prev_day = previous_trading_day(today, settings.extra_holidays)
+    base = close_today = None
+    try:
+        base = yahoo.seoul_fx_close(prev_day)
+        after_close = (now.hour, now.minute) >= yahoo.SEOUL_FX_CLOSE
+        if kind == "closing" and after_close and is_trading_day(today, settings.extra_holidays):
+            close_today = yahoo.seoul_fx_close(today)
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"원/달러 서울 종가: {e}")
+    if not base:
+        errors.append(f"원/달러: {prev_day.month}/{prev_day.day} 서울 종가(15:30)를 못 받아 야후 직전 종가 대비로 표시")
+        fx["vs"] = "야후 직전 종가 대비"
+        return
+    # 직전 개장일이 어제면 '전일 서울 종가 대비', 주말·휴일을 건너뛰었으면 '12/4(금) 서울 종가 대비'
+    vs = FX_VS if (today - prev_day).days == 1 else f"{_day_label(prev_day)} 서울 종가 대비"
+    if close_today:
+        fx["price"] = close_today
+    change = fx["price"] - base
+    fx.update({"prev_close": base, "change": change, "change_pct": change / base * 100,
+               "base_date": prev_day.isoformat(),
+               "vs": f"오늘 서울 종가, {vs}" if close_today else vs})
+
+
+def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors) -> list[dict]:
+    """아침 선물: 일간 등락(현물과 같아짐) 대신 미국 정규장 마감(06:00, 서머타임 05:00) 이후 변화.
+    계산할 수 없으면 그 선물 줄은 뺌."""
+    out = []
+    for r in rows:
+        if r.get("symbol") not in FUTURES_SYMBOLS:
+            out.append(r)
+            continue
+        try:
+            s = yahoo.since_us_close(r["symbol"], now.timestamp())
+        except Exception as e:  # noqa: BLE001
+            s = None
+            errors.append(f"{r.get('name')}: 마감 이후 변화 계산 실패({e})")
+        if not s:
+            errors.append(f"{r.get('name')}: 미국 정규장 마감 이후 변화를 계산할 수 없어 뺌")
+            continue
+        hm = datetime.fromtimestamp(s["base_ts"], tz).strftime("%H:%M")
+        r.update({"price": s["price"], "prev_close": s["base"], "change": s["change"], "change_pct": s["change_pct"],
+                  "basis": "실시간", "vs": f"미국 정규장 마감 {hm} 이후"})
+        out.append(r)
+    return out
 
 
 def _rankings(errors, size=15):
@@ -96,18 +171,62 @@ def _experts(settings: Settings, kind: str, errors, now: datetime, max_age_hours
     return rows
 
 
-def _calendar(settings: Settings, errors, start: date, end: date) -> list[dict]:
-    """직접 등록한 일정 + 자동 수집 일정(경제지표·미국 대형주 실적·국내 옵션만기)을 날짜별로."""
+def _calendar_items(settings: Settings, errors, start: date, end: date) -> tuple[list[dict], list[dict]]:
+    """(자동 수집 일정 원본 목록[priority 포함], 직접 등록한 일정[날짜별])."""
     cfg = settings.raw.get("calendar", {}) or {}
     manual = events.between(start, end)
     if not cfg.get("auto", True):
-        return manual
+        return [], manual
     fomc_days = _try(errors, "fed calendar", fed.decision_days)
     items, errs = econcal.collect(start, end, lambda d: is_trading_day(d, settings.extra_holidays),
                                   float(cfg.get("earnings_min_market_cap_billion", 100)),
                                   int(cfg.get("earnings_per_day", 6)), fomc_days=fomc_days)
     errors += errs
+    return items, manual
+
+
+def _calendar(settings: Settings, errors, start: date, end: date) -> list[dict]:
+    """직접 등록한 일정 + 자동 수집 일정(경제지표·미국 대형주 실적·국내 옵션만기)을 날짜별로."""
+    items, manual = _calendar_items(settings, errors, start, end)
+    cfg = settings.raw.get("calendar", {}) or {}
     return econcal.group(econcal.top(items, int(cfg.get("max_items", 14))), manual)
+
+
+UPCOMING_DAYS = 6          # 다가오는 주요 일정: 오늘부터 6일 뒤까지
+UPCOMING_MAX = 4
+
+
+def morning_events(settings: Settings, errors, today: date, week_start: bool) -> dict:
+    """아침 일정.
+    - 월요일(주 첫 개장일): 이번 주 일정 전체(this_week_events) + 오늘 일정
+    - 화~금: 오늘 일정 + 내일 일정 + 모레 이후 1주일 안의 주요 이벤트(FOMC·CPI 등)는 'D-2'처럼 남은 날짜와 함께
+    주요 이벤트(중요도 1)는 내일 일정에도 (D-1) 표시."""
+    if week_start:
+        week = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()))
+        todays = [d for d in week if d["date"] == today.isoformat()]
+        return {"this_week_events": week, "today_events": todays[0]["items"] if todays else [],
+                "tomorrow_events": [], "upcoming_key": []}
+    tomorrow = today + timedelta(days=1)
+    items, manual = _calendar_items(settings, errors, today, today + timedelta(days=UPCOMING_DAYS))
+    cfg = settings.raw.get("calendar", {}) or {}
+
+    def dday(it):
+        return (it["kst_date"] - today).days
+
+    near = [i for i in items if i["kst_date"] <= tomorrow]
+    near = [{**i, "text": f"{i['text']} (D-1)"} if dday(i) == 1 and i.get("priority", 2) <= 1 else i
+            for i in econcal.top(near, int(cfg.get("max_items", 14)))]
+    grouped = econcal.group(near, [m for m in manual if m["date"] <= tomorrow.isoformat()])
+    by_day = {d["date"]: d["items"] for d in grouped}
+    far = sorted([i for i in items if i["kst_date"] > tomorrow and i.get("priority", 2) <= 1],
+                 key=lambda i: (i["kst_date"], i["kst"] is None, i["kst"] or datetime.min.replace(tzinfo=settings.tz)))
+    upcoming = []
+    for i in far[:UPCOMING_MAX]:
+        d = i["kst_date"]
+        upcoming.append(f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]}) {i['text']} (D-{dday(i)})")
+    return {"today_events": by_day.get(today.isoformat(), []), "tomorrow_events": by_day.get(tomorrow.isoformat(), []),
+            "tomorrow_label": f"{tomorrow.month}/{tomorrow.day}({WEEKDAYS[tomorrow.weekday()]})",
+            "upcoming_key": upcoming}
 
 
 def _us_last_session(errors) -> dict:
@@ -252,7 +371,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         us_day = _us_session_date(rows) or today - timedelta(days=1)
         snap["us_session"] = {"date": f"{us_day.month}/{us_day.day}({WEEKDAYS[us_day.weekday()]})",
                               "label": session_label(us_day, today, "간밤")}
-        snap["kr_previous_close"] = _kr_indexes(errors)
+        snap["kr_previous_close"] = _fix_preopen(_kr_indexes(errors), today, errors)
         # 국내 '전일' 날짜는 실제 시세가 찍힌 날짜로 (정해진 시간 밖에 실행해도 라벨이 데이터와 맞게)
         traded = [str(r.get("traded_at") or "")[:10] for r in snap["kr_previous_close"]]
         traded = [t for t in traded if re.fullmatch(r"\d{4}-\d{2}-\d{2}", t)]
@@ -268,6 +387,11 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["basis"] = {"us_close": f"{snap['us_session']['date']} 미국 종가 기준", "live": _hm(now),
                          "kr_previous": f"{snap['kr_previous_session']['date']} 종가 기준"}
         apply_us_intraday(snap, rows, now, settings.tz)       # 미국 장중 실행이면 '미국 장중 (HH:MM 기준)'
+        rows = snap["global_markets"] = apply_futures_since_close(rows, now, settings.tz, errors)
+        apply_seoul_fx(rows, today, kind, now, settings, errors)
+        for r in rows:
+            if r.get("symbol") in KR_OPEN_SYMBOLS:
+                r["section"] = "kr_open"                        # 국장 출발 신호 블록으로
         # 아침에 본 '전일 종가'를 하루 기준으로 저장 (이후 브리핑이 같은 기준으로 등락 계산)
         prev = state.prev_close_from_indexes(snap["kr_previous_close"], today)
         # 원/달러: 아침 시점 야후의 전일 종가를 하루 기준으로
@@ -279,11 +403,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["week_start"] = today.weekday() == 0 or (today - kr_day).days >= 3
         if snap["week_start"]:
             snap["last_week_kr"] = _last_week_kr(errors, today)
-            snap["this_week_events"] = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()))
-            todays = [d for d in snap["this_week_events"] if d["date"] == today.isoformat()]
-        else:
-            todays = _calendar(settings, errors, today, today)
-        snap["today_events"] = todays[0]["items"] if todays else []
+        snap.update(morning_events(settings, errors, today, snap["week_start"]))
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=16)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, (now - timedelta(days=1)).date(), now.date())
@@ -298,7 +418,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
                                            if str(f.get("date") or "").replace("-", "")[:8] == today}
         fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
         errors += errs
-        snap["warnings"] += _same_prev_close(now.date(), fx)
+        apply_seoul_fx(fx, now.date(), kind, now, settings, errors)
         snap["fx"] = fx
         snap["rankings"] = _rankings(errors, size=15)
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=3 if kind == "early" else 5)
@@ -323,7 +443,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["flow_notes"] = notes
         fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
         errors += errs
-        snap["warnings"] += _same_prev_close(now.date(), fx)
+        apply_seoul_fx(fx, now.date(), kind, now, settings, errors)
         snap["fx"] = fx
         snap["rankings"] = _rankings(errors, size=15)
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=10)

@@ -128,6 +128,58 @@ def quote(symbol: str) -> dict:
     return parse_chart(data)
 
 
+def _bars(symbol: str, rng: str) -> list[tuple[float, float]]:
+    """5분봉 [(봉 시작 시각(epoch), 종가)] - 값이 빈 봉은 버림."""
+    data = get_json(URL.format(symbol=symbol), params={"range": rng, "interval": "5m"})
+    r = data["chart"]["result"][0]
+    ts = r.get("timestamp") or []
+    closes = (r.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
+    return [(t, c) for t, c in zip(ts, closes) if c is not None]
+
+
+def price_at(bars: list[tuple[float, float]], when: float, max_gap: float = 30 * 60) -> float | None:
+    """when 시각의 값 = when 직전에 시작한 5분봉의 종가 (예: 15:30 → 15:25~15:30 봉). 30분 넘게 비었으면 None."""
+    before = [(t, c) for t, c in bars if t < when]
+    if not before or when - before[-1][0] > max_gap:
+        return None
+    return before[-1][1]
+
+
+SEOUL_FX_CLOSE = (15, 30)      # 서울 외환시장 주간 종가 시각
+
+
+def seoul_fx_close(day) -> float | None:
+    """그날 서울 외환시장 종가(15:30 KST) 시점의 원/달러 (야후 KRW=X 5분봉)."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    when = datetime(day.year, day.month, day.day, *SEOUL_FX_CLOSE, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+    return price_at(_bars(FX_SYMBOL[0], "5d"), when)
+
+
+def since_us_close(symbol: str, now_ts: float) -> dict | None:
+    """미국 지수 선물: 가장 최근 미국 정규장 마감(뉴욕 16:00 = 한국 06:00, 서머타임 05:00) 이후 변화.
+    {'price', 'base', 'change', 'change_pct', 'base_ts'} / 계산할 수 없으면 None."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    et = ZoneInfo("America/New_York")
+    bars = _bars(symbol, "5d")
+    if not bars:
+        return None
+    day = datetime.fromtimestamp(now_ts, et).date()
+    for _ in range(7):
+        close = datetime(day.year, day.month, day.day, 16, 0, tzinfo=et).timestamp()
+        if close <= now_ts and day.weekday() < 5:
+            base = price_at(bars, close, max_gap=10 * 60)
+            if base:
+                after = [(t, c) for t, c in bars if close <= t <= now_ts]
+                price = after[-1][1] if after else base
+                change = price - base
+                return {"price": price, "base": base, "change": change, "change_pct": change / base * 100,
+                        "base_ts": close}
+        day -= timedelta(days=1)
+    return None
+
+
 # 일요일 브리핑 '금요일 미국장'에 쓰는 종목
 US_INDEX_SYMBOLS = [
     ("^GSPC", "S&P500"),

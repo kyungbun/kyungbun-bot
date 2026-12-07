@@ -34,7 +34,7 @@ _GENERIC = {"발표", "실적", "미국", "한국", "중국", "일본", "유로�
 
 def _event_words(snap: dict) -> set[str]:
     items = [i for d in snap.get("this_week_events") or [] for i in d.get("items") or []]
-    items += list(snap.get("today_events") or [])
+    items += list(snap.get("today_events") or []) + list(snap.get("tomorrow_events") or []) + list(snap.get("upcoming_key") or [])
     words = set()
     for it in items:
         it = re.sub(r"\d{1,2}:\d{2}|[^\w\s·&/]", " ", str(it))
@@ -69,7 +69,8 @@ def market_context(snap: dict) -> str:
     def rows(key):
         return ", ".join(f"{r.get('name')} {r.get('change_pct'):+.2f}%" for r in snap.get(key) or []
                          if isinstance(r, dict) and r.get("change_pct") is not None)
-    events = [i for d in snap.get("this_week_events") or [] for i in d.get("items") or []] + list(snap.get("today_events") or [])
+    events = ([i for d in snap.get("this_week_events") or [] for i in d.get("items") or []] + list(snap.get("today_events") or [])
+              + list(snap.get("tomorrow_events") or []) + list(snap.get("upcoming_key") or []))
     news = [n.get("title", "") for n in snap.get("news") or []][:8]
     return "\n".join([f"해외 시장: {rows('global_markets')}", f"국내 지수: {rows('kr_previous_close') or rows('kr_indexes')}",
                       f"일정: {'; '.join(events[:14])}", f"주요 뉴스: {' / '.join(news)}"])

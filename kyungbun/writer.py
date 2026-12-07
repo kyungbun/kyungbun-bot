@@ -31,9 +31,10 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
 6. 숫자 표기: 지수는 소수 둘째 자리. 등락률은 반드시 화살표와 부호를 함께 쓴다: 상승 '🔺+1.23%', 하락 '🔽-0.45%', 보합 '0.00%'. 🔻·🔼는 쓰지 않는다. 한 줄에는 한 항목만 쓰고, 이름 바로 뒤에 그 항목의 값만 쓴다(다른 항목 값과 섞지 않는다). 금리(미국 10년물 등)는 % 등락률이 아니라 change_bp 를 써서 '4.15% (🔺3.2bp)'처럼 bp로 쓴다. 경제 일정의 예상치·이전치는 등락이 아니라 발표 수치이므로 화살표를 붙이지 않는다('예상 -0.1%·3.7%, 이전 0.4%'). 기사 제목에 나온 시세 숫자(환율 '1,314.4원', 지수 '○○포인트')는 DATA 시세와 다를 수 있으니 옮기지 말고 의미만 쓴다('환율 1,314원 돌파' → '환율 상승'). 시세 숫자는 DATA 값만 쓴다. 같은 언론사의 같은 주제 기사(DATA news 의 also 는 합쳐진 같은 주제 기사)는 한 줄로만 쓴다.
 7. 전체 2,500자 이내. DATA의 errors 항목(수집 실패)은 본문에 언급하지 않는다. '기준일은 ~이다' 같은 작성 메모나 설명문은 쓰지 않는다.
 8. expert_views 의 'quote'는 기사 원문에서 그 전문가가 한 말 문장이다. quote 만 근거로 한 줄 요약하고 뜻을 바꾸지 않는다: 숫자(지수·%·bp·가격)는 원문 그대로, 상승/하락 방향은 원문 그대로, '~할 경우', '~면', '가능성' 같은 조건·가정과 '다음 주', '이번 주' 같은 시간 표현도 빼지 않는다. 원문에 없는 숫자·방향·전망을 덧붙이지 않는다. 시간 표현만 지우거나 바꿔서 쓰지 않는다(맞지 않으면 그 사람 줄을 통째로 뺀다). 형식: '• 키움증권 한지영: 요약 (언론사)'
-9. '🐱 경분이 한마디:'는 투자자에게 사람이 직접 건네는 말 1~2문장이다. 하락한 날은 위로와 격려(버티면 지나간다, 원칙을 다시 떠올린다, 쉬어가는 것도 괜찮다 같은 마음), 오른 날은 들뜨지 않는 차분함, 보합인 날은 여유를 담는다. 그날 시장 상황(지수, 업종, 일정)을 한 조각 녹여 매번 새로 쓴다. DATA recent_remarks 에 있는 최근 한마디와 같은 문장·같은 비유·같은 문장 구조를 반복하지 않는다. 매수·매도 권유, '화이팅', 느낌표 남발, 이모지, '여러분의 성공 투자를 응원합니다' 같은 상투적인 AI 말투는 쓰지 않는다.
+9. '🐱 경분이 한마디:'는 투자자에게 사람이 직접 건네는 말 1~2문장이다. 하락한 날은 위로와 격려(버티면 지나간다, 원칙을 다시 떠올린다, 쉬어가는 것도 괜찮다 같은 마음), 오른 날은 들뜨지 않는 차분함, 보합인 날은 여유를 담는다. 그날 시장 상황(지수, 업종, 일정)을 한 조각 녹여 매번 새로 쓴다. DATA recent_remarks 에 있는 최근 한마디와 같은 문장·같은 비유·같은 문장 구조를 반복하지 않는다. DATA previous_sent 는 직전에 채널로 나간 같은 브리핑의 첫 인사 문장(opening)과 한마디(remark)다: 오늘의 첫 인사와 한마디는 이것과 같은 구절(예: '부담을 안고 출발할 가능성', '세워 둔 원칙')·같은 핵심 비유를 쓰지 않고 다른 각도로 새로 쓴다. 매수·매도 권유, '화이팅', 느낌표 남발, 이모지, '여러분의 성공 투자를 응원합니다' 같은 상투적인 AI 말투는 쓰지 않는다.
 10. 숫자(지수·등락률·환율)가 있는 섹션은 제목 끝 괄호에 언제 기준인지 DATA basis 값을 그대로 쓴다. 각 값의 basis(미국 종가/실시간)가 섹션 제목의 기준과 다르면 그 섹션에 넣지 않는다. 예: '📊 지난주 성적표 (12/4(금) 종가 기준, 1주 전 대비)', '💱 환율·원자재 (12/7 07:45 기준)'. 미국 종가 항목(global_markets 의 basis 가 '미국 종가')과 실시간 항목(환율·선물·원자재·비트코인)을 한 섹션에 섞지 않는다.
-11. 맨 마지막 줄은 정확히 다음 문장이다: {DISCLAIMER}"""
+11. 맨 마지막 줄은 정확히 다음 문장이다: {DISCLAIMER}
+12. 여러 기사를 한 문장으로 합칠 때, 각 사건·원인이 원문 기사에서 어느 기업의 것인지 확인한다. 서로 다른 기사의 원인을 한 주어로 묶지 않는다. 예: '테슬라, 스페이스X 합병 논의 종료' 기사와 '엔비디아 하락' 기사가 따로 있으면 '테슬라와 엔비디아가 합병 무산 여파로 급락'이 아니라 '테슬라는 스페이스X와의 합병 논의 종료 소식에 하락했고, 엔비디아도 약세였습니다'처럼 나눠 쓴다. 한 기사에 함께 나오지 않는 기업들을 '~여파로', '~때문에' 같은 원인 표현으로 묶지 않는다."""
 
 FORMATS = {
     "morning": """[아침 장전 브리핑 형식]
@@ -48,6 +49,9 @@ FORMATS = {
 
 💱 환율·원자재 (DATA basis.live)
 • 원/달러, 유가, 금, 비트코인, 미국 지수 선물 중 의미 있는 것
+※ 값에 vs 가 있으면 줄 끝 괄호에 그대로 쓴다: 원/달러 '(전일 서울 종가 대비)', 선물 '(미국 정규장 마감 06:00 이후)'. 선물 등락률을 미국 현물 지수의 하루 등락처럼 설명하지 않는다. DATA 에 없는 선물은 쓰지 않는다.
+
+🇰🇷 국장 출발 신호 (DATA basis.us_close) (DATA global_markets 중 section 이 kr_open 인 것, 예: 한국 ETF(EWY) 등락률. 미국 블록에는 다시 쓰지 않는다)
 
 📊 지난주 코스피·코스닥 (week_start 가 true 이고 DATA last_week_kr 가 있을 때만, 딱 한 줄): '📊 지난주 코스피 5,241.55 (🔺+6.63%) · 코스닥 711.39 (🔺+0.34%)'
 ※ 월요일 아침에는 지난주 성적표(다른 지수·환율·비트코인 주간 등락)를 쓰지 않는다. 일요일 주간 브리핑에서 다룬다.
@@ -62,6 +66,8 @@ FORMATS = {
 📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
 📅 이번 주 주요 일정 (week_start 가 true 일 때 DATA this_week_events 를 요일별로 전부 쓴다. 이미 중요도 순으로 골라 둔 목록이라 하나도 빼거나 더하지 않는다. 비었으면 생략. 시각은 한국 시간)
 📅 오늘 일정 (week_start 가 false 이고 DATA today_events 가 있을 때만, 하나도 빼지 않고 전부. 시각은 한국 시간이며 오늘 밤 미국 지표는 '오늘 밤 22:30'처럼)
+📅 내일 일정 (DATA tomorrow_label) (week_start 가 false 이고 DATA tomorrow_events 가 있을 때만, 하나도 빼지 않고 전부. 항목 끝의 (D-1) 표시는 그대로)
+⏳ 다가오는 주요 일정 (DATA upcoming_key 가 있을 때만, 항목 그대로. 'D-2' 같은 남은 날짜 표시를 지우거나 바꾸지 않는다)
 
 🐱 경분이 한마디: (1~2문장, 규칙 9)""",
     "early": """[10:00 오전 장 시황 브리핑 형식: 개장 후 1시간 흐름]
@@ -69,7 +75,7 @@ FORMATS = {
 {mood_emoji} (개장 후 분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말. 남은 장은 단정하지 않고 조심스럽게)
 
 📊 지수 (DATA basis.live)
-• 코스피, 코스닥 (10:00 현재가, 등락률), 원/달러
+• 코스피, 코스닥 (10:00 현재가, 등락률), 원/달러 (DATA fx 의 vs 를 줄 끝 괄호로: '(전일 서울 종가 대비)')
 • 아침 브리핑에서 짚은 미국장 흐름이 개장 후 어떻게 반영됐는지 한 줄 (DATA 근거 있을 때만)
 
 🔥 강세 종목 (5개 이내)
@@ -91,7 +97,7 @@ FORMATS = {
 {mood_emoji} (오전장 분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말. 오후장 흐름은 단정하지 않고 조심스럽게)
 
 📊 오전장 지수 (DATA basis.live)
-• 코스피, 코스닥 (12:30 현재가, 등락률), 원/달러
+• 코스피, 코스닥 (12:30 현재가, 등락률), 원/달러 (DATA fx 의 vs 를 줄 끝 괄호로: '(전일 서울 종가 대비)')
 • 오전 수급: 개인/외국인/기관 (DATA investor_flows_intraday 가 있을 때만, '장중 잠정'이라고 밝힌다)
 
 📰 오전장을 움직인 재료 (2개 이내, 뉴스·공시 근거 있는 것만, 언론사 표기)
@@ -117,7 +123,7 @@ FORMATS = {
 {mood_emoji} (분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말)
 
 📊 지수 마감 (DATA basis.kr_close)
-• 코스피, 코스닥 종가와 등락률, 원/달러
+• 코스피, 코스닥 종가와 등락률, 원/달러 (DATA fx 의 vs 를 줄 끝 괄호로: '(오늘 서울 종가, 전일 서울 종가 대비)')
 • 수급: 개인/외국인/기관 순매수 (억원, DATA 있을 때만)
 • DATA flow_notes 가 있으면 그 문장을 그대로 한 줄로 (예: "코스피 기타법인 등 8,923억 순매수(추정)")
 
@@ -328,6 +334,29 @@ class ClaudeWriter:
                                                      "reason": str(got[i].get("reason", ""))[:200]}
         return {p["name"]: cache[(p["quote"], p["summary"])] for p in pairs}
 
+    def judge_attribution(self, sents: list[str], arts: list[str]) -> dict[int, dict]:
+        """브리핑 문장의 '기업-사건/원인' 조합이 기사 하나에 실제로 있는지 판정 → {문장 번호: {"supported", "reason"}}."""
+        listing = "\n".join(f"[{i}] {s}" for i, s in enumerate(sents))
+        news = "\n".join(f"- {a}" for a in arts) or "(기사 없음)"
+        prompt = ("아래 '기사 목록'은 브리핑에 쓴 뉴스 제목들이다. '검사할 문장'마다, 문장에 나온 기업별로 그 기업에 붙은 "
+                  "사건·원인·등락이 같은 기사(한 줄) 안에서 그 기업에 대한 것으로 나오는지 확인해라.\n"
+                  "서로 다른 기사의 사건을 한 주어로 묶었거나(예: A사 합병 무산 기사 + B사 하락 기사 → 'A와 B가 합병 무산 여파로 하락'), "
+                  "기사에 없는 원인을 붙였으면 supported=false.\n"
+                  '출력은 JSON 하나만: {"results": [{"i": 0, "supported": false, "reason": "한 줄 이유"}]}\n\n'
+                  f"기사 목록:\n{news}\n\n검사할 문장:\n{listing}")
+        response = self.client.beta.messages.create(
+            model=self.model, max_tokens=2000,
+            system="너는 금융 뉴스 요약의 사실 귀속(어느 기업의 사건인지)을 검사하는 검수자다. JSON 만 출력한다.",
+            output_config={"effort": "low"}, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+            messages=[{"role": "user", "content": prompt}])
+        usage.record("뉴스 주어 판정", response)
+        raw = "".join(b.text for b in response.content if b.type == "text")
+        m = re.search(r"\{.*\}", raw, re.S)
+        if not m:
+            raise RuntimeError("판정 응답에 JSON 이 없음")
+        return {int(r["i"]): {"supported": bool(r.get("supported")), "reason": str(r.get("reason", ""))[:200]}
+                for r in json.loads(m[0]).get("results", []) if "i" in r}
+
     def judge_relevance(self, views: list[dict], context: str) -> dict[int, dict]:
         """아침 브리핑에 넣을 전문가 코멘트가 오늘 시장과 관련 있는지 판정 → {번호: {"relevant", "reason"}}."""
         listing = "\n\n".join(f"[{i}] {v.get('firm', '')} {v.get('name', '')}\n제목: {v.get('headline', '')}\n"
@@ -394,7 +423,7 @@ def _fmt_row(r: dict) -> str:
         bp = r["change_bp"]
         mark = "🔺" if bp > 0 else "🔽" if bp < 0 else ""
         return f"{_fmt_num(r.get('price'))}% ({mark}{bp:+.1f}bp)"
-    return f"{_fmt_num(r.get('price'))} {_fmt_pct(r.get('change_pct'))}"
+    return f"{_fmt_num(r.get('price'))} {_fmt_pct(r.get('change_pct'))}" + (f" ({r['vs']})" if r.get("vs") else "")
 
 
 class TemplateWriter:
@@ -416,14 +445,18 @@ class TemplateWriter:
         lines = [title, f"{m['emoji']} {greeting}", ""]
         basis = snap.get("basis") or {}
         if snap.get("global_markets"):
-            closes = [r for r in snap["global_markets"] if r.get("basis") != "실시간"]
-            lives = [r for r in snap["global_markets"] if r.get("basis") == "실시간"]
+            closes = [r for r in snap["global_markets"] if r.get("basis") != "실시간" and r.get("section") != "kr_open"]
+            lives = [r for r in snap["global_markets"] if r.get("basis") == "실시간" and r.get("section") != "kr_open"]
+            kr_open = [r for r in snap["global_markets"] if r.get("section") == "kr_open"]
             title = ("🇺🇸 미국 장중" if us.get("intraday") else f"🇺🇸 {us['label']} 미국장") if us else "🌎 해외 시장"
             lines.append(title + (f" ({basis['us_close']})" if basis.get("us_close") else ""))
             lines += [f"• {r['name']} {_fmt_row(r)}" for r in closes]
             if lives:
                 lines.append("\n💱 환율·선물·원자재" + (f" ({basis['live']})" if basis.get("live") else ""))
                 lines += [f"• {r['name']} {_fmt_row(r)}" for r in lives]
+            if kr_open:
+                lines.append("\n🇰🇷 국장 출발 신호" + (f" ({basis['us_close']})" if basis.get("us_close") else ""))
+                lines += [f"• {r['name']} {_fmt_row(r)}" for r in kr_open]
             lines.append("")
         kr_prev = snap.get("kr_previous_session") or {}
         prev_title = (f"🇰🇷 {kr_prev['label']} 국내 지수" if kr_prev else "🇰🇷 전일 국내 지수") + (
@@ -466,9 +499,16 @@ class TemplateWriter:
                 for day in snap["this_week_events"]:
                     _, mm, dd = day["date"].split("-")
                     lines += [f"• {int(mm)}/{int(dd)}({day['weekday']}) {item}" for item in day["items"]]
-        elif snap.get("today_events"):
-            lines.append("\n📅 오늘 일정")
-            lines += [f"• {e}" for e in snap["today_events"]]
+        else:
+            if snap.get("today_events"):
+                lines.append("\n📅 오늘 일정")
+                lines += [f"• {e}" for e in snap["today_events"]]
+            if snap.get("tomorrow_events"):
+                lines.append(f"\n📅 내일 일정 ({snap.get('tomorrow_label', '')})".replace(" ()", ""))
+                lines += [f"• {e}" for e in snap["tomorrow_events"]]
+            if snap.get("upcoming_key"):
+                lines.append("\n⏳ 다가오는 주요 일정")
+                lines += [f"• {e}" for e in snap["upcoming_key"]]
         if snap["kind"] == "weekly":
             lines += self._weekly(snap)
         remark = remarks.pick(mood)

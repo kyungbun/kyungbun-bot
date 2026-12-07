@@ -12,7 +12,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOpti
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
-from . import alerts, events, regen, usage, validate
+from . import alerts, events, regen, repeat, usage, validate
 from .collect import build_snapshot, save_snapshot
 from .config import ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, ROOT, Settings
 from .market_calendar import is_trading_day
@@ -149,7 +149,8 @@ class BriefingBot:
         deadline = datetime.fromisoformat(d.deadline).strftime("%H:%M")
         meter = meter or usage.Meter()
         with usage.metering(meter):    # 새 초안·재작성·수정 때마다 다시 검증
-            d.checks = validate.check(d.text, self._load_snapshot(d), getattr(self.writer, "judge_experts", None))
+            d.checks = validate.check(d.text, self._load_snapshot(d), getattr(self.writer, "judge_experts", None),
+                                      getattr(self.writer, "judge_attribution", None))
         info = [f"📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})"]
         replay = replay_label(self._load_snapshot(d))
         if replay:
@@ -234,6 +235,8 @@ class BriefingBot:
         else:
             await self._tell_admin(bot, f"⏳ {KIND_LABEL[kind]} 데이터 수집·작성 중이다옹… (1~3분)")
             snap = await asyncio.to_thread(build_snapshot, kind, self.s, now)
+        if not snap.get("previous_sent"):           # 직전 발송본의 첫 문장·한마디 (같은 표현 반복 막기)
+            snap["previous_sent"] = repeat.previous_sent(kind, now.date(), self.store.path)
         path = await asyncio.to_thread(save_snapshot, snap, test)
         mood = pick_mood(snap, self.s.mood_threshold_pct)
         note = ""

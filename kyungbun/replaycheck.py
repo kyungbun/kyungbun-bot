@@ -88,7 +88,12 @@ def build(settings, day: date, kind: str = "morning", folder: Path | None = None
     lines.append("항목: 스냅샷 원본 → 재현 데이터 | 초안 표시")
     a, b = _rows(raw), _rows(snap)
     mismatch = 0
+    dropped = snap.get("dropped_rows") or {}
     for key, ra in a.items():
+        if key not in b and key in dropped:
+            lines.append(f"• {ra.get('name') or key}: {_fmt(ra.get('price'))}{_pct(ra.get('change_pct'))} → "
+                         f"재현에서 제외 ({dropped[key]})")
+            continue
         rb = b.get(key, {})
         va, vb = ra.get("price"), rb.get("price")
         diff = va != vb or ra.get("change_pct") != rb.get("change_pct")

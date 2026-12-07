@@ -87,7 +87,6 @@ def find_snapshot(day: date, kind: str, draft: dict | None, folder: Path | None 
 
 def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool = True) -> dict:
     """예전 스냅샷에 새 코드의 후처리를 적용 (0-1~0-6)."""
-    from .collect import _calendar  # 순환 import 방지
 
     snap = json.loads(json.dumps(snap))
     now = _as_of(snap, settings.tz)
@@ -140,27 +139,38 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
     if refetch and snap["kind"] == "morning":
         today = now.date()
         # 0-6 일정 다시 계산
+        from .collect import _last_week_kr, morning_events
         if snap.get("week_start"):
-            snap["this_week_events"] = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()))
-            todays = [d for d in snap["this_week_events"] if d["date"] == today.isoformat()]
-            from .collect import _last_week_kr
             snap["last_week_kr"] = _last_week_kr(errors, today) or snap.get("last_week_kr") or []
-        else:
-            todays = _calendar(settings, errors, today, today)
-        snap["today_events"] = todays[0]["items"] if todays else []
+        snap.update(morning_events(settings, errors, today, bool(snap.get("week_start"))))
     return snap
 
 
 def _upgrade_morning_basis(snap: dict, tz) -> None:
     """예전 스냅샷 재현용: 값마다 시점을 새 규칙으로 다시 계산 (예전 코드는 VIX·10년물을 날짜와 상관없이
     '미국 종가'로 표시). 지난주 성적표는 월요일 아침에서 빠졌으므로 코스피·코스닥 한 줄 데이터로 바꿈."""
-    from .collect import LAST_WEEK_KR, _us_session_date, apply_us_intraday, mark_basis
+    from .collect import (FUTURES_SYMBOLS, KR_OPEN_SYMBOLS, LAST_WEEK_KR, _us_session_date, apply_us_intraday,
+                          mark_basis)
 
     rows = snap.get("global_markets") or []
     us_day = _us_session_date(rows)
     if rows and us_day:
         mark_basis(rows, us_day, tz)
         apply_us_intraday(snap, rows, _as_of(snap, tz), tz)
+    # 예전 스냅샷의 선물은 일간 등락(현물과 같음)뿐이라 '마감 이후 변화'를 알 수 없음 → 뺌 (이유는 dropped_rows 에)
+    dropped = snap.setdefault("dropped_rows", {})
+    keep = []
+    for r in rows:
+        if r.get("symbol") in FUTURES_SYMBOLS and not r.get("vs"):
+            dropped[r["symbol"]] = "예전 스냅샷: 미국 마감 이후 변화 기록 없음(일간 등락만 있음)"
+            continue
+        if r.get("symbol") == "KRW=X" and not r.get("vs"):
+            r["vs"] = "야후 직전 종가 대비"            # 예전 스냅샷은 서울 종가 기준이 아님 → 그대로 표시
+        if r.get("symbol") in KR_OPEN_SYMBOLS:
+            r["section"] = "kr_open"
+        keep.append(r)
+    if rows:
+        snap["global_markets"] = keep
     old = snap.pop("last_week", None) or []
     snap.pop("last_week_live", None)
     snap.pop("last_week_kospi", None)
@@ -244,8 +254,8 @@ def run(settings, day: date, writer, dm: bool = True, refetch: bool = True, say=
                     after = writer.write(snap, mood)
                     before = (d or {}).get("text", "")
                     res = {"kind": kind, "before": before, "after": after,
-                           "before_checks": validate.check(before, snap, getattr(writer, "judge_experts", None)) if before else ["(그날 초안 없음)"],
-                           "after_checks": validate.check(after, snap, getattr(writer, "judge_experts", None)),
+                           "before_checks": validate.check(before, snap, getattr(writer, "judge_experts", None), getattr(writer, "judge_attribution", None)) if before else ["(그날 초안 없음)"],
+                           "after_checks": validate.check(after, snap, getattr(writer, "judge_experts", None), getattr(writer, "judge_attribution", None)),
                            "expert_audit": snap.get("expert_audit") or [], "news_audit": snap.get("news_audit") or [],
                            "review_notes": snap.get("review_notes") or []}
                     results.append(res)

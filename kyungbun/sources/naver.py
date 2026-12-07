@@ -53,6 +53,22 @@ def index_basic(code: str) -> dict:
     return parse_index_basic(get_json(f"{BASE}/index/{code}/basic"), code)
 
 
+def parse_daily(rows: list, code: str, name: str, before: str) -> dict | None:
+    """일별 시세(/index/{code}/price)에서 before(YYYY-MM-DD) 이전의 마지막 거래일 종가."""
+    for d in rows or []:
+        day = str(d.get("localTradedAt", ""))[:10]
+        if day and day < before:
+            r = parse_index_basic(d, code)
+            r.update({"name": name, "market_status": "CLOSE", "traded_at": day})
+            return r
+    return None
+
+
+def last_close(code: str, name: str, before: str) -> dict | None:
+    """장 시작 전(PREOPEN) 네이버 기본 시세는 어제 종가를 오늘 날짜·0.00%로 주므로, 일별 시세에서 직전 거래일 종가를 씀."""
+    return parse_daily(get_json(f"{BASE}/index/{code}/price", {"pageSize": 3, "page": 1}), code, name, before)
+
+
 def parse_index_trend(d: dict | list) -> dict:
     if isinstance(d, list):
         d = d[0] if d else {}

@@ -58,3 +58,13 @@ def _isolated_yahoo(tmp_path, monkeypatch):
     monkeypatch.setattr(yahoo, "STATS_FILE", tmp_path / "yahoo_stats.json")
     monkeypatch.setattr(yahoo, "_cache", {})
     monkeypatch.setattr(yahoo, "_bad_hosts", set())
+
+
+@pytest.fixture(autouse=True)
+def _no_intraday_network(monkeypatch):
+    """5분봉(서울 종가·선물 마감 이후 변화)은 테스트 중 인터넷에 나가지 않게: 기본은 '받지 못함'."""
+    from kyungbun.sources import yahoo
+
+    def blocked(symbol, rng):
+        raise RuntimeError("테스트 중 5분봉 접속 차단")
+    monkeypatch.setattr(yahoo, "_bars", blocked)
