@@ -14,7 +14,7 @@ from .config import DATA_DIR, Settings
 from .market_calendar import is_trading_day, previous_trading_day
 from zoneinfo import ZoneInfo
 
-from . import freshness, state
+from . import freshness, relevance, state
 from .sources import cnn, dart, econcal, experts, fed, naver, news, yahoo
 
 KR_INDEXES = ["KOSPI", "KOSDAQ"]
@@ -74,14 +74,21 @@ def _dart(settings: Settings, errors, start, end):
                 d.get("corp_cls", ["Y", "K"]), d.get("keywords", []), d.get("max_items", 10)) or []
 
 
-def _experts(settings: Settings, kind: str, errors, now: datetime, max_age_hours: float) -> list[dict]:
+def _experts(settings: Settings, kind: str, errors, now: datetime, max_age_hours: float,
+             snap: dict | None = None) -> list[dict]:
     if not (settings.naver_client_id and settings.naver_client_secret):
         return []
     cfg = settings.raw.get("experts", {}) or {}
     queries = list(cfg.get("watch", [])) + list(cfg.get(kind, []))
+    limit = int(cfg.get("max_items", 4))
+    morning = kind == "morning" and snap is not None
+    # 아침: 관련성 필터로 빠질 몫까지 넉넉히 모은 뒤 걸러서 limit 명
     rows, errs = experts.collect(queries, settings.naver_client_id, settings.naver_client_secret,
-                                 now.timestamp(), max_age_hours, int(cfg.get("max_items", 4)))
+                                 now.timestamp(), max_age_hours, limit + 4 if morning else limit)
     errors += errs
+    if morning:
+        rows, dropped = relevance.filter_views(rows, snap, limit)
+        errors += dropped
     return rows
 
 
@@ -156,8 +163,12 @@ def _day_label(d: date) -> str:
 def _split_weekly(snap: dict, rows: list[dict], now: datetime) -> None:
     """지난주 성적표: 종가 기준 값(last_week)과 주말에도 움직이는 실시간 값(last_week_live)을 다른 블록으로.
     블록 제목 날짜는 실제 값의 날짜로 붙입니다 (코스피·S&P 마지막 종가가 12/4 면 '12/4(금) 종가 기준')."""
-    closes = [r for r in rows if "실시간" not in str(r.get("basis", ""))]
-    lives = [r for r in rows if "실시간" in str(r.get("basis", ""))]
+    # 주말에도 움직이는 종목(비트코인·환율)은 실시간 값을 못 받았어도 종가 블록에 넣지 않음
+    lives = [r for r in rows if "실시간" in str(r.get("basis", "")) or r.get("symbol") in yahoo.ALWAYS_OPEN]
+    closes = [r for r in rows if r not in lives]
+    for r in lives:
+        if "실시간" not in str(r.get("basis", "")) and r.get("date"):     # 실시간 실패 → 마지막 시세 날짜 표시
+            r["name"] = f"{r['name']}({_day_label(date.fromisoformat(r['date']))} 기준)"
     snap["last_week"], snap["last_week_live"] = closes, lives
     dates = sorted({r["date"] for r in closes if r.get("date")})
     if len(dates) == 1:
@@ -167,7 +178,9 @@ def _split_weekly(snap: dict, rows: list[dict], now: datetime) -> None:
             r["name"] = f"{r['name']}({_day_label(date.fromisoformat(r['date']))})" if r.get("date") else r["name"]
         snap["basis"]["last_week"] = "시장별 마지막 종가 기준(괄호 날짜), 1주 전 대비"
     if lives:
-        snap["basis"]["last_week_live"] = f"{_hm(now)} 실시간, 7일 전 대비"
+        snap["basis"]["last_week_live"] = (f"{_hm(now)} 실시간, 7일 전 대비"
+                                           if all("실시간" in str(r.get("basis", "")) for r in lives)
+                                           else "실시간 또는 괄호 날짜 기준, 7일 전 대비")
 
 
 def _hm(now: datetime) -> str:
@@ -229,7 +242,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=16)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, (now - timedelta(days=1)).date(), now.date())
-        snap["expert_views"] = _experts(settings, kind, errors, now, max_age_hours=16)
+        snap["expert_views"] = _experts(settings, kind, errors, now, max_age_hours=16, snap=snap)
     elif kind in ("early", "midday"):
         snap["basis"] = {"live": _hm(now)}
         snap["kr_indexes"] = _kr_indexes(errors)

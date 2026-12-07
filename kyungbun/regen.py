@@ -19,7 +19,7 @@ import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import freshness, remarks, state, validate
+from . import freshness, relevance, remarks, state, validate
 from .config import DATA_DIR, KIND_LABEL
 from .mood import pick_mood
 from .sources import experts, naver, yahoo
@@ -83,6 +83,9 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
         max_age = 16 if snap["kind"] == "morning" else 6
         snap["expert_views"], snap["expert_audit"] = audit_experts(snap["expert_views"], now.timestamp(), max_age,
                                                                     settings.tz, refetch)
+    if snap.get("expert_views") and snap["kind"] == "morning":           # 5: 오늘 시장과 관련 없는 코멘트 제외
+        snap["expert_views"], dropped = relevance.filter_views(snap["expert_views"], snap)
+        snap.setdefault("expert_audit", []).extend(dropped)
     if snap.get("expert_views") and snap.get("kr_indexes"):
         kospi = next((r.get("change_pct") for r in snap["kr_indexes"] if r.get("code") == "KOSPI"), None)
         snap["review_notes"] = freshness.direction_warnings(snap["expert_views"], kospi)

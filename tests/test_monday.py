@@ -82,3 +82,14 @@ def test_arrows_and_live_section(monkeypatch, tmp_path):
     assert "💱 환율·선물·원자재 (12/7 07:45 기준)" in text
     close_part = text.split("💱")[0]
     assert "원/달러" not in close_part and "S&P500 100.00" in close_part     # 종가와 실시간을 섞지 않음
+
+
+def test_always_open_never_in_close_block():
+    from datetime import datetime
+    snap = {"basis": {}}
+    rows = [{"symbol": "^KS11", "name": "코스피", "date": "2026-12-04", "basis": "종가, 1주 전 대비"},
+            {"symbol": "BTC-USD", "name": "비트코인(달러)", "date": "2026-12-06", "basis": "종가, 1주 전 대비"}]
+    collect._split_weekly(snap, rows, datetime(2026, 12, 7, 7, 40))
+    assert [r["symbol"] for r in snap["last_week"]] == ["^KS11"]
+    assert snap["basis"]["last_week"].startswith("12/4(금) 종가 기준")
+    assert snap["last_week_live"][0]["name"] == "비트코인(달러)(12/6(일) 기준)"

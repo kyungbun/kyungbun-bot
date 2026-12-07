@@ -28,7 +28,7 @@
 - 고친 **전체 문장**을 보내면 그대로 교체
 - **`!`로 시작**하면 AI에게 수정 요청: `!더 짧게`, `!삼성전자 얘기는 빼줘`
 
-봇 명령어: `/status` `/run morning|early|midday|closing|weekly` `/pause` `/resume` `/help`
+봇 명령어: `/status` `/run morning|early|midday|closing|weekly [날짜|live]` `/pause` `/resume` `/help`
 
 ## 일정 등록 (핸드폰 텔레그램에서)
 
@@ -131,6 +131,7 @@ nano 가 불편하면 키 입력 도우미를 쓰세요 (입력값이 화면·�
 .venv/bin/python -m kyungbun regen 2026-12-07
 ```
 정해진 시간대 밖에서 `/run` 으로 만든 초안은 🧪 테스트 모드로 표시되고 채널 발송 버튼이 꺼집니다.
+테스트 모드는 실시간 데이터 대신 그날 그 시간대 스냅샷(`data/snapshots/`)을 새 코드로 다시 처리해 재현합니다. 스냅샷이 없으면 없다고 알려 줍니다. `/run morning 12/4` 는 그날 스냅샷, `/run morning live` 는 지금 데이터로 테스트합니다. 테스트 실행분은 `data/snapshots/test/` 에 따로 저장됩니다.
 모든 초안은 발송 전 검증(숫자 1:1 대조·기준가·수급·기사 날짜·전문가 원문 대조·일정 요일·시간대 표현·내부 문구)을 거치고, 실패하면 검수 요청에 🚫 항목이 표시되며 자동 발송되지 않습니다.
 
 ### 8. 봇 켜기 (24시간 자동 실행)
