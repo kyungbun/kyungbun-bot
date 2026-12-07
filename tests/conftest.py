@@ -37,3 +37,9 @@ def _no_article_network(monkeypatch):
 def _no_ff_network(monkeypatch):
     from kyungbun.sources import ffcal
     monkeypatch.setattr(ffcal, "fetch", lambda: [])
+
+
+@pytest.fixture(autouse=True)
+def _isolated_usage(tmp_path, monkeypatch):
+    from kyungbun import usage
+    monkeypatch.setattr(usage, "FILE", tmp_path / "usage.jsonl")

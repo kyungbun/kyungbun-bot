@@ -19,7 +19,7 @@ import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import freshness, relevance, remarks, state, validate
+from . import freshness, relevance, remarks, state, usage, validate
 from .config import DATA_DIR, KIND_LABEL
 from .mood import pick_mood
 from .sources import experts, naver, yahoo
@@ -173,6 +173,7 @@ def replay(settings, day: date, kind: str, folder: Path | None = None) -> tuple[
 def run(settings, day: date, writer, dm: bool = True, refetch: bool = True, say=print) -> list[dict]:
     drafts = find_drafts(day)
     results, prev = [], None
+    meter = usage.Meter()
     # 다시 쓰는 동안 '최근 한마디' 기록을 건드리지 않도록 임시 파일 사용
     real_file = remarks.FILE
     with tempfile.TemporaryDirectory() as tmp:
@@ -181,36 +182,37 @@ def run(settings, day: date, writer, dm: bool = True, refetch: bool = True, say=
             tmp_file.write_text(real_file.read_text(encoding="utf-8"), encoding="utf-8")
         remarks.FILE = tmp_file
         try:
-            for kind in KINDS4:
-                d = drafts.get(kind)
-                sp = find_snapshot(day, kind, d)
-                if not sp:
-                    say(f"[{kind}] 그날 스냅샷이 없어 건너뜀")
-                    continue
-                old = json.loads(sp.read_text(encoding="utf-8"))
-                if kind == "morning":
-                    prev = morning_prev_close(old, day)
-                snap = upgrade(old, settings, prev if kind != "morning" else None, refetch)
-                mood = pick_mood(snap, settings.mood_threshold_pct)
-                after = writer.write(snap, mood)
-                before = (d or {}).get("text", "")
-                res = {"kind": kind, "before": before, "after": after,
-                       "before_checks": validate.check(before, snap, getattr(writer, "judge_experts", None)) if before else ["(그날 초안 없음)"],
-                       "after_checks": validate.check(after, snap, getattr(writer, "judge_experts", None)),
-                       "expert_audit": snap.get("expert_audit") or [], "news_audit": snap.get("news_audit") or [],
-                       "review_notes": snap.get("review_notes") or []}
-                results.append(res)
-                OUT.mkdir(parents=True, exist_ok=True)
-                (OUT / f"{day.isoformat()}_{kind}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1),
-                                                                    encoding="utf-8")
-                say(format_result(res))
+            with usage.metering(meter):
+                for kind in KINDS4:
+                    d = drafts.get(kind)
+                    sp = find_snapshot(day, kind, d)
+                    if not sp:
+                        say(f"[{kind}] 그날 스냅샷이 없어 건너뜀")
+                        continue
+                    old = json.loads(sp.read_text(encoding="utf-8"))
+                    if kind == "morning":
+                        prev = morning_prev_close(old, day)
+                    snap = upgrade(old, settings, prev if kind != "morning" else None, refetch)
+                    mood = pick_mood(snap, settings.mood_threshold_pct)
+                    after = writer.write(snap, mood)
+                    before = (d or {}).get("text", "")
+                    res = {"kind": kind, "before": before, "after": after,
+                           "before_checks": validate.check(before, snap, getattr(writer, "judge_experts", None)) if before else ["(그날 초안 없음)"],
+                           "after_checks": validate.check(after, snap, getattr(writer, "judge_experts", None)),
+                           "expert_audit": snap.get("expert_audit") or [], "news_audit": snap.get("news_audit") or [],
+                           "review_notes": snap.get("review_notes") or []}
+                    results.append(res)
+                    OUT.mkdir(parents=True, exist_ok=True)
+                    (OUT / f"{day.isoformat()}_{kind}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1),
+                                                                        encoding="utf-8")
+                    say(format_result(res))
         finally:
             remarks.FILE = real_file
     if results:
-        report = write_report(day, results)
+        report = write_report(day, results, meter.line().replace("이번 실행", "이번 regen"))
         say(f"보고서: {report}")
         if dm and settings.telegram_token and settings.admin_chat_id:
-            asyncio.run(_dm(settings, day, results, report))
+            asyncio.run(_dm(settings, day, results, report, meter))
             say("관리자 DM 으로 보고서 파일을 보냈습니다.")
     return results
 
@@ -235,17 +237,19 @@ def format_result(r: dict) -> str:
     return "\n\n".join(parts) + "\n"
 
 
-def write_report(day: date, results: list[dict]) -> Path:
+def write_report(day: date, results: list[dict], cost_line: str = "") -> Path:
     OUT.mkdir(parents=True, exist_ok=True)
     path = OUT / f"{day.isoformat()}_regen_report.txt"
     head = [f"경분이 브리핑 재생성 비교 보고서 - {day.isoformat()}", "",
             "요약 (검증 실패 건수: 수정 전 → 수정 후)"]
     head += [f" - {KIND_LABEL[r['kind']]}: {len(r['before_checks'])} → {len(r['after_checks'])}" for r in results]
+    if cost_line:
+        head += ["", cost_line]
     path.write_text("\n".join(head) + "\n" + "".join(format_result(r) for r in results), encoding="utf-8")
     return path
 
 
-async def _dm(settings, day: date, results: list[dict], report: Path):
+async def _dm(settings, day: date, results: list[dict], report: Path, meter: usage.Meter | None = None):
     """비교 결과를 메시지 여러 개 대신 파일 하나로 보냅니다."""
     from telegram import Bot
 
@@ -254,5 +258,6 @@ async def _dm(settings, day: date, results: list[dict], report: Path):
     async with Bot(settings.telegram_token) as bot:
         with open(report, "rb") as f:
             await bot.send_document(settings.admin_chat_id, document=f, filename=report.name,
-                                    caption=f"🔁 {day.isoformat()} 재생성 비교 (검증 실패 수정 전→후: {summary}). "
-                                            f"채널에는 보내지 않았습니다."[:1000])
+                                    caption=(f"🔁 {day.isoformat()} 재생성 비교 (검증 실패 수정 전→후: {summary}). "
+                                             f"채널에는 보내지 않았습니다."
+                                             + (f"\n{meter.line().replace('이번 실행', '이번 regen')}" if meter else ""))[:1000])

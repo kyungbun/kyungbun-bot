@@ -278,3 +278,26 @@ def test_regen_button(setup, monkeypatch):
     asyncio.run(b.on_button(upd, SimpleNamespace(bot=fbot)))
     from datetime import date
     assert got == [(date(2026, 12, 7), True)] and "재생성 중" in fbot.sent[0].text
+
+
+def test_preview_shows_cost_and_status_totals(setup, monkeypatch):
+    from kyungbun import usage
+    b, fbot, jq = setup
+
+    def write(snap, mood):
+        usage.record("작성 closing", SimpleNamespace(model="claude-sonnet-5-5", usage=SimpleNamespace(
+            input_tokens=10_000, output_tokens=2_000, cache_creation_input_tokens=0, cache_read_input_tokens=0)))
+        return TemplateWriter().write(snap, mood)
+    b.writer = SimpleNamespace(write=write)
+    asyncio.run(b.produce("closing", fbot, jq, manual=True))
+    info = [m.text for m in fbot.sent if "[검수 요청]" in m.text][-1]
+    assert info.splitlines()[-1] == "💰 이번 실행: 약 $0.04 (토큰 12,000개)"
+    monkeypatch.setattr(botmod, "deploy_info", lambda: {"commit": "x", "last_deploy": "-", "last_result": "-", "timer": "-"})
+    replies = []
+
+    async def reply_text(t, **k):
+        replies.append(t)
+    upd = SimpleNamespace(effective_user=SimpleNamespace(id=ADMIN), effective_chat=SimpleNamespace(id=ADMIN),
+                          message=SimpleNamespace(reply_text=reply_text))
+    asyncio.run(b.cmd_status(upd, SimpleNamespace(bot=fbot, args=[])))
+    assert "AI 비용(예상): 오늘 $0.04 (1회, 토큰 12,000개) · 이번 달 $0.04 (1회)" in replies[0]

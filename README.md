@@ -159,6 +159,10 @@ cd ~/kyungbun-bot && git pull && sudo bash deploy/install_autodeploy.sh
 - 기본 모델: Claude Sonnet 5.5 (effort medium). 하루 3~4회 브리핑 기준 월 1~2달러 수준 (재작성·AI 수정을 많이 하면 늘어남)
 - 글을 더 꼼꼼하게 쓰게 하려면 `config.yaml` 의 `claude.model` 을 `claude-opus-5-5` 로 바꿀 수 있습니다 (약 2배 비용).
 - Claude가 드물게 요청을 거절하면 서버가 다른 모델로 자동 재시도하도록 설정되어 있습니다 (`fallbacks="default"`).
+- 사용량 기록: Claude 호출마다 `data/usage.jsonl` 에 용도·모델·입력/출력/캐시 토큰·예상 비용(USD)을 한 줄씩 남깁니다.
+  - 검수 요청 메시지 맨 아래: `💰 이번 실행: 약 $0.04 (토큰 12,000개)` (초안 작성 + 전문가 판정 호출 합계)
+  - `/status`: 오늘·이번 달 누적 예상 비용 / regen 보고서에도 이번 regen 비용 표시
+  - 공개 단가(`kyungbun/usage.py` 의 PRICES, Sonnet 5.5: 입력 $2·출력 $10·캐시 읽기 $0.10 / 100만 토큰)로 계산한 예상치이며, 실제 청구액은 Anthropic Console 에서 확인하세요.
 
 ## 개발자용
 

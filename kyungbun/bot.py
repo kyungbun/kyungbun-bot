@@ -12,7 +12,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOpti
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
-from . import alerts, events, regen, validate
+from . import alerts, events, regen, usage, validate
 from .collect import build_snapshot, save_snapshot
 from .config import ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, ROOT, Settings
 from .market_calendar import is_trading_day
@@ -123,9 +123,12 @@ class BriefingBot:
             InlineKeyboardButton("❌ 취소", callback_data=f"no:{d.id}"),
         ]])
 
-    async def _send_preview(self, bot, d: Draft, errors: list[str] | None = None):
+    async def _send_preview(self, bot, d: Draft, errors: list[str] | None = None, meter: usage.Meter | None = None):
+        """meter: 이 초안을 만들 때 쓴 Claude 호출 합계 (검증용 판정 호출도 여기에 더해짐)."""
         deadline = datetime.fromisoformat(d.deadline).strftime("%H:%M")
-        d.checks = validate.check(d.text, self._load_snapshot(d), getattr(self.writer, "judge_experts", None))   # 새 초안·재작성·수정 때마다 다시 검증
+        meter = meter or usage.Meter()
+        with usage.metering(meter):    # 새 초안·재작성·수정 때마다 다시 검증
+            d.checks = validate.check(d.text, self._load_snapshot(d), getattr(self.writer, "judge_experts", None))
         info = [f"📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})"]
         if d.test:
             sc = self.s.briefings[d.kind]
@@ -153,6 +156,7 @@ class BriefingBot:
         if errors:
             info.append(f"• 데이터 수집 실패 {len(errors)}건 (해당 정보는 빠짐): " + "; ".join(errors)[:600])
         info.append("• 고치려면 아래 초안에 답장하세요 (! 로 시작하면 AI 수정)")
+        info.append(meter.line())
         m1 = await self._tell_admin(bot, "\n".join(info))
         m2 = await self._tell_admin(bot, d.text, reply_markup=self._keyboard(d))
         d.admin_message_ids += [m.message_id for m in (m1, m2) if m]
@@ -205,8 +209,10 @@ class BriefingBot:
         path = await asyncio.to_thread(save_snapshot, snap, test)
         mood = pick_mood(snap, self.s.mood_threshold_pct)
         note = ""
+        meter = usage.Meter()
         try:
-            text = await asyncio.to_thread(self.writer.write, snap, mood)
+            with usage.metering(meter):
+                text = await asyncio.to_thread(self.writer.write, snap, mood)
         except Exception as e:  # noqa: BLE001
             log.exception("writer failed")
             text = TemplateWriter().write(snap, mood)
@@ -219,7 +225,7 @@ class BriefingBot:
         if test:
             d.test = True
             self.store.update(d)
-        await self._send_preview(bot, d, snap.get("errors"))
+        await self._send_preview(bot, d, snap.get("errors"), meter)
         job_queue.run_once(self.on_deadline, when=deadline, data=d.id, name=f"deadline-{d.id}")
 
     async def job_briefing(self, context: ContextTypes.DEFAULT_TYPE):
@@ -298,12 +304,14 @@ class BriefingBot:
             if not snap:
                 await q.message.reply_text("저장된 데이터가 없어 다시 쓸 수 없습니다. /run 으로 새로 만들어주세요.")
                 return
+            meter = usage.Meter()
             try:
-                d.text = await asyncio.to_thread(self.writer.write, snap, d.mood)
+                with usage.metering(meter):
+                    d.text = await asyncio.to_thread(self.writer.write, snap, d.mood)
             except Exception as e:  # noqa: BLE001
                 await q.message.reply_text(f"다시 쓰기 실패: {e}", reply_markup=self._keyboard(d))
                 return
-            await self._send_preview(context.bot, d)
+            await self._send_preview(context.bot, d, meter=meter)
 
     async def on_reply(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not self._is_admin(update):
@@ -317,16 +325,18 @@ class BriefingBot:
             await msg.reply_text(f"#{d.id} 는 이미 처리됐습니다 ({d.status}).")
             return
         text = msg.text.strip()
+        meter = usage.Meter()
         if text.startswith("!"):
             await msg.reply_text("✏️ AI가 고치는 중이다옹…")
             try:
-                d.text = await asyncio.to_thread(self.writer.revise, d.text, text[1:].strip(), self._load_snapshot(d))
+                with usage.metering(meter):
+                    d.text = await asyncio.to_thread(self.writer.revise, d.text, text[1:].strip(), self._load_snapshot(d))
             except Exception as e:  # noqa: BLE001
                 await msg.reply_text(f"AI 수정 실패: {e}")
                 return
         else:
             d.text = finalize(text)
-        await self._send_preview(context.bot, d)
+        await self._send_preview(context.bot, d, meter=meter)
 
     # ---------- 실시간 속보 ----------
     async def job_alerts(self, context: ContextTypes.DEFAULT_TYPE):
@@ -413,7 +423,10 @@ class BriefingBot:
                  f"• 자동 일정: {'⏸ 멈춤' if self.paused else '▶️ 작동 중'}",
                  f"• 오늘은 {'개장일' if open_today else '휴장일 (자동 브리핑 없음)'}",
                  f"• AI 작성: {'Claude ' + self.s.claude_model if self.s.anthropic_api_key else '❌ 키 없음 (숫자만 초안)'}",
-                 f"• 발송 채널: {self.s.channel_kr or '❌ 미설정'}", "", "⏰ 일정"]
+                 f"• 발송 채널: {self.s.channel_kr or '❌ 미설정'}"]
+        t = usage.totals(now.date())
+        lines += [f"• 💰 AI 비용(예상): 오늘 {usage.money(t['day'][0])} ({t['day'][1]}회, 토큰 {t['day'][2]:,}개) · "
+                  f"이번 달 {usage.money(t['month'][0])} ({t['month'][1]}회)", "", "⏰ 일정"]
         for k in KINDS:
             b = self.s.briefings[k]
             when = "일요일 " if k == "weekly" else ""

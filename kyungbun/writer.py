@@ -11,7 +11,7 @@ import re
 
 import anthropic
 
-from . import remarks
+from . import remarks, usage
 from .mood import MONDAY_WORD, MOODS, WEEKLY_LINES
 
 log = logging.getLogger(__name__)
@@ -259,7 +259,7 @@ class ClaudeWriter:
         self.model = model
         self.effort = effort
 
-    def _ask(self, user_content: str) -> str:
+    def _ask(self, user_content: str, purpose: str = "작성") -> str:
         # 생각(thinking)은 기본으로 켜져 있고 effort 로 깊이를 조절합니다.
         # fallbacks="default": 안전 필터가 드물게 거절하면 서버가 다른 모델로 자동 재시도합니다.
         response = self.client.beta.messages.create(
@@ -271,6 +271,7 @@ class ClaudeWriter:
             fallbacks="default",
             messages=[{"role": "user", "content": user_content}],
         )
+        usage.record(purpose, response)
         if response.stop_reason == "refusal":
             raise RuntimeError("Claude가 요청을 거절했습니다 (refusal)")
         text = "".join(b.text for b in response.content if b.type == "text")
@@ -300,6 +301,7 @@ class ClaudeWriter:
                 system="너는 금융 기사 인용의 정확성을 검사하는 검수자다. JSON 만 출력한다.",
                 output_config={"effort": "low"}, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
                 messages=[{"role": "user", "content": prompt}])
+            usage.record("전문가 판정", response)
             raw = "".join(b.text for b in response.content if b.type == "text")
             m = re.search(r"\{.*\}", raw, re.S)
             if not m:
@@ -313,7 +315,7 @@ class ClaudeWriter:
         return {p["name"]: cache[(p["quote"], p["summary"])] for p in pairs}
 
     def write(self, snap: dict, mood: str) -> str:
-        text = finalize(self._ask(build_user_prompt(snap, mood, remarks.recent())))
+        text = finalize(self._ask(build_user_prompt(snap, mood, remarks.recent()), f"작성 {snap.get('kind', '')}"))
         remarks.add(remarks.extract(text))
         return text
 
@@ -324,7 +326,7 @@ class ClaudeWriter:
                                                   ensure_ascii=False, default=str)
         prompt = (f"아래 브리핑 초안을 운영자의 수정 요청대로 고쳐라. 규칙은 그대로 지키고, "
                   f"고친 브리핑 본문만 출력해라.\n\n수정 요청: {instruction}\n\n초안:\n{draft}{data}")
-        text = finalize(self._ask(prompt))
+        text = finalize(self._ask(prompt, "AI 수정"))
         remarks.add(remarks.extract(text))
         return text
 

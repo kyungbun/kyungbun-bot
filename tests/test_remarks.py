@@ -53,7 +53,7 @@ def test_claude_writer_sends_and_stores_recent(monkeypatch):
     w = ClaudeWriter.__new__(ClaudeWriter)
     sent = {}
 
-    def fake_ask(prompt):
+    def fake_ask(prompt, purpose=""):
         sent["prompt"] = prompt
         return "☀️ 브리핑\n• 코스피 하락\n\n🐱 경분이 한마디: 오늘은 처음 세운 원칙을 다시 떠올려 보는 날입니다."
 
