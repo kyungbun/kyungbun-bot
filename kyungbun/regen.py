@@ -84,8 +84,8 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
         snap["expert_views"], snap["expert_audit"] = audit_experts(snap["expert_views"], now.timestamp(), max_age,
                                                                     settings.tz, refetch)
     if snap.get("expert_views") and snap["kind"] == "morning":           # 5: 오늘 시장과 관련 없는 코멘트 제외
-        snap["expert_views"], dropped = relevance.filter_views(snap["expert_views"], snap)
-        snap.setdefault("expert_audit", []).extend(dropped)
+        snap["expert_views"], audit = relevance.filter_views(snap["expert_views"], snap)
+        snap.setdefault("expert_audit", []).extend(audit)
     if snap.get("expert_views") and snap.get("kr_indexes"):
         kospi = next((r.get("change_pct") for r in snap["kr_indexes"] if r.get("code") == "KOSPI"), None)
         snap["review_notes"] = freshness.direction_warnings(snap["expert_views"], kospi)
@@ -104,21 +104,37 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
             if c["note"]:
                 notes.append(f"{code} {c['note']}")
         snap["flow_notes"] = notes
+    if snap["kind"] == "morning":
+        _upgrade_morning_basis(snap, settings.tz)
     if refetch and snap["kind"] == "morning":
         today = now.date()
         # 0-6 일정 다시 계산
         if snap.get("week_start"):
             snap["this_week_events"] = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()))
             todays = [d for d in snap["this_week_events"] if d["date"] == today.isoformat()]
-            # 지난주 성적표는 일요일 주간 브리핑으로 옮김 → 월요일 아침은 지난주 코스피 한 줄만
-            from .collect import _last_week_kospi
-            snap.pop("last_week", None)
-            snap.pop("last_week_live", None)
-            snap["last_week_kospi"] = _last_week_kospi(errors, today)
+            from .collect import _last_week_kr
+            snap["last_week_kr"] = _last_week_kr(errors, today) or snap.get("last_week_kr") or []
         else:
             todays = _calendar(settings, errors, today, today)
         snap["today_events"] = todays[0]["items"] if todays else []
     return snap
+
+
+def _upgrade_morning_basis(snap: dict, tz) -> None:
+    """예전 스냅샷 재현용: 값마다 시점을 새 규칙으로 다시 계산 (예전 코드는 VIX·10년물을 날짜와 상관없이
+    '미국 종가'로 표시). 지난주 성적표는 월요일 아침에서 빠졌으므로 코스피·코스닥 한 줄 데이터로 바꿈."""
+    from .collect import LAST_WEEK_KR, _us_session_date, mark_basis
+
+    rows = snap.get("global_markets") or []
+    us_day = _us_session_date(rows)
+    if rows and us_day:
+        mark_basis(rows, us_day, tz)
+    old = snap.pop("last_week", None) or []
+    snap.pop("last_week_live", None)
+    snap.pop("last_week_kospi", None)
+    if snap.get("week_start") and not snap.get("last_week_kr"):
+        want = [s for s, _ in LAST_WEEK_KR]
+        snap["last_week_kr"] = sorted([r for r in old if r.get("symbol") in want], key=lambda r: want.index(r["symbol"]))
 
 
 def _fmt_ts(ts, tz) -> str:

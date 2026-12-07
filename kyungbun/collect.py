@@ -87,8 +87,12 @@ def _experts(settings: Settings, kind: str, errors, now: datetime, max_age_hours
                                  now.timestamp(), max_age_hours, limit + 4 if morning else limit)
     errors += errs
     if morning:
-        rows, dropped = relevance.filter_views(rows, snap, limit)
-        errors += dropped
+        judge = None
+        if settings.anthropic_api_key:
+            from .writer import ClaudeWriter
+            judge = ClaudeWriter(settings.anthropic_api_key, settings.claude_model).judge_relevance
+        rows, audit = relevance.filter_views(rows, snap, limit, judge)
+        snap["expert_audit"] = audit          # 검수 DM '🎙 전문가 점검'에 표시 (필터가 실제로 돌았는지 확인용)
     return rows
 
 
@@ -156,6 +160,14 @@ def _et_date(r: dict) -> date | None:
     return datetime.fromtimestamp(ts, ZoneInfo("America/New_York")).date() if ts else None
 
 
+def mark_basis(rows: list[dict], us_day: date, tz) -> None:
+    """값마다 시각(as_of)과 기준(basis)을 붙임: 미국 종가 종목이면서 마지막 시세가 그 미국 거래일(us_day)이면
+    '미국 종가', 아니면(주말·장전 거래로 날짜가 바뀐 VIX·10년물 등) '실시간'."""
+    for r in rows:
+        r["as_of"] = _stamp(r.get("market_time"), tz)
+        r["basis"] = "미국 종가" if r.get("symbol") in US_CLOSE_SYMBOLS and _et_date(r) == us_day else "실시간"
+
+
 def _day_label(d: date) -> str:
     return f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]})"
 
@@ -183,14 +195,16 @@ def _split_weekly(snap: dict, rows: list[dict], now: datetime) -> None:
                                            else "실시간 또는 괄호 날짜 기준, 7일 전 대비")
 
 
-def _last_week_kospi(errors, today: date) -> dict | None:
-    wk, errs = yahoo.weekly([("^KS11", "코스피")], until=today - timedelta(days=1))
+LAST_WEEK_KR = [("^KS11", "코스피"), ("^KQ11", "코스닥")]
+
+
+def _last_week_kr(errors, today: date) -> list[dict]:
+    """월요일 아침 한 줄용: 지난주 코스피·코스닥 (마지막 종가, 1주 전 대비)."""
+    wk, errs = yahoo.weekly(LAST_WEEK_KR, until=today - timedelta(days=1))
     errors += errs
-    if not wk:
-        return None
-    r = wk[0]
-    r["basis"] = f"{_day_label(date.fromisoformat(r['date']))} 종가, 1주 전 대비"
-    return r
+    for r in wk:
+        r["basis"] = f"{_day_label(date.fromisoformat(r['date']))} 종가, 1주 전 대비"
+    return wk
 
 
 def _hm(now: datetime) -> str:
@@ -223,10 +237,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         # 값마다 시점을 붙이고, 블록 제목의 시점과 같은 값만 그 블록에 넣습니다.
         #  - 미국 종가 블록: 그 미국 거래일(us_day)에 마지막으로 찍힌 값만. 다른 날짜면 실시간 블록으로
         #  - 국내 전일 블록: kr_day 에 거래된 지수만
-        for r in rows:
-            r["as_of"] = _stamp(r.get("market_time"), settings.tz)
-            same_session = _et_date(r) == us_day
-            r["basis"] = "미국 종가" if r["symbol"] in US_CLOSE_SYMBOLS and same_session else "실시간"
+        mark_basis(rows, us_day, settings.tz)
         snap["kr_previous_close"] = [r for r in snap["kr_previous_close"]
                                      if str(r.get("traded_at") or "")[:10] in ("", kr_day.isoformat())]
         snap["basis"] = {"us_close": f"{snap['us_session']['date']} 미국 종가 기준", "live": _hm(now),
@@ -241,7 +252,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         # (지난주 성적표 전체는 일요일 주간 브리핑에서)
         snap["week_start"] = today.weekday() == 0 or (today - kr_day).days >= 3
         if snap["week_start"]:
-            snap["last_week_kospi"] = _last_week_kospi(errors, today)
+            snap["last_week_kr"] = _last_week_kr(errors, today)
             snap["this_week_events"] = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()))
             todays = [d for d in snap["this_week_events"] if d["date"] == today.isoformat()]
         else:

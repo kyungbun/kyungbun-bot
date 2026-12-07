@@ -9,7 +9,11 @@
 """
 from __future__ import annotations
 
+import json
+import logging
 import re
+
+log = logging.getLogger(__name__)
 
 MARKET_WORDS = [
     "코스피", "코스닥", "KOSPI", "KOSDAQ", "S&P", "나스닥", "다우", "필라델피아", "증시", "주식시장", "국내 시장",
@@ -60,14 +64,54 @@ def why_unrelated(view: dict, words: list[str]) -> str | None:
     return "오늘 시장(지수·업종·이번 주 일정)과 관련된 내용이 없음"
 
 
-def filter_views(views: list[dict], snap: dict, limit: int | None = None) -> tuple[list[dict], list[str]]:
+def market_context(snap: dict) -> str:
+    """Claude 관련성 판정에 줄 '오늘 시장' 요약 (지수 움직임·이번 주 일정·주요 뉴스 제목)."""
+    def rows(key):
+        return ", ".join(f"{r.get('name')} {r.get('change_pct'):+.2f}%" for r in snap.get(key) or []
+                         if isinstance(r, dict) and r.get("change_pct") is not None)
+    events = [i for d in snap.get("this_week_events") or [] for i in d.get("items") or []] + list(snap.get("today_events") or [])
+    news = [n.get("title", "") for n in snap.get("news") or []][:8]
+    return "\n".join([f"해외 시장: {rows('global_markets')}", f"국내 지수: {rows('kr_previous_close') or rows('kr_indexes')}",
+                      f"일정: {'; '.join(events[:14])}", f"주요 뉴스: {' / '.join(news)}"])
+
+
+def _drop_line(v: dict, reason: str) -> str:
+    return (f"전문가 코멘트 제외(관련성): {v.get('firm', '')} {v.get('name', '')} - {reason} "
+            f"[{(v.get('headline') or '')[:40]}]")
+
+
+def filter_views(views: list[dict], snap: dict, limit: int | None = None, judge=None) -> tuple[list[dict], list[str]]:
+    """1차 단어 규칙 → 2차 Claude 판정(judge 가 있으면). 돌려주는 두 번째 값은 점검 기록(요약 한 줄 + 제외 사유).
+
+    단어 규칙만으로는 '코스닥 상장 공모주 IPO 풍선효과' 같은 코멘트가 '코스닥' 때문에 통과하므로,
+    API 키가 있으면 Claude 가 오늘 시장 요약과 비교해 판정합니다. 판정 실패 시 단어 규칙 결과를 씁니다.
+    """
     words = keywords(snap)
-    kept, dropped = [], []
+    kept, audit = [], []
     for v in views:
         reason = why_unrelated(v, words)
         if reason:
-            dropped.append(f"전문가 코멘트 제외(관련성): {v.get('firm', '')} {v.get('name', '')} - {reason} "
-                           f"[{(v.get('headline') or '')[:40]}]")
+            audit.append(_drop_line(v, reason))
         else:
             kept.append(v)
-    return (kept[:limit] if limit else kept), dropped
+    method = "단어 규칙"
+    if kept and judge:
+        try:
+            verdicts = judge(kept, market_context(snap))
+            method = "단어 규칙 + Claude 판정"
+            passed = []
+            for i, v in enumerate(kept):
+                vd = verdicts.get(i) or {}
+                if vd.get("relevant", True):
+                    passed.append(v)
+                else:
+                    audit.append(_drop_line(v, f"Claude 판정: {vd.get('reason', '오늘 시장과 무관')}"))
+            kept = passed
+        except Exception as e:  # noqa: BLE001
+            method = f"단어 규칙 (Claude 판정 실패: {type(e).__name__})"
+    final = kept[:limit] if limit else kept
+    summary = f"전문가 관련성 필터: 후보 {len(views)}명 → 통과 {len(final)}명 ({method})"
+    log.info(summary)
+    for a in audit:
+        log.info(a)
+    return final, [summary] + audit

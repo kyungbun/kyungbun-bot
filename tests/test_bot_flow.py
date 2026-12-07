@@ -51,7 +51,10 @@ def make_settings():
 def setup(tmp_path, monkeypatch):
     snap = json.loads((FIX / "snapshot_closing.json").read_text(encoding="utf-8"))
     monkeypatch.setattr(botmod, "build_snapshot", lambda kind, s, now: snap)
-    monkeypatch.setattr(botmod, "save_snapshot", lambda s, test=False: tmp_path / "snap.json")
+    def save(s, test=False):
+        (tmp_path / "snap.json").write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
+        return tmp_path / "snap.json"
+    monkeypatch.setattr(botmod, "save_snapshot", save)
     (tmp_path / "snap.json").write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr(botmod, "ASSETS_DIR", tmp_path)  # 표정 이미지 없음
     b = botmod.BriefingBot(make_settings())
@@ -301,3 +304,42 @@ def test_preview_shows_cost_and_status_totals(setup, monkeypatch):
                           message=SimpleNamespace(reply_text=reply_text))
     asyncio.run(b.cmd_status(upd, SimpleNamespace(bot=fbot, args=[])))
     assert "AI 비용(예상): 오늘 $0.04 (1회, 토큰 12,000개) · 이번 달 $0.04 (1회)" in replies[0]
+
+
+def test_replay_old_morning_snapshot_fixes_basis(setup, tmp_path, monkeypatch):
+    """옛 코드(16cfa11)가 만든 12/7 07:45 스냅샷: VIX·10년물이 날짜와 상관없이 '미국 종가'로 저장돼 있음.
+    재현하면 새 규칙으로 다시 나눠 종가 블록에서 빠지고, 첫 줄에 재현 표시, 환율 기준은 스냅샷 시각."""
+    from kyungbun import validate
+    b, fbot, jq = setup
+    b._now = lambda: datetime(2026, 12, 7, 23, 23, tzinfo=ZoneInfo("Asia/Seoul"))
+    fri = datetime(2026, 12, 4, 16, 0, tzinfo=ZoneInfo("America/New_York")).timestamp()
+    sun = datetime(2026, 12, 6, 17, 30, tzinfo=ZoneInfo("America/New_York")).timestamp()
+    row = lambda sym, name, price, pct, ts: {"symbol": sym, "name": name, "price": price, "change_pct": pct,  # noqa: E731
+                                             "change": 0.0, "market_time": ts, "basis": "미국 종가"}
+    snap = {"kind": "morning", "as_of": "2026-12-07 07:45 KST", "week_start": True,
+            "global_markets": [row("^GSPC", "S&P500", 7297.07, -1.47, fri), row("^VIX", "VIX(공포지수)", 22.74, 4.94, sun),
+                               row("^TNX", "미국 10년물 금리", 5.01, None, sun),
+                               {**row("KRW=X", "원/달러 환율", 1312.87, -0.4, sun), "basis": "실시간"}],
+            "us_session": {"date": "12/4(금)", "label": "지난 금요일(12/4)"},
+            "kr_previous_session": {"date": "12/4(금)", "label": "지난 금요일(12/4)"},
+            "basis": {"us_close": "12/4(금) 미국 종가 기준", "live": "12/7 07:45 기준"},
+            "last_week": [{"symbol": "^KS11", "name": "코스피", "price": 5241.55, "change_pct": 6.63, "date": "2026-12-04"},
+                          {"symbol": "^KQ11", "name": "코스닥", "price": 711.39, "change_pct": 0.34, "date": "2026-12-04"},
+                          {"symbol": "^GSPC", "name": "S&P500", "price": 7297.07, "change_pct": -0.01, "date": "2026-12-04"}],
+            "this_week_events": [], "news": [], "expert_views": [], "errors": []}
+    folder = tmp_path / "snaps"
+    folder.mkdir()
+    (folder / "2026-12-07_0745_morning.json").write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+    b.snap_dir = folder
+    monkeypatch.setattr(botmod, "build_snapshot", lambda *a: pytest.fail("실시간 수집 금지"))
+    asyncio.run(b.produce("morning", fbot, jq, manual=True))
+    d = b.store.pending()[0]
+    info = [m.text for m in fbot.sent if "[검수 요청]" in m.text][-1]
+    print("\n----- 검수 요청 -----\n" + info + "\n----- 초안 -----\n" + d.text)
+    assert info.splitlines()[0] == "🧪 스냅샷 재현: 12/7 07:45 데이터"
+    assert d.text.splitlines()[0] == "🧪 스냅샷 재현: 12/7 07:45 데이터"
+    close_block = d.text.split("🇺🇸")[1].split("\n\n")[0]
+    assert "S&P500" in close_block and "VIX" not in close_block and "10년물" not in close_block
+    assert "💱 환율·선물·원자재 (12/7 07:45 기준)" in d.text and "23:23" not in d.text
+    assert "📊 지난주 코스피 5,241.55 (🔺+6.63%) · 코스닥 711.39 (🔺+0.34%)" in d.text
+    assert not [c for c in d.checks if "시점 섞임" in c or "스냅샷" in c]

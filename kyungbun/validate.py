@@ -38,7 +38,7 @@ def _registry(snap: dict) -> dict[str, dict[str, dict]]:
     us = snap.get("us_last_session") or {}
     groups = {"daily": [snap.get(k) or [] for k in ("global_markets", "kr_previous_close", "kr_indexes", "fx")]
                        + [us.get("indexes") or [], us.get("sectors") or []],
-              "weekly": [snap.get("last_week") or [], [snap["last_week_kospi"]] if snap.get("last_week_kospi") else []],
+              "weekly": [snap.get("last_week") or [], snap.get("last_week_kr") or []],
               "stock": [us.get("bigtech") or []] + list((snap.get("rankings") or {}).values())}
     for g, lists in groups.items():
         for rows in lists:
@@ -216,7 +216,8 @@ def check_forecast_arrows(text: str) -> list[str]:
 
 
 def check_cleanliness(text: str) -> list[str]:
-    """[7] 빈 섹션·내부 문구가 없는가."""
+    """[7] 빈 섹션·내부 문구가 없는가. (테스트 재현 초안의 첫 줄 '🧪 스냅샷 재현: …' 표시는 제외)"""
+    text = "\n".join(l for l in text.splitlines() if not l.startswith("🧪 스냅샷 재현"))
     fails = [f"내부 문구 포함: '{p}'" for p in writer.BANNED_PHRASES if p in text]
     if writer.drop_empty_sections(text) != re.sub(r"\n\s*\n", "\n\n", text).strip():
         fails.append("내용 없는 섹션 제목이 남아 있음")

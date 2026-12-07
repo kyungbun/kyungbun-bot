@@ -48,7 +48,7 @@ FORMATS = {
 💱 환율·원자재 (DATA basis.live)
 • 원/달러, 유가, 금, 비트코인, 미국 지수 선물 중 의미 있는 것
 
-📊 지난주 코스피 (week_start 가 true 이고 DATA last_week_kospi 가 있을 때만, 딱 한 줄): '📊 지난주 코스피 5,241.55 (🔺+6.63%)'
+📊 지난주 코스피·코스닥 (week_start 가 true 이고 DATA last_week_kr 가 있을 때만, 딱 한 줄): '📊 지난주 코스피 5,241.55 (🔺+6.63%) · 코스닥 711.39 (🔺+0.34%)'
 ※ 월요일 아침에는 지난주 성적표(다른 지수·환율·비트코인 주간 등락)를 쓰지 않는다. 일요일 주간 브리핑에서 다룬다.
 
 🎙 전문가 시각 (DATA expert_views 가 비었으면 이 섹션 생략, 최대 4명)
@@ -325,6 +325,28 @@ class ClaudeWriter:
                                                      "reason": str(got[i].get("reason", ""))[:200]}
         return {p["name"]: cache[(p["quote"], p["summary"])] for p in pairs}
 
+    def judge_relevance(self, views: list[dict], context: str) -> dict[int, dict]:
+        """아침 브리핑에 넣을 전문가 코멘트가 오늘 시장과 관련 있는지 판정 → {번호: {"relevant", "reason"}}."""
+        listing = "\n\n".join(f"[{i}] {v.get('firm', '')} {v.get('name', '')}\n제목: {v.get('headline', '')}\n"
+                               f"발언: {v.get('quote') or v.get('summary', '')}" for i, v in enumerate(views))
+        prompt = ("아래 '오늘 시장' 요약을 보고, 각 전문가 코멘트를 오늘 아침 주식 브리핑에 넣을 만큼 관련 있는지 판정해라.\n"
+                  "관련 있음: 오늘·이번 주 지수 방향, 수급, 환율·금리, 요약에 나온 업종·종목, 이번 주 일정(FOMC·CPI·실적 등)에 대한 전망\n"
+                  "관련 없음: 공모주·IPO 시장 동향, 개별 소형주 추천, 부동산·연금·재테크 일반론, 오늘 시장과 연결이 약한 장기 테마\n"
+                  '출력은 JSON 하나만: {"results": [{"i": 0, "relevant": true, "reason": "한 줄 이유"}]}\n\n'
+                  f"[오늘 시장]\n{context}\n\n[코멘트]\n{listing}")
+        response = self.client.beta.messages.create(
+            model=self.model, max_tokens=2000,
+            system="너는 증권 브리핑 편집자다. JSON 만 출력한다.",
+            output_config={"effort": "low"}, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+            messages=[{"role": "user", "content": prompt}])
+        usage.record("전문가 관련성", response)
+        raw = "".join(b.text for b in response.content if b.type == "text")
+        m = re.search(r"\{.*\}", raw, re.S)
+        if not m:
+            raise RuntimeError("관련성 판정 응답에 JSON 이 없음")
+        return {int(r["i"]): {"relevant": bool(r.get("relevant", True)), "reason": str(r.get("reason", ""))[:120]}
+                for r in json.loads(m[0]).get("results", []) if "i" in r}
+
     def write(self, snap: dict, mood: str) -> str:
         text = finalize(self._ask(build_user_prompt(snap, mood, remarks.recent()), f"작성 {snap.get('kind', '')}"))
         remarks.add(remarks.extract(text))
@@ -427,9 +449,10 @@ class TemplateWriter:
             lines.append("\n🎙 전문가 시각 (관련 기사)")
             lines += [f"• {x['firm']} {x['name']}: {x.get('quote') or x['headline']} ({x['source']})" for x in snap["expert_views"][:4]]
         if snap.get("week_start"):
-            k = snap.get("last_week_kospi")
-            if k and k.get("price") is not None:
-                lines.append(f"\n📊 지난주 코스피 {_fmt_num(k['price'])} ({_fmt_pct(k.get('change_pct'))})")
+            kr = [r for r in snap.get("last_week_kr") or [] if r.get("price") is not None]
+            if kr:
+                lines.append("\n📊 지난주 " + " · ".join(f"{r['name']} {_fmt_num(r['price'])} ({_fmt_pct(r.get('change_pct'))})"
+                                                       for r in kr))
             if snap.get("this_week_events"):
                 lines.append("\n📅 이번 주 주요 일정")
                 for day in snap["this_week_events"]:

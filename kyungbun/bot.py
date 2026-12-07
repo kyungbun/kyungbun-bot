@@ -64,6 +64,15 @@ def parse_day(arg: str, today: date) -> date | None:
         return None
 
 
+def replay_label(snap: dict | None) -> str:
+    """'🧪 스냅샷 재현: 12/7 07:45 데이터' (재현 초안이 아니면 빈 문자열)."""
+    if not snap or not snap.get("replay_of"):
+        return ""
+    m = re.match(r"\d{4}-(\d{2})-(\d{2}) (\d{2}:\d{2})", str(snap.get("as_of", "")))
+    when = f"{int(m[1])}/{int(m[2])} {m[3]}" if m else snap.get("as_of", "?")
+    return f"🧪 스냅샷 재현: {when} 데이터"
+
+
 def deploy_info() -> dict:
     """현재 커밋, 마지막 배포 기록(data/deploy_state.json), 자동 배포 타이머 상태. 정해진 명령만 실행."""
     def run(*args):
@@ -130,6 +139,9 @@ class BriefingBot:
         with usage.metering(meter):    # 새 초안·재작성·수정 때마다 다시 검증
             d.checks = validate.check(d.text, self._load_snapshot(d), getattr(self.writer, "judge_experts", None))
         info = [f"📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})"]
+        replay = replay_label(self._load_snapshot(d))
+        if replay:
+            info.insert(0, replay)
         if d.test:
             sc = self.s.briefings[d.kind]
             snap = self._load_snapshot(d) or {}
@@ -149,6 +161,10 @@ class BriefingBot:
             info += [f"   - {c}" for c in d.checks[:12]]
         else:
             info.append("• ✅ 발송 전 검증 통과")
+        audit = (self._load_snapshot(d) or {}).get("expert_audit") or []
+        if audit:
+            info.append("• 🎙 전문가 점검:")
+            info += [f"   - {a}" for a in audit[:6]]
         snap_notes = (self._load_snapshot(d) or {}).get("review_notes") or []
         if snap_notes:
             info.append("• 👀 확인 필요 (발송은 막지 않음):")
@@ -221,6 +237,8 @@ class BriefingBot:
         deadline = datetime.combine(now.date(), self.s.briefings[kind].deadline, self.s.tz)
         if manual or deadline <= now + timedelta(minutes=5):
             deadline = now + timedelta(minutes=40)
+        if snap.get("replay_of"):          # 테스트 재현 초안은 본문 첫 줄에도 표시 (채널 발송 불가 초안)
+            text = f"{replay_label(snap)}\n{text}"
         d = self.store.new(kind, text, mood, now.isoformat(), deadline.isoformat(), str(path), note)
         if test:
             d.test = True
