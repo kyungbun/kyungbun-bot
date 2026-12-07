@@ -1,4 +1,9 @@
-"""운영자가 직접 등록하는 주요 일정 (data/events.yaml).
+"""운영자가 직접 등록하는 주요 일정 (data/events_local.yaml, git 추적 안 함).
+
+data/events.yaml 은 저장소에 들어 있는 예시 파일입니다. 봇이 이 파일을 고치면 서버 작업 폴더가
+'수정됨' 상태가 되어 자동 배포가 멈추므로, 봇은 data/events_local.yaml 에만 씁니다.
+(events_local.yaml 이 아직 없으면 예전 data/events.yaml 내용을 읽어 이어받습니다)
+
 
 AI가 일정을 지어내지 않도록, 브리핑의 '일정' 섹션은 여기 등록된 것만 씁니다.
 텔레그램에서 /event, /events, /delevent 명령으로 관리할 수 있습니다.
@@ -13,7 +18,8 @@ import yaml
 
 from .config import DATA_DIR
 
-EVENTS_FILE = DATA_DIR / "events.yaml"
+EVENTS_FILE = DATA_DIR / "events_local.yaml"
+LEGACY_FILE = DATA_DIR / "events.yaml"
 WEEKDAYS = "월화수목금토일"
 HEADER = """# 주요 일정 (아침 브리핑 '오늘 일정', 일요일 주간 브리핑 '다음 주 일정'에 쓰입니다)
 # 텔레그램에서 봇에게  /event 12-10 22:30 미국 CPI 발표  처럼 보내면 자동으로 추가됩니다.
@@ -21,25 +27,28 @@ HEADER = """# 주요 일정 (아침 브리핑 '오늘 일정', 일요일 주간 
 """
 
 
-def load(path: Path = EVENTS_FILE) -> dict[str, list[str]]:
+def load(path: Path | None = None) -> dict[str, list[str]]:
+    if path is None:
+        path = EVENTS_FILE if EVENTS_FILE.exists() else LEGACY_FILE
     if not path.exists():
         return {}
     data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     return {str(k): [str(x) for x in (v or [])] for k, v in data.items()}
 
 
-def save(events: dict[str, list[str]], path: Path = EVENTS_FILE) -> None:
+def save(events: dict[str, list[str]], path: Path | None = None) -> None:
+    path = path or EVENTS_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     clean = {k: v for k, v in sorted(events.items()) if v}
     body = yaml.safe_dump(clean, allow_unicode=True, sort_keys=True) if clean else ""
     path.write_text(HEADER + "\n" + body, encoding="utf-8")
 
 
-def on(day: date, path: Path = EVENTS_FILE) -> list[str]:
+def on(day: date, path: Path | None = None) -> list[str]:
     return load(path).get(day.isoformat(), [])
 
 
-def between(start: date, end: date, path: Path = EVENTS_FILE) -> list[dict]:
+def between(start: date, end: date, path: Path | None = None) -> list[dict]:
     """start~end (포함) 일정을 날짜순으로: [{"date": "2026-12-10", "weekday": "목", "items": [...]}]"""
     events = load(path)
     out, d = [], start
@@ -64,13 +73,13 @@ def parse_date(text: str, today: date) -> date:
     raise ValueError(f"날짜 형식을 모르겠어요: {text}")
 
 
-def add(day: date, text: str, path: Path = EVENTS_FILE) -> None:
+def add(day: date, text: str, path: Path | None = None) -> None:
     events = load(path)
     events.setdefault(day.isoformat(), []).append(text.strip())
     save(events, path)
 
 
-def remove(day: date, index: int, path: Path = EVENTS_FILE) -> str:
+def remove(day: date, index: int, path: Path | None = None) -> str:
     """index 는 1부터. 지운 일정 문장을 돌려줍니다."""
     events = load(path)
     items = events.get(day.isoformat(), [])

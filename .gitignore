@@ -3,8 +3,9 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-data/drafts.json
-data/alerts_state.json
-data/snapshots/
 *.zip
-data/recent_remarks.json
+
+# 실행 데이터(서버에서 봇이 만드는 파일)는 저장소에 넣지 않습니다. 예시 일정 파일만 예외.
+# 이 폴더 파일이 저장소에 들어가면 서버 자동 배포(git merge)가 '덮어쓰기' 충돌로 실패합니다.
+data/*
+!data/events.yaml
