@@ -19,12 +19,13 @@ MORNING_SYMBOLS = [
     ("ES=F", "S&P500 선물"),
     ("NQ=F", "나스닥 선물"),
     ("KRW=X", "원/달러 환율"),
-    ("^TNX", "미국 10년물 금리(%)"),
+    ("^TNX", "미국 10년물 금리"),
     ("CL=F", "WTI 유가"),
     ("GC=F", "금"),
     ("BTC-USD", "비트코인(달러)"),
 ]
 FX_SYMBOL = ("KRW=X", "원/달러 환율")
+RATE_SYMBOLS = {"^TNX"}   # 값 자체가 금리(%)인 종목
 
 
 def parse_chart(data: dict) -> dict:
@@ -53,7 +54,7 @@ US_INDEX_SYMBOLS = [
     ("^RUT", "러셀2000(중소형주)"),
     ("^SOX", "필라델피아 반도체"),
     ("^VIX", "VIX(변동성 지수)"),
-    ("^TNX", "미국 10년물 금리(%)"),
+    ("^TNX", "미국 10년물 금리"),
     ("DX-Y.NYB", "달러 인덱스"),
 ]
 # S&P500 11개 업종 대표 ETF
@@ -133,6 +134,10 @@ def quotes(symbols: list[tuple[str, str]]) -> tuple[list[dict], list[str]]:
     for sym, name in symbols:
         try:
             q = quote(sym)
+            if sym in RATE_SYMBOLS and q.get("change") is not None:
+                # 금리는 %등락률(예: +0.8%)이 아니라 bp 변화로 (4.10%→4.15% = +5bp)
+                q["change_bp"] = round(q["change"] * 100, 1)
+                q["change_pct"] = None
             rows.append({"symbol": sym, "name": name, **q})
         except Exception as e:  # noqa: BLE001 - 한 종목 실패가 전체를 막지 않게
             errors.append(f"yahoo {sym}: {e}")

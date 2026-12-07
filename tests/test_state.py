@@ -29,3 +29,13 @@ def test_flow_check_four_investors():
     assert not bad["ok"] and "4주체" in bad["warning"]
     good = naver.check_flows({"개인(억원)": 100.0, "외국인(억원)": -50.0, "기관(억원)": -40.0, "기타법인(억원)": -10.0})
     assert good["ok"] and good["note"] is None
+
+
+def test_ten_year_in_bp(monkeypatch):
+    from kyungbun import writer
+    from kyungbun.sources import yahoo
+    monkeypatch.setattr(yahoo, "quote", lambda s: {"price": 4.15, "prev_close": 4.10, "change": 0.05,
+                                                   "change_pct": 1.22, "market_time": None})
+    rows, _ = yahoo.quotes([("^TNX", "미국 10년물 금리")])
+    assert rows[0]["change_bp"] == 5.0 and rows[0]["change_pct"] is None
+    assert writer._fmt_row(rows[0]) == "4.15% (🔺+5.0bp)"
