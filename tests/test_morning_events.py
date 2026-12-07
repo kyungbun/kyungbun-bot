@@ -37,7 +37,7 @@ def test_tuesday_today_tomorrow_and_dday(monkeypatch):
     assert seen["range"] == (date(2026, 12, 8), date(2026, 12, 14))
     assert ev["today_events"] == ["22:30 🇺🇸 미국 신규 실업수당 청구건수"]
     assert ev["tomorrow_label"] == "12/9(수)"
-    assert ev["tomorrow_events"] == ["🇰🇷 직접 등록: 금통위 의사록", "10:30 🇨🇳 중국 소비자물가지수(CPI) (D-1)",
+    assert ev["tomorrow_events"] == ["🇰🇷 직접 등록: 금통위 의사록", "10:30 🇨🇳 중국 소비자물가지수(CPI)",
                                      "🇺🇸 오라클(ORCL) 실적 발표"]
     assert ev["upcoming_key"] == ["12/10(목) 04:00 🇺🇸 미국 FOMC 금리 결정 (D-2)",
                                   "12/10(목) 22:30 🇺🇸 미국 소비자물가지수(CPI) (D-2)"]   # PPI(중요도 2)는 제외
@@ -45,6 +45,7 @@ def test_tuesday_today_tomorrow_and_dday(monkeypatch):
     text = TemplateWriter().write(snap, "flat")
     print("\n" + text)
     assert "📅 오늘 일정\n• 22:30" in text and "📅 내일 일정 (12/9(수))" in text
+    assert "D-1" not in text
     assert "⏳ 다가오는 주요 일정\n• 12/10(목) 04:00 🇺🇸 미국 FOMC 금리 결정 (D-2)" in text
 
 

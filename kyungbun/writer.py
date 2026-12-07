@@ -66,7 +66,7 @@ FORMATS = {
 📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
 📅 이번 주 주요 일정 (week_start 가 true 일 때 DATA this_week_events 를 요일별로 전부 쓴다. 이미 중요도 순으로 골라 둔 목록이라 하나도 빼거나 더하지 않는다. 비었으면 생략. 시각은 한국 시간)
 📅 오늘 일정 (week_start 가 false 이고 DATA today_events 가 있을 때만, 하나도 빼지 않고 전부. 시각은 한국 시간이며 오늘 밤 미국 지표는 '오늘 밤 22:30'처럼)
-📅 내일 일정 (DATA tomorrow_label) (week_start 가 false 이고 DATA tomorrow_events 가 있을 때만, 하나도 빼지 않고 전부. 항목 끝의 (D-1) 표시는 그대로)
+📅 내일 일정 (DATA tomorrow_label) (week_start 가 false 이고 DATA tomorrow_events 가 있을 때만, 하나도 빼지 않고 전부. 이 섹션에는 D-1 같은 남은 날짜를 붙이지 않는다)
 ⏳ 다가오는 주요 일정 (DATA upcoming_key 가 있을 때만, 항목 그대로. 'D-2' 같은 남은 날짜 표시를 지우거나 바꾸지 않는다)
 
 🐱 경분이 한마디: (1~2문장, 규칙 9)""",

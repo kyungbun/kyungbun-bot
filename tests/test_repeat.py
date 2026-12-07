@@ -33,14 +33,27 @@ def test_previous_sent_is_last_published_same_kind(tmp_path):
 
 def test_repeat_flagged_and_fresh_text_passes(tmp_path):
     snap = {"previous_sent": repeat.previous_sent("morning", date(2026, 12, 8), drafts(tmp_path))}
-    fails = repeat.check(TODAY_BAD, snap)
-    print(fails)
-    assert any("첫 문장" in f and "부담을안고출발할가능성" in f for f in fails)
-    assert any("한마디" in f and "세워둔원칙" in f for f in fails)
+    warns = repeat.check(TODAY_BAD, snap)
+    print(warns)
+    assert any("첫 문장" in w and "부담을안고출발할가능성" in w for w in warns)
+    assert any("한마디" in w and "세워둔원칙" in w for w in warns)
     assert repeat.check(TODAY_OK, snap) == []
 
 
-def test_wired_into_validate(tmp_path):
+def test_market_phrases_and_cross_sentence_are_not_repeats():
+    """가짜 경보 2건: 구절 '변동성이 이어질', 'FOMC를 앞', 문장 경계를 넘은 '실수있FOMC' [실제: 12/8 08:14 초안, 사용자 보고]
+    / 앞뒤 문장 [임의]"""
+    snap = {"previous_sent": {"date": "2026-12-07",
+                              "opening": "변동성이 이어질 수 있어 신중한 접근이 필요합니다.",
+                              "remark": "조급함이 가장 비싼 실수일 수 있습니다. FOMC를 앞두고 비중을 점검해 보세요."}}
+    today = ("☀️ 12/8(화) 경분이 아침 브리핑\n😿📉 반도체 약세 속에 변동성이 이어질 것으로 보입니다.\n\n본문\n\n"
+             "🐱 경분이 한마디: 서두르면 놓치는 것이 많을 수 있습니다. FOMC를 앞둔 주에는 숨을 고르시죠.\n\n⚠️ 정보 제공 목적이며 투자 권유가 아닙니다.")
+    assert repeat.check(today, snap) == []
+    assert repeat.common_phrases("실수일 수 있습니다", "FOMC를 앞두고") == []
+
+
+def test_repeat_is_warning_not_block(tmp_path):
     snap = {"kind": "morning", "as_of": "2026-12-08 07:45 KST",
             "previous_sent": repeat.previous_sent("morning", date(2026, 12, 8), drafts(tmp_path))}
-    assert any("직전 발송본(2026-12-07)과 같은 표현 반복" in f for f in validate.check(TODAY_BAD, snap))
+    assert not any("반복" in f for f in validate.check(TODAY_BAD, snap))
+    assert any("직전 발송본(2026-12-07)과 같은 표현 반복" in w for w in validate.warnings(TODAY_BAD, snap))

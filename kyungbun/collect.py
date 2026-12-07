@@ -200,7 +200,7 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool) ->
     """아침 일정.
     - 월요일(주 첫 개장일): 이번 주 일정 전체(this_week_events) + 오늘 일정
     - 화~금: 오늘 일정 + 내일 일정 + 모레 이후 1주일 안의 주요 이벤트(FOMC·CPI 등)는 'D-2'처럼 남은 날짜와 함께
-    주요 이벤트(중요도 1)는 내일 일정에도 (D-1) 표시."""
+    D-N 표시는 '다가오는 주요 일정'에만 (내일 일정에는 붙이지 않음)."""
     if week_start:
         week = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()))
         todays = [d for d in week if d["date"] == today.isoformat()]
@@ -213,9 +213,7 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool) ->
     def dday(it):
         return (it["kst_date"] - today).days
 
-    near = [i for i in items if i["kst_date"] <= tomorrow]
-    near = [{**i, "text": f"{i['text']} (D-1)"} if dday(i) == 1 and i.get("priority", 2) <= 1 else i
-            for i in econcal.top(near, int(cfg.get("max_items", 14)))]
+    near = econcal.top([i for i in items if i["kst_date"] <= tomorrow], int(cfg.get("max_items", 14)))
     grouped = econcal.group(near, [m for m in manual if m["date"] <= tomorrow.isoformat()])
     by_day = {d["date"]: d["items"] for d in grouped}
     far = sorted([i for i in items if i["kst_date"] > tomorrow and i.get("priority", 2) <= 1],

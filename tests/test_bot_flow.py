@@ -497,3 +497,17 @@ def test_morning_at_0745_still_close(monkeypatch):
     collect.mark_basis(rows, date(2026, 12, 7), ZoneInfo("Asia/Seoul"))
     assert not collect.apply_us_intraday(snap, rows, now, ZoneInfo("Asia/Seoul"))
     assert snap["basis"]["us_close"] == "12/7(월) 미국 종가 기준" and rows[0]["basis"] == "미국 종가"
+
+
+def test_repeat_warning_shown_but_not_blocking(setup):
+    """직전 발송본과 같은 첫 문장 → 검수 요청에 ⚠️ 경고로만 (검증 통과 유지, 자동 발송 조건에 안 들어감). 문장 [임의]"""
+    b, fbot, jq = setup
+    first = TemplateWriter().write(json.loads((FIX / "snapshot_closing.json").read_text(encoding="utf-8")), "up")
+    old = b.store.new("closing", first, "up", "2026-12-04T16:00:00+09:00", "2026-12-04T17:30:00+09:00")
+    old.status = PUBLISHED
+    b.store.update(old)
+    asyncio.run(b.produce("closing", fbot, jq, manual=True))
+    d = b.store.pending()[0]
+    info = [m.text for m in fbot.sent if "[검수 요청]" in m.text][-1]
+    assert d.warnings and not any("반복" in c for c in d.checks)
+    assert "⚠️ 경고 1건 (발송은 막지 않음, 참고용)" in info and "직전 발송본(2026-12-04)" in info

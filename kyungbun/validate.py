@@ -330,6 +330,14 @@ def check_us_intraday(text: str, snap: dict) -> list[str]:
     return fails
 
 
+def warnings(text: str, snap: dict | None) -> list[str]:
+    """발송을 막지 않는 경고 (검수 요청에 ⚠️ 로만 표시)."""
+    if not snap:
+        return []
+    from . import repeat
+    return repeat.check(text, snap)
+
+
 def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> list[str]:
     if not snap:
         return ["검증용 데이터(스냅샷)를 찾지 못함"]
@@ -347,8 +355,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_article_prices(text, snap)
     fails += check_repeats(text, snap)
     fails += check_experts(text, snap, judge)
-    from . import attribution, repeat
+    from . import attribution
     fails += attribution.check(text, snap, attribution_judge)
-    fails += repeat.check(text, snap)
     fails += check_time_words(text, snap.get("kind"))
     return fails

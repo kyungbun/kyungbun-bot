@@ -151,6 +151,7 @@ class BriefingBot:
         with usage.metering(meter):    # 새 초안·재작성·수정 때마다 다시 검증
             d.checks = validate.check(d.text, self._load_snapshot(d), getattr(self.writer, "judge_experts", None),
                                       getattr(self.writer, "judge_attribution", None))
+            d.warnings = validate.warnings(d.text, self._load_snapshot(d))
         info = [f"📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})"]
         replay = replay_label(self._load_snapshot(d))
         if replay:
@@ -174,6 +175,9 @@ class BriefingBot:
             info += [f"   - {c}" for c in d.checks[:12]]
         else:
             info.append("• ✅ 발송 전 검증 통과")
+        if d.warnings:
+            info.append(f"• ⚠️ 경고 {len(d.warnings)}건 (발송은 막지 않음, 참고용):")
+            info += [f"   - {w}" for w in d.warnings[:6]]
         audit = (self._load_snapshot(d) or {}).get("expert_audit") or []
         if audit:
             info.append("• 🎙 전문가 점검:")
