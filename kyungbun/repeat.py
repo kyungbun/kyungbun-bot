@@ -100,3 +100,48 @@ def check(text: str, snap: dict) -> list[str]:
         if same:
             out.append(f"직전 발송본({prev.get('date', '?')})과 같은 표현 반복({label}): {', '.join(same[:3])}")
     return out
+
+
+def _share(a: str, b: str) -> tuple[float, list[str]]:
+    """a 가 b 와 얼마나 겹치나: (겹친 글자 비율, 겹친 구절)."""
+    same = common_phrases(a, b, n=MIN_RUN)
+    na = len(_norm(a)) or 1
+    return sum(len(s) for s in same) / na, same
+
+
+def checkpoint_lines(text: str) -> list[str]:
+    """'체크포인트' 제목 아래 항목들."""
+    out, inside = [], False
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            inside = False
+            continue
+        if "체크포인트" in s and not s.startswith("•"):
+            inside = True
+            continue
+        if inside and s.startswith("•"):
+            out.append(s.lstrip("• "))
+    return out
+
+
+def self_check(text: str, snap: dict) -> list[str]:
+    """경고: 첫 문장이 전문가 코멘트를 거의 그대로 옮김 / 체크포인트가 첫 문장 내용을 반복."""
+    out = []
+    first = opening(text)
+    if not first:
+        return out
+    for v in snap.get("expert_views") or []:
+        src = " ".join(x for x in (v.get("quote"), v.get("headline"), v.get("summary")) if x)
+        ratio, same = _share(first, src)
+        if same and (ratio >= 0.4 or max(map(len, same)) >= 12):
+            out.append(f"첫 문장이 전문가 코멘트와 거의 같음({v.get('firm', '')} {v.get('name', '')}): "
+                       f"{', '.join(same[:2])} → 첫 문장은 지수·수급 숫자로 직접 쓰기")
+            break
+    for cp in checkpoint_lines(text):
+        for s in split_sentences(first):
+            same = [f for f in common_phrases(cp, s) if len(f) >= 8]
+            if same:
+                out.append(f"체크포인트가 첫 문장 내용을 반복: {', '.join(same[:2])}")
+                break
+    return out

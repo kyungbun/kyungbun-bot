@@ -12,7 +12,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOpti
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
-from . import alerts, events, regen, repeat, usage, validate
+from . import alerts, events, regen, repeat, sentlog, usage, validate
 from .collect import build_snapshot, save_snapshot
 from .config import ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, ROOT, Settings
 from .market_calendar import is_trading_day
@@ -178,6 +178,10 @@ class BriefingBot:
         if d.warnings:
             info.append(f"• ⚠️ 경고 {len(d.warnings)}건 (발송은 막지 않음, 참고용):")
             info += [f"   - {w}" for w in d.warnings[:6]]
+        dedup = (self._load_snapshot(d) or {}).get("sent_filter_notes") or []
+        if dedup:
+            info.append("• 🧹 오늘 발송 이력 반영:")
+            info += [f"   - {n}" for n in dedup[:6]]
         audit = (self._load_snapshot(d) or {}).get("expert_audit") or []
         if audit:
             info.append("• 🎙 전문가 점검:")
@@ -289,6 +293,10 @@ class BriefingBot:
         msg = await bot.send_message(self.s.channel_kr, d.text, link_preview_options=NO_PREVIEW)
         d.status, d.channel_message_id = PUBLISHED, msg.message_id
         self.store.update(d)
+        try:                                # 하루 발송 이력 (다음 브리핑의 중복 방지)
+            sentlog.record(datetime.fromisoformat(d.created_at).date(), d.kind, d.text, self._load_snapshot(d) or {})
+        except Exception:  # noqa: BLE001 - 기록 실패가 발송을 되돌리지 않게
+            log.exception("sentlog record failed")
 
     async def on_deadline(self, context: ContextTypes.DEFAULT_TYPE):
         d = self.store.get(context.job.data)

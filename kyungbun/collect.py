@@ -488,6 +488,10 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
     else:
         raise ValueError(f"unknown briefing kind: {kind}")
 
+    if kind != "weekly":           # 오늘 이미 채널로 보낸 전문가·기사는 빼고, 종목·이벤트 이력은 글쓴이·검증에 넘김
+        from . import sentlog
+        snap["already_sent"] = sentlog.load(now.date())
+        snap["sent_filter_notes"] = sentlog.filter_snapshot(snap, snap["already_sent"])
     newsclean.clean(snap)          # 같은 언론사·주제 합치기, 데이터와 다른 기사 속 시세 숫자 삭제
     snap["errors"] = errors
     return snap

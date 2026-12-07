@@ -1,0 +1,125 @@
+"""하루 발송 이력 (data/state/YYYY-MM-DD.json 의 'sent'): 채널로 실제 나간 브리핑에서 소개한 종목·전문가·기사·큰 이벤트.
+
+다음 브리핑은 이 기록을 보고
+- 같은 전문가는 하루 1회, 전문가 섹션은 하루 최대 2회
+- 이미 쓴 기사(URL)는 다시 쓰지 않음
+- 같은 종목을 같은 등락률(1%p 안쪽)로 다시 소개하지 않음 (새 정보가 있을 때만)
+- FOMC 같은 큰 이벤트는 새 정보가 있을 때만 (경고)
+"""
+from __future__ import annotations
+
+import re
+from datetime import date
+
+from . import state
+
+EXPERT_DAILY_MAX = 2          # 전문가 섹션이 들어간 브리핑 수 (하루)
+SAME_PCT = 1.0                # 이 안쪽 등락률 차이면 '같은 등락률'
+BIG_EVENTS = ("FOMC", "파월", "CPI", "소비자물가", "PCE", "고용보고서", "비농업", "금통위", "동시만기", "옵션만기")
+PCT = re.compile(r"[+-]\d+(?:\.\d+)?%")
+
+
+def empty() -> dict:
+    return {"stocks": {}, "experts": [], "links": [], "events": {}, "expert_briefings": 0, "kinds": []}
+
+
+def load(day: date) -> dict:
+    sent = state.load(day).get("sent") or {}
+    return {**empty(), **sent}
+
+
+def stocks_in(text: str, snap: dict) -> dict[str, float]:
+    """본문 줄 중 순위 목록(rankings)에 있는 종목명과 그 줄의 등락률 → {종목명: 등락률}."""
+    names = sorted({r.get("name", "") for rows in (snap.get("rankings") or {}).values() for r in rows if r.get("name")},
+                   key=len, reverse=True)
+    out: dict[str, float] = {}
+    for line in text.splitlines():
+        m = PCT.search(line)
+        if not m or not line.strip().startswith("•"):
+            continue
+        for n in names:
+            if n in line:
+                out.setdefault(n, float(m[0].rstrip("%")))
+                break
+    return out
+
+
+def experts_in(text: str, snap: dict) -> list[dict]:
+    return [v for v in snap.get("expert_views") or [] if v.get("name") and v["name"] in text]
+
+
+def _tokens(title: str) -> set[str]:
+    return {t for t in re.findall(r"[가-힣A-Za-z0-9]{2,}", title or "")}
+
+
+def news_used(text: str, snap: dict) -> list[str]:
+    """본문에 쓰인 기사 링크: 제목 단어의 절반 이상이 본문에 있고 언론사 이름도 있는 기사."""
+    out = []
+    for n in snap.get("news") or []:
+        toks = _tokens(n.get("title", ""))
+        if n.get("link") and toks and n.get("source", "") in text and \
+                sum(t in text for t in toks) >= max(2, len(toks) // 2):
+            out.append(n["link"])
+    return out
+
+
+def events_in(text: str) -> list[str]:
+    return [e for e in BIG_EVENTS if e in text]
+
+
+def record(day: date, kind: str, text: str, snap: dict) -> dict:
+    """채널로 나간 브리핑을 기록 (발송 성공 뒤 호출)."""
+    sent = load(day)
+    for name, pct in stocks_in(text, snap).items():
+        sent["stocks"][name] = {"pct": pct, "kind": kind}
+    views = experts_in(text, snap)
+    for v in views:
+        if v["name"] not in sent["experts"]:
+            sent["experts"].append(v["name"])
+        if v.get("link") and v["link"] not in sent["links"]:
+            sent["links"].append(v["link"])
+    if views:
+        sent["expert_briefings"] += 1
+    for link in news_used(text, snap):
+        if link not in sent["links"]:
+            sent["links"].append(link)
+    for e in events_in(text):
+        sent["events"].setdefault(e, kind)
+    sent["kinds"].append(kind)
+    state.update(day, sent=sent)
+    return sent
+
+
+def filter_snapshot(snap: dict, sent: dict) -> list[str]:
+    """수집 결과에서 이미 쓴 전문가·기사를 뺌 → 뺀 내역(검수 메시지용)."""
+    notes = []
+    views = snap.get("expert_views") or []
+    if views and sent.get("expert_briefings", 0) >= EXPERT_DAILY_MAX:
+        notes.append(f"전문가 시각: 오늘 이미 {sent['expert_briefings']}회 → 이번엔 생략")
+        snap["expert_views"] = []
+    elif views:
+        keep = [v for v in views if v.get("name") not in sent.get("experts", []) and v.get("link") not in sent.get("links", [])]
+        notes += [f"전문가 제외(오늘 이미 소개): {v.get('firm', '')} {v.get('name', '')}" for v in views if v not in keep]
+        snap["expert_views"] = keep
+    if snap.get("news"):
+        keep = [n for n in snap["news"] if n.get("link") not in sent.get("links", [])]
+        if len(keep) < len(snap["news"]):
+            notes.append(f"기사 {len(snap['news']) - len(keep)}건 제외(오늘 이미 씀)")
+        snap["news"] = keep
+    return notes
+
+
+def check(text: str, snap: dict) -> tuple[list[str], list[str]]:
+    """(발송 막는 실패, 경고). 같은 종목·같은 등락률 반복은 실패, 큰 이벤트 재언급은 경고."""
+    sent = snap.get("already_sent") or {}
+    if not sent:
+        return [], []
+    fails, warns = [], []
+    for name, pct in stocks_in(text, snap).items():
+        prev = (sent.get("stocks") or {}).get(name)
+        if prev and abs(pct - prev["pct"]) < SAME_PCT:
+            fails.append(f"오늘 이미 소개한 종목 반복: {name} ({prev['pct']:+.2f}% → {pct:+.2f}%, 새 정보 없으면 빼기)")
+    for e in events_in(text):
+        if e in (sent.get("events") or {}):
+            warns.append(f"큰 이벤트 재언급: {e} (오늘 {sent['events'][e]} 브리핑에서 다룸, 새 정보가 있을 때만)")
+    return fails, warns

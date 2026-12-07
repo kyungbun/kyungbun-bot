@@ -350,8 +350,8 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     """발송을 막지 않는 경고 (검수 요청에 ⚠️ 로만 표시)."""
     if not snap:
         return []
-    from . import repeat
-    out = repeat.check(text, snap)
+    from . import repeat, sentlog
+    out = repeat.check(text, snap) + repeat.self_check(text, snap) + sentlog.check(text, snap)[1]
     limit = ROLE_MAX_CHARS.get(snap.get("kind", ""))
     body = len(text.replace("⚠️ 정보 제공 목적이며 투자 권유가 아닙니다.", "").strip()) if limit else 0
     if limit and body > limit:
@@ -377,7 +377,8 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_article_prices(text, snap)
     fails += check_repeats(text, snap)
     fails += check_experts(text, snap, judge)
-    from . import attribution
+    from . import attribution, sentlog
     fails += attribution.check(text, snap, attribution_judge)
+    fails += sentlog.check(text, snap)[0]
     fails += check_time_words(text, snap.get("kind"))
     return fails
