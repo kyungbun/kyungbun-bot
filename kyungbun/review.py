@@ -25,7 +25,8 @@ class Draft:
     admin_message_ids: list[int] = field(default_factory=list)
     channel_message_id: int | None = None
     note: str = ""
-    checks: list[str] = field(default_factory=list)   # 발송 전 검증 실패 항목 (있으면 자동 발송 안 함)
+    checks: list[str] = field(default_factory=list)
+    test: bool = False      # 정해진 시간대 밖에서 /run 으로 만든 초안: 채널 발송 불가   # 발송 전 검증 실패 항목 (있으면 자동 발송 안 함)
 
 
 class DraftStore:

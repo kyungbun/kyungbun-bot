@@ -14,6 +14,8 @@ from kyungbun.review import CANCELLED, PUBLISHED, DraftStore
 from kyungbun.writer import DISCLAIMER, TemplateWriter
 
 FIX = Path(__file__).parent / "fixtures"
+from datetime import datetime  # noqa: E402
+IN_WINDOW = datetime(2026, 12, 7, 7, 50, tzinfo=ZoneInfo("Asia/Seoul"))
 ADMIN, CHANNEL = 111, "@test_channel"
 
 
@@ -53,6 +55,7 @@ def setup(tmp_path, monkeypatch):
     (tmp_path / "snap.json").write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr(botmod, "ASSETS_DIR", tmp_path)  # 표정 이미지 없음
     b = botmod.BriefingBot(make_settings())
+    b._now = lambda: IN_WINDOW                    # 정해진 시간대 안 (월요일 07:50)
     b.store = DraftStore(tmp_path / "drafts.json")
     b.writer = TemplateWriter()
     return b, FakeBot(), FakeJobQueue()
@@ -168,3 +171,27 @@ def test_failed_checks_block_auto_publish(setup):
     asyncio.run(b.on_deadline(SimpleNamespace(bot=fbot, job=SimpleNamespace(data=d.id))))
     assert not [m for m in fbot.sent if m.chat_id == CHANNEL]
     del bad
+
+
+def test_run_outside_window_is_test_mode(setup):
+    b, fbot, jq = setup
+    b._now = lambda: datetime(2026, 12, 7, 17, 5, tzinfo=ZoneInfo("Asia/Seoul"))   # 아침 시간대 밖
+    asyncio.run(b.produce("morning", fbot, jq, manual=True))
+    d = b.store.pending()[0]
+    assert d.test
+    info = [m.text for m in fbot.sent if m.chat_id == ADMIN]
+    assert any("🧪 테스트 모드" in t for t in info)
+    kb = fbot.sent[-1].kw["reply_markup"].inline_keyboard[0]
+    assert kb[0].callback_data == f"test:{d.id}" and "발송 불가" in kb[0].text
+    alerts = []
+
+    async def answer(text=None, show_alert=False):
+        alerts.append(text)
+
+    async def noop(*a, **k):
+        return None
+    q = SimpleNamespace(data=f"ok:{d.id}", answer=answer, edit_message_reply_markup=noop,
+                        message=SimpleNamespace(reply_text=lambda t, **k: fbot.send_message(ADMIN, t, **k)))
+    asyncio.run(b.on_button(update_for(ADMIN, callback_query=q), SimpleNamespace(bot=fbot)))
+    assert "테스트 모드" in alerts[0] and not [m for m in fbot.sent if m.chat_id == CHANNEL]
+    assert b.in_window("morning", IN_WINDOW) and not b.in_window("morning", datetime(2026, 12, 6, 7, 50, tzinfo=ZoneInfo("Asia/Seoul")))

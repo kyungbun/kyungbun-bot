@@ -67,8 +67,10 @@ class BriefingBot:
 
     @staticmethod
     def _keyboard(d: Draft) -> InlineKeyboardMarkup:
+        first = (InlineKeyboardButton("🧪 테스트(발송 불가)", callback_data=f"test:{d.id}") if d.test
+                 else InlineKeyboardButton("✅ 승인·발송", callback_data=f"ok:{d.id}"))
         return InlineKeyboardMarkup([[
-            InlineKeyboardButton("✅ 승인·발송", callback_data=f"ok:{d.id}"),
+            first,
             InlineKeyboardButton("🔄 다시 쓰기", callback_data=f"re:{d.id}"),
             InlineKeyboardButton("❌ 취소", callback_data=f"no:{d.id}"),
         ]])
@@ -76,7 +78,14 @@ class BriefingBot:
     async def _send_preview(self, bot, d: Draft, errors: list[str] | None = None):
         deadline = datetime.fromisoformat(d.deadline).strftime("%H:%M")
         d.checks = validate.check(d.text, self._load_snapshot(d))   # 새 초안·재작성·수정 때마다 다시 검증
-        info = [f"📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})",
+        info = [f"📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})"]
+        if d.test:
+            sc = self.s.briefings[d.kind]
+            snap = self._load_snapshot(d) or {}
+            info.append(f"• 🧪 테스트 모드: 정해진 시간대({sc.collect:%H:%M}~{sc.deadline:%H:%M}"
+                        f"{', 일요일' if d.kind == 'weekly' else ', 개장일'}) 밖에서 실행해 채널 발송 버튼을 껐습니다. "
+                        f"날짜·기준 표시는 실제 데이터 시점({snap.get('as_of', '?')}) 기준입니다.")
+        info += [
                 f"• 경분이 표정: {MOODS[d.mood]['label']}",
                 f"• 승인 마감: {deadline} (" + ("지나면 자동 발송" if self.s.briefings[d.kind].auto_publish_on_timeout
                                                else "지나면 자동 취소") + ")"]
@@ -107,6 +116,13 @@ class BriefingBot:
             return None
 
     # ---------- 브리핑 만들기 ----------
+    def in_window(self, kind: str, now: datetime) -> bool:
+        """정해진 발송 시간대인가: 수집 15분 전 ~ 승인 마감, 개장일(주간은 일요일)."""
+        sc = self.s.briefings[kind]
+        day_ok = now.weekday() == 6 if kind == "weekly" else is_trading_day(now.date(), self.s.extra_holidays)
+        start = (datetime.combine(now.date(), sc.collect, self.s.tz) - timedelta(minutes=15)).time()
+        return day_ok and start <= now.time().replace(tzinfo=None) <= sc.deadline
+
     async def produce(self, kind: str, bot, job_queue, manual: bool = False):
         now = self._now()
         if not manual:
@@ -136,6 +152,9 @@ class BriefingBot:
         if manual or deadline <= now + timedelta(minutes=5):
             deadline = now + timedelta(minutes=40)
         d = self.store.new(kind, text, mood, now.isoformat(), deadline.isoformat(), str(path), note)
+        if manual and not self.in_window(kind, now):
+            d.test = True
+            self.store.update(d)
         await self._send_preview(bot, d, snap.get("errors"))
         job_queue.run_once(self.on_deadline, when=deadline, data=d.id, name=f"deadline-{d.id}")
 
@@ -150,6 +169,8 @@ class BriefingBot:
 
     # ---------- 발송 ----------
     async def publish(self, bot, d: Draft):
+        if d.test:
+            raise RuntimeError("테스트 모드 초안은 채널로 보낼 수 없습니다")
         if not self.s.channel_kr:
             raise RuntimeError("CHANNEL_KR 이 .env 에 없습니다")
         for ext in ("png", "jpg", "jpeg", "webp"):
@@ -166,7 +187,7 @@ class BriefingBot:
         d = self.store.get(context.job.data)
         if not d or d.status != PENDING:
             return
-        if self.s.briefings[d.kind].auto_publish_on_timeout and not d.checks:
+        if self.s.briefings[d.kind].auto_publish_on_timeout and not d.checks and not d.test:
             await self.publish(context.bot, d)
             await self._tell_admin(context.bot, f"⏰ 승인 마감이 지나 #{d.id} {KIND_LABEL[d.kind]}을(를) 자동 발송했다옹.")
         else:
@@ -183,6 +204,9 @@ class BriefingBot:
             return
         action, _, draft_id = (q.data or "").partition(":")
         d = self.store.get(draft_id)
+        if d and d.test and action in ("ok", "test"):
+            await q.answer("테스트 모드 초안은 채널로 보낼 수 없습니다. 정해진 시간에 다시 만들어 주세요.", show_alert=True)
+            return
         if not d or d.status != PENDING:
             await q.answer("이미 처리된 초안입니다.")
             await q.edit_message_reply_markup(None)

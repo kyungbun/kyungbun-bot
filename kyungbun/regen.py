@@ -1,6 +1,6 @@
 """그날 저장된 스냅샷으로 브리핑을 새 코드로 다시 만들어 '수정 전/후'를 비교합니다.
 
-  python -m kyungbun regen 2026-12-07            # 아침·10시·12시30분·마감 4개, 관리자 DM 으로 비교 전송
+  python -m kyungbun regen 2026-12-07            # 아침·10시·12시30분·마감 4개, 비교 보고서 파일 1개를 관리자 DM 으로
   python -m kyungbun regen 2026-12-07 --no-dm    # 화면에만 출력
   python -m kyungbun regen 2026-12-07 --no-ai    # AI 없이 숫자만 (비용 0)
 
@@ -8,7 +8,8 @@
 - 수정 후: 같은 스냅샷에 새 후처리(upgrade)를 적용하고 새 작성 규칙으로 다시 씀
   · 일정(경제지표·FOMC·실적)과 지난주 성적표는 고친 계산으로 다시 받아옴 (그날 시점까지만)
   · 10년물 bp, 48시간·상대 날짜 기사 필터, 수급 4주체 검증, 아침 전일 종가 기준 통일
-- 결과는 data/regen/ 에도 저장. 채널에는 절대 보내지 않습니다.
+- 전문가 기사는 원문을 다시 열어 실제 발행일·발언 문장을 확인하고, 검색 날짜와 함께 보고서에 남깁니다.
+- 결과는 data/regen/날짜_regen_report.txt 에도 저장. 채널에는 절대 보내지 않습니다.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from pathlib import Path
 from . import freshness, remarks, state, validate
 from .config import DATA_DIR, KIND_LABEL
 from .mood import pick_mood
-from .sources import naver, yahoo
+from .sources import experts, naver, yahoo
 
 KINDS4 = ("morning", "early", "midday", "closing")
 OUT = DATA_DIR / "regen"
@@ -67,10 +68,20 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
         if r.get("symbol") in yahoo.RATE_SYMBOLS and r.get("change") is not None:
             r["change_bp"], r["change_pct"] = round(r["change"] * 100, 1), None
             r["name"] = r["name"].replace("(%)", "")
-    # 0-5 기사 필터
-    for key in ("news", "expert_views"):
-        if key in snap:
-            snap[key] = [r for r in snap[key] if freshness.keep(r, now.timestamp())]
+    # 0-5 기사 필터 (뉴스) - 빠진 기사는 보고서에 남김
+    if "news" in snap:
+        kept, snap["news_audit"] = [], []
+        for r in snap["news"]:
+            if freshness.keep(r, now.timestamp()):
+                kept.append(r)
+            else:
+                snap["news_audit"].append(f"제외: {r.get('title', '')} ({r.get('source', '')}, 발행 {_fmt_ts(r.get('published_ts'), settings.tz)})")
+        snap["news"] = kept
+    # 전문가: 원문을 열어 실제 발행일·발언 문장 확인 (5·6·7)
+    if "expert_views" in snap:
+        max_age = 16 if snap["kind"] == "morning" else 6
+        snap["expert_views"], snap["expert_audit"] = audit_experts(snap["expert_views"], now.timestamp(), max_age,
+                                                                    settings.tz, refetch)
     if snap.get("expert_views") and snap.get("kr_indexes"):
         kospi = next((r.get("change_pct") for r in snap["kr_indexes"] if r.get("code") == "KOSPI"), None)
         snap["review_notes"] = freshness.direction_warnings(snap["expert_views"], kospi)
@@ -107,6 +118,30 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
     return snap
 
 
+def _fmt_ts(ts, tz) -> str:
+    return datetime.fromtimestamp(ts, tz).strftime("%m/%d %H:%M") if ts else "알 수 없음"
+
+
+def audit_experts(views: list[dict], now_ts: float, max_age: float, tz, refetch: bool = True) -> tuple[list, list[str]]:
+    """전문가 기사마다: 검색 API 날짜 vs 원문 발행일, 사용/제외 사유를 기록."""
+    kept, audit = [], []
+    for v in views:
+        api_ts = v.get("api_published_ts", v.get("published_ts"))
+        who = f"{v.get('firm')} {v.get('name')} - {v.get('headline', '')[:40]}"
+        if not refetch and not v.get("quote"):
+            reason = "원문 확인 안 함(--no-refetch)"
+        else:
+            reason = experts.verify(v) if not v.get("quote") else None
+        if not reason and not freshness.keep(v, now_ts, max_age):
+            reason = f"원문 발행일 기준 {max_age:g}시간 초과이거나 '다음 주' 같은 표현이 지금과 맞지 않음"
+        page = _fmt_ts(v.get("published_ts"), tz) if v.get("quote") else "확인 못 함"
+        audit.append(f"{'사용' if not reason else '제외'}: {who} | 검색 날짜 {_fmt_ts(api_ts, tz)} / 원문 발행 {page}"
+                     + (f" | 사유: {reason}" if reason else ""))
+        if not reason:
+            kept.append(v)
+    return kept, audit
+
+
 def morning_prev_close(snap: dict, day: date) -> dict:
     prev = state.prev_close_from_indexes(snap.get("kr_previous_close") or [], day)
     prev.update({r["symbol"]: r["prev_close"] for r in snap.get("global_markets") or []
@@ -140,7 +175,9 @@ def run(settings, day: date, writer, dm: bool = True, refetch: bool = True, say=
                 before = (d or {}).get("text", "")
                 res = {"kind": kind, "before": before, "after": after,
                        "before_checks": validate.check(before, snap) if before else ["(그날 초안 없음)"],
-                       "after_checks": validate.check(after, snap)}
+                       "after_checks": validate.check(after, snap),
+                       "expert_audit": snap.get("expert_audit") or [], "news_audit": snap.get("news_audit") or [],
+                       "review_notes": snap.get("review_notes") or []}
                 results.append(res)
                 OUT.mkdir(parents=True, exist_ok=True)
                 (OUT / f"{day.isoformat()}_{kind}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1),
@@ -148,9 +185,12 @@ def run(settings, day: date, writer, dm: bool = True, refetch: bool = True, say=
                 say(format_result(res))
         finally:
             remarks.FILE = real_file
-    if dm and results and settings.telegram_token and settings.admin_chat_id:
-        asyncio.run(_dm(settings, day, results))
-        say("관리자 DM 으로 비교 결과를 보냈습니다.")
+    if results:
+        report = write_report(day, results)
+        say(f"보고서: {report}")
+        if dm and settings.telegram_token and settings.admin_chat_id:
+            asyncio.run(_dm(settings, day, results, report))
+            say("관리자 DM 으로 보고서 파일을 보냈습니다.")
     return results
 
 
@@ -161,23 +201,37 @@ def _checks(label: str, checks: list[str]) -> str:
 
 
 def format_result(r: dict) -> str:
-    bar = "=" * 30
-    return (f"\n{bar}\n{KIND_LABEL[r['kind']]}\n{bar}\n[수정 전]\n{r['before'] or '(없음)'}\n\n"
-            f"{_checks('수정 전', r['before_checks'])}\n\n[수정 후]\n{r['after']}\n\n{_checks('수정 후', r['after_checks'])}\n")
+    bar = "=" * 40
+    parts = [f"\n{bar}\n{KIND_LABEL[r['kind']]}\n{bar}",
+             f"[수정 전]\n{r['before'] or '(없음)'}", _checks("수정 전", r["before_checks"]),
+             f"[수정 후]\n{r['after']}", _checks("수정 후", r["after_checks"])]
+    if r.get("review_notes"):
+        parts.append("확인 필요(발송은 막지 않음):\n" + "\n".join(f" - {n}" for n in r["review_notes"]))
+    if r.get("expert_audit"):
+        parts.append("전문가 기사 점검 (검색 날짜 vs 원문 발행일):\n" + "\n".join(f" - {a}" for a in r["expert_audit"]))
+    if r.get("news_audit"):
+        parts.append("제외된 뉴스:\n" + "\n".join(f" - {a}" for a in r["news_audit"]))
+    return "\n\n".join(parts) + "\n"
 
 
-async def _dm(settings, day: date, results: list[dict]):
+def write_report(day: date, results: list[dict]) -> Path:
+    OUT.mkdir(parents=True, exist_ok=True)
+    path = OUT / f"{day.isoformat()}_regen_report.txt"
+    head = [f"경분이 브리핑 재생성 비교 보고서 - {day.isoformat()}", "",
+            "요약 (검증 실패 건수: 수정 전 → 수정 후)"]
+    head += [f" - {KIND_LABEL[r['kind']]}: {len(r['before_checks'])} → {len(r['after_checks'])}" for r in results]
+    path.write_text("\n".join(head) + "\n" + "".join(format_result(r) for r in results), encoding="utf-8")
+    return path
+
+
+async def _dm(settings, day: date, results: list[dict], report: Path):
+    """비교 결과를 메시지 여러 개 대신 파일 하나로 보냅니다."""
     from telegram import Bot
 
-    def cut(t: str) -> str:
-        return t if len(t) <= 4000 else t[:3990] + "…"
-
+    summary = " / ".join(f"{KIND_LABEL[r['kind']].split('(')[0]} {len(r['before_checks'])}→{len(r['after_checks'])}"
+                         for r in results)
     async with Bot(settings.telegram_token) as bot:
-        await bot.send_message(settings.admin_chat_id, f"🔁 {day.isoformat()} 브리핑 재생성 비교 ({len(results)}건). "
-                                                       f"채널에는 보내지 않았습니다.")
-        for r in results:
-            label = KIND_LABEL[r["kind"]]
-            await bot.send_message(settings.admin_chat_id, cut(f"⬅️ [수정 전] {label}\n\n{r['before'] or '(없음)'}"))
-            await bot.send_message(settings.admin_chat_id, cut(f"➡️ [수정 후] {label}\n\n{r['after']}"))
-            await bot.send_message(settings.admin_chat_id,
-                                   cut(_checks("수정 전", r["before_checks"]) + "\n\n" + _checks("수정 후", r["after_checks"])))
+        with open(report, "rb") as f:
+            await bot.send_document(settings.admin_chat_id, document=f, filename=report.name,
+                                    caption=f"🔁 {day.isoformat()} 재생성 비교 (검증 실패 수정 전→후: {summary}). "
+                                            f"채널에는 보내지 않았습니다."[:1000])

@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -123,7 +124,9 @@ WEEKDAYS = "월화수목금토일"
 
 
 def session_label(session: date, today: date, overnight: str) -> str:
-    """바로 전날이면 '간밤'/'전일', 주말·휴일을 건너뛰었으면 '지난 금요일(12/4)'."""
+    """바로 전날이면 '간밤'/'전일', 주말·휴일을 건너뛰었으면 '지난 금요일(12/4)'. 오늘 데이터면 '오늘'(테스트 실행)."""
+    if session >= today:
+        return f"오늘({session.month}/{session.day})"
     if (today - session).days <= 1:
         return overnight
     return f"지난 {WEEKDAYS[session.weekday()]}요일({session.month}/{session.day})"
@@ -157,7 +160,11 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         us_day = _us_session_date(rows) or today - timedelta(days=1)
         snap["us_session"] = {"date": f"{us_day.month}/{us_day.day}({WEEKDAYS[us_day.weekday()]})",
                               "label": session_label(us_day, today, "간밤")}
-        kr_day = previous_trading_day(today, settings.extra_holidays)
+        snap["kr_previous_close"] = _kr_indexes(errors)
+        # 국내 '전일' 날짜는 실제 시세가 찍힌 날짜로 (정해진 시간 밖에 실행해도 라벨이 데이터와 맞게)
+        traded = [str(r.get("traded_at") or "")[:10] for r in snap["kr_previous_close"]]
+        traded = [t for t in traded if re.fullmatch(r"\d{4}-\d{2}-\d{2}", t)]
+        kr_day = date.fromisoformat(max(traded)) if traded else previous_trading_day(today, settings.extra_holidays)
         snap["kr_previous_session"] = {"date": f"{kr_day.month}/{kr_day.day}({WEEKDAYS[kr_day.weekday()]})",
                                        "label": session_label(kr_day, today, "전일")}
         for r in rows:
@@ -165,7 +172,6 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["basis"] = {"us_close": f"{snap['us_session']['date']} 미국 종가 기준", "live": _hm(now),
                          "kr_previous": f"{snap['kr_previous_session']['date']} 종가 기준",
                          "last_week": f"{snap['kr_previous_session']['date']} 종가 기준, 1주 전 대비"}
-        snap["kr_previous_close"] = _kr_indexes(errors)
         # 아침에 본 '전일 종가'를 하루 기준으로 저장 (이후 브리핑이 같은 기준으로 등락 계산)
         prev = state.prev_close_from_indexes(snap["kr_previous_close"], today)
         # 원/달러: 아침 시점 야후의 전일 종가를 하루 기준으로
