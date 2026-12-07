@@ -68,3 +68,9 @@ def _no_intraday_network(monkeypatch):
     def blocked(symbol, rng):
         raise RuntimeError("테스트 중 5분봉 접속 차단")
     monkeypatch.setattr(yahoo, "_bars", blocked)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_busy(tmp_path, monkeypatch):
+    from kyungbun import bot
+    monkeypatch.setattr(bot, "BUSY_FILE", tmp_path / "producing")

@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import os
+import time
 import json
 import logging
 import re
@@ -63,6 +66,35 @@ def parse_day(arg: str, today: date) -> date | None:
         return date(int(m[1] or today.year), int(m[2]), int(m[3]))
     except ValueError:
         return None
+
+
+BUSY_FILE = DATA_DIR / "producing"
+
+
+@contextlib.contextmanager
+def producing(kind: str):
+    """작성 중 표시 (자동 배포가 보고 재시작을 미룸). 여러 작업이 겹쳐도 마지막 것이 끝날 때 지움."""
+    _busy.append(kind)
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        BUSY_FILE.write_text(json.dumps({"kind": kind, "started_ts": time.time(), "pid": os.getpid()}), encoding="utf-8")
+    except OSError:
+        log.warning("작성 중 표시 파일을 쓰지 못함")
+    try:
+        yield
+    finally:
+        _busy.remove(kind)
+        if not _busy:
+            BUSY_FILE.unlink(missing_ok=True)
+
+
+_busy: list[str] = []
+
+
+@contextlib.asynccontextmanager
+async def _async_producing(kind: str):
+    with producing(kind):
+        yield
 
 
 def _chunks(text: str, limit: int = 3900) -> list[str]:
@@ -215,6 +247,11 @@ class BriefingBot:
         return day_ok and start <= now.time().replace(tzinfo=None) <= sc.deadline
 
     async def produce(self, kind: str, bot, job_queue, manual: bool = False, source: str = ""):
+        """브리핑 만들기. 만드는 동안 data/producing 을 두어 자동 배포가 재시작을 미루게 함."""
+        with producing(kind):
+            return await self._produce(kind, bot, job_queue, manual, source)
+
+    async def _produce(self, kind: str, bot, job_queue, manual: bool = False, source: str = ""):
         """source: '' = 시간대 안이면 실시간, 밖이면 오늘 그 시간대 스냅샷 재현 / 'live' = 실시간 강제(테스트)
         / 'YYYY-MM-DD' = 그날 스냅샷 재현(테스트)."""
         now = self._now()
@@ -497,7 +534,7 @@ class BriefingBot:
         if self._regen_lock.locked():
             await self._tell_admin(bot, "이미 regen 중입니다. 끝나면 다시 시도해주세요.")
             return
-        async with self._regen_lock:
+        async with self._regen_lock, _async_producing("regen"):
             await self._tell_admin(bot, f"🔁 {day.isoformat()} 브리핑 재생성 중… (몇 분 걸림, 끝나면 보고서 파일을 보냅니다)")
             try:
                 from . import regen

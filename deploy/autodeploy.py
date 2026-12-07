@@ -34,6 +34,12 @@ APP = Path(__file__).resolve().parent.parent
 DATA = APP / "data"
 STATE = DATA / "deploy_state.json"
 REQUEST = DATA / "deploy_request"          # /deploy 로 요청하면 봇이 만드는 빈 파일
+BUSY = DATA / "producing"                  # 봇이 브리핑을 만드는 동안 있는 파일 (내용: 종류·시작 시각)
+BUSY_STALE_SECONDS = 20 * 60               # 이보다 오래된 표시는 남은 찌꺼기로 보고 무시
+KST = "Asia/Seoul"
+# 정해진 작성 시각 앞 5분 ~ 뒤 10분은 배포(재시작)를 미룸
+QUIET_BEFORE, QUIET_AFTER = 5, 10
+DEFAULT_COLLECT = {"morning": "07:45", "early": "10:00", "midday": "12:30", "closing": "16:00", "weekly": "21:00"}
 PY = APP / ".venv" / "bin" / "python"
 SERVICE = "kyungbun"
 
@@ -211,6 +217,57 @@ def restart_and_wait(seconds: int = 20) -> bool:
     return sh("systemctl", "is-active", SERVICE, check=False) == "active"
 
 
+def collect_times() -> dict[str, str]:
+    """config.yaml 의 브리핑 작성 시각 (없으면 기본값)."""
+    times = dict(DEFAULT_COLLECT)
+    try:
+        import yaml
+        cfg = yaml.safe_load((APP / "config.yaml").read_text(encoding="utf-8")) or {}
+        for kind, b in (cfg.get("briefings") or {}).items():
+            if kind in times and (b or {}).get("collect"):
+                times[kind] = str(b["collect"])
+    except Exception:  # noqa: BLE001 - 설정을 못 읽으면 기본 시각
+        pass
+    return times
+
+
+def quiet_reason(now: datetime | None = None) -> str:
+    """배포를 미뤄야 하면 이유(한 줄), 아니면 ''.
+    - 작성 시각 앞뒤(07:40~07:55, 09:55~10:10, 12:25~12:40, 15:55~16:10 평일 / 일요일 20:55~21:10)
+    - 봇이 지금 브리핑을 만드는 중(data/producing)"""
+    from zoneinfo import ZoneInfo
+    now = (now or datetime.now(ZoneInfo(KST))).astimezone(ZoneInfo(KST))
+    minute = now.hour * 60 + now.minute
+    for kind, hm in collect_times().items():
+        if (kind == "weekly") != (now.weekday() == 6) or (kind != "weekly" and now.weekday() >= 5):
+            continue
+        h, m = map(int, hm.split(":"))
+        start, end = h * 60 + m - QUIET_BEFORE, h * 60 + m + QUIET_AFTER
+        if start <= minute <= end:
+            return (f"브리핑 작성 시간대({start // 60:02d}:{start % 60:02d}~{end // 60:02d}:{end % 60:02d})라 "
+                    f"배포를 미룹니다. {(end + 1) // 60:02d}:{(end + 1) % 60:02d} 이후 반영")
+    if BUSY.exists():
+        try:
+            info = json.loads(BUSY.read_text(encoding="utf-8") or "{}")
+        except Exception:  # noqa: BLE001
+            info = {}
+        age = time.time() - float(info.get("started_ts") or BUSY.stat().st_mtime)
+        if age < BUSY_STALE_SECONDS:
+            return f"봇이 {info.get('kind', '브리핑')} 작성 중이라 배포를 미룹니다 (끝나면 반영)"
+    return ""
+
+
+def postpone(reason: str, requested: bool, now: str) -> int:
+    save_state(last_check=now, last_result=f"배포 대기: {reason}")
+    if requested:
+        REQUEST.touch()                                  # 요청은 남겨 두고 다음 주기에 다시
+        st = load_state()
+        if st.get("postpone_notified") != reason:
+            save_state(postpone_notified=reason)
+            notify(f"⏸ {reason}")
+    return 0
+
+
 def main() -> int:
     os.chdir(APP)
     requested = REQUEST.exists()
@@ -229,6 +286,9 @@ def main() -> int:
         if requested:
             notify(f"ℹ️ 이미 최신입니다: {sh('git', 'log', '-1', '--format=%h %s')}")
         return 0
+    reason = quiet_reason()
+    if reason:                                           # 작성 시간대·작성 중: 검사·재시작 모두 미룸
+        return postpone(reason, requested, now)
     st = load_state()
     if st.get("failed_check_commit") == new and not requested:
         return 0                                            # 코드 검사에 실패한 커밋: 새 커밋을 기다림
@@ -263,6 +323,9 @@ def main() -> int:
         save_state(failed_check_commit=new)
         report_failure(f"배포 안 함(지금 버전 {old[:7]} 유지) - 새 커밋 검사 실패: {one_line(e)}", short, msg, now_ts)
         return 1
+    reason = quiet_reason()                              # 검사(테스트) 도는 사이 작성이 시작됐으면 재시작 전에 다시 미룸
+    if reason:
+        return postpone(reason, requested, now)
     try:
         sh("git", "merge", "-q", "--ff-only", new)
     except Exception as e:  # noqa: BLE001

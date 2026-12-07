@@ -177,3 +177,61 @@ def test_warns_when_runtime_data_tracked(fake):
 def test_one_line_reasons():
     assert ad.one_line(MERGE_ERR) == "서버에만 있는 파일과 새 커밋 파일이 겹침: data/state/2026-12-07.json"
     assert ad.one_line("x\nfatal: unable to access github") == "fatal: unable to access github"
+
+
+# 배포 시간 제한 (모의 테스트: 시각은 [임의])
+from datetime import datetime as _dt  # noqa: E402
+from zoneinfo import ZoneInfo as _Z  # noqa: E402
+
+
+def _k(*a):
+    return _dt(*a, tzinfo=_Z("Asia/Seoul"))
+
+
+@pytest.mark.parametrize("when,blocked", [
+    (_k(2026, 12, 8, 7, 39), False), (_k(2026, 12, 8, 7, 40), True), (_k(2026, 12, 8, 7, 55), True),
+    (_k(2026, 12, 8, 7, 56), False), (_k(2026, 12, 8, 9, 57), True), (_k(2026, 12, 8, 12, 40), True),
+    (_k(2026, 12, 8, 15, 55), True), (_k(2026, 12, 8, 16, 10), True), (_k(2026, 12, 8, 16, 11), False),
+    (_k(2026, 12, 13, 21, 5), True), (_k(2026, 12, 13, 7, 45), False),     # 일요일: 주간 브리핑 시간만
+    (_k(2026, 12, 12, 10, 0), False), (_k(2026, 12, 8, 21, 0), False),      # 토요일 / 평일 밤
+])
+def test_quiet_windows(tmp_path, monkeypatch, when, blocked):
+    monkeypatch.setattr(ad, "BUSY", tmp_path / "producing")
+    assert bool(ad.quiet_reason(when)) is blocked
+
+
+def test_quiet_window_message():
+    assert ad.quiet_reason(_k(2026, 12, 8, 7, 50)) == \
+        "브리핑 작성 시간대(07:40~07:55)라 배포를 미룹니다. 07:56 이후 반영"
+
+
+def test_busy_marker_postpones_until_done_or_stale(tmp_path, monkeypatch):
+    import json as _json
+    import time as _time
+    monkeypatch.setattr(ad, "BUSY", tmp_path / "producing")
+    ad.BUSY.write_text(_json.dumps({"kind": "closing", "started_ts": _time.time() - 60}))
+    assert "closing 작성 중" in ad.quiet_reason(_k(2026, 12, 8, 14, 0))
+    ad.BUSY.write_text(_json.dumps({"kind": "closing", "started_ts": _time.time() - 3600}))   # 1시간 전: 찌꺼기
+    assert ad.quiet_reason(_k(2026, 12, 8, 14, 0)) == ""
+
+
+def test_postponed_deploy_does_not_merge_or_restart(fake, monkeypatch):
+    monkeypatch.setattr(ad, "quiet_reason", lambda now=None: "브리핑 작성 시간대(09:55~10:10)라 배포를 미룹니다. 10:11 이후 반영")
+    ad.REQUEST.touch()
+    assert ad.main() == 0
+    assert not any(c[:2] in (("git", "merge"), ("systemctl", "restart")) for c in fake["calls"])
+    assert ad.REQUEST.exists()                                   # /deploy 요청은 남겨 두고 다음에 다시
+    assert fake["notes"] == [("⏸ 브리핑 작성 시간대(09:55~10:10)라 배포를 미룹니다. 10:11 이후 반영", False)]
+    ad.main()
+    assert len(fake["notes"]) == 1                               # 같은 사유는 한 번만 알림
+
+
+def test_bot_marks_producing_while_writing(tmp_path, monkeypatch):
+    from kyungbun import bot as botmod
+    seen = []
+    with botmod.producing("early"):
+        seen.append(botmod.BUSY_FILE.exists())
+        with botmod.producing("regen"):
+            pass
+        seen.append(botmod.BUSY_FILE.exists())                  # 안쪽 작업이 끝나도 바깥 작업 중이면 유지
+    assert seen == [True, True] and not botmod.BUSY_FILE.exists()
