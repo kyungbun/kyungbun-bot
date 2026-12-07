@@ -1,0 +1,9 @@
+[Unit]
+Description=Kyungbun bot auto update from GitHub main
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=__APP_DIR__
+ExecStart=/usr/bin/bash __APP_DIR__/deploy/auto_update.sh
