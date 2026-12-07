@@ -4,13 +4,15 @@ from datetime import date
 from kyungbun.market_calendar import is_trading_day
 from kyungbun.sources import econcal
 
-ECON_THU = [  # 2026-12-10(목) 미국 동부 시간
+ECON_THU = [  # API date=2026-12-10 응답 = 미국 동부 12/9(수) 일정 (UTC 자정 → 동부 전날)
     {"gmt": "14:00", "country": "United States", "eventName": "Fed Interest Rate Decision", "consensus": "4.25%", "previous": "4.00%"},
     {"gmt": "14:30", "country": "United States", "eventName": "FOMC Press Conference", "consensus": " ", "previous": "&nbsp;"},
+    {"gmt": "07:00", "country": "United States", "eventName": "MBA Mortgage Applications", "consensus": "", "previous": "0.2%"},
     {"gmt": "10:30", "country": "United States", "eventName": "Crude Oil Inventories", "consensus": "", "previous": "3.288M"},
     {"gmt": "18:50", "country": "Japan", "eventName": "PPI", "consensus": "7.2%", "previous": "7.1%"},
 ]
-ECON_FRI = [
+ECON_FRI = [  # API date=2026-12-11 응답 = 미국 동부 12/10(목) 일정
+    {"gmt": "08:30", "country": "United States", "eventName": "Initial Jobless Claims", "consensus": "220K", "previous": "215K"},
     {"gmt": "08:30", "country": "United States", "eventName": "CPI", "consensus": "-0.1%", "previous": "0.4%"},
     {"gmt": "08:30", "country": "United States", "eventName": "CPI", "consensus": "3.7%", "previous": "3.7%"},
     {"gmt": "08:30", "country": "United States", "eventName": "Core CPI", "consensus": "2.9%", "previous": "2.6%"},
@@ -24,17 +26,36 @@ EARN_THU = [
 ]
 
 
+def test_econ_api_day_is_utc_midnight():
+    """원인: API date 는 UTC 자정으로 해석 → 동부 시간 전날. 반대 방향 변환도 맞는지."""
+    assert econcal.econ_et_day(date(2026, 12, 10)) == date(2026, 12, 9)
+    assert econcal.econ_et_day(date(2026, 7, 1)) == date(2026, 6, 30)      # 서머타임 중에도 같음
+    for d in (date(2026, 12, 9), date(2026, 3, 9), date(2026, 11, 2)):
+        assert econcal.econ_et_day(econcal.econ_query_day(d)) == d
+
+
+def test_weekday_sanity_mba_crude_wed_jobless_thu():
+    """MBA·원유재고는 수요일, 실업수당 청구는 목요일(미국 시간)에 나와야 합니다."""
+    wed = {e: et for _, e, et, _ in econcal.event_times(ECON_THU, date(2026, 12, 10))}
+    thu = {e: et for _, e, et, _ in econcal.event_times(ECON_FRI, date(2026, 12, 11))}
+    assert wed["MBA Mortgage Applications"].weekday() == 2
+    assert wed["Crude Oil Inventories"].weekday() == 2
+    assert thu["Initial Jobless Claims"].weekday() == 3
+
+
 def test_econ_converts_to_kst_and_filters():
     thu = econcal.parse_econ(ECON_THU, date(2026, 12, 10))
     texts = {i["text"]: i["kst_date"] for i in thu}
-    # 미국 14:00(동부) = 한국 다음 날 04:00
-    assert texts["04:00 🇺🇸 미국 FOMC 금리 결정 (예상 4.25%, 이전 4.00%)"] == date(2026, 12, 11)
-    assert texts["04:30 🇺🇸 파월 의장 기자회견"] == date(2026, 12, 11)
+    # 미국 12/9(수) 14:00(동부) = 한국 12/10(목) 04:00
+    assert texts["04:00 🇺🇸 미국 FOMC 금리 결정 (예상 4.25%, 이전 4.00%)"] == date(2026, 12, 10)
+    assert texts["04:30 🇺🇸 파월 의장 기자회견"] == date(2026, 12, 10)
     assert not any("Crude" in t or "PPI" in t for t in texts)          # 주요 지표만
     fri = econcal.parse_econ(ECON_FRI, date(2026, 12, 11))
     t = [i["text"] for i in fri]
     assert "22:30 🇺🇸 미국 소비자물가지수(CPI) (예상 -0.1%·3.7%, 이전 0.4%·3.7%)" in t   # 같은 지표 두 줄은 합침
     assert "22:30 🇺🇸 미국 근원 소비자물가지수(CPI) (예상 2.9%, 이전 2.6%)" in t
+    assert "22:30 🇺🇸 미국 신규 실업수당 청구건수 (예상 220K, 이전 215K)" in t
+    assert {i["kst_date"] for i in fri if i["kst"]} == {date(2026, 12, 10)}     # 미국 목 08:30 = 한국 목 22:30
     assert "🇰🇷 한국 수출 (이전 5.1%)" in t
 
 
@@ -61,11 +82,43 @@ def test_collect_and_group(monkeypatch):
     grouped = econcal.group(items, [{"date": "2026-12-11", "weekday": "금", "items": ["직접 등록한 일정"]}])
     days = {g["date"]: g["items"] for g in grouped}
     assert errors == []
-    assert set(days["2026-12-10"]) == {"🇰🇷 국내 선물·옵션 동시만기일", "🇺🇸 Big Bank(BIGC) 실적 발표 (저녁, 미국 장 시작 전, 예상 EPS $2.00)"}
+    thu = days["2026-12-10"]
+    assert thu[0].startswith("04:00 🇺🇸 미국 FOMC")                       # 시각순
+    assert thu.index("04:30 🇺🇸 파월 의장 기자회견") < thu.index("22:30 🇺🇸 미국 소비자물가지수(CPI) (예상 -0.1%·3.7%, 이전 0.4%·3.7%)")
+    assert "🇰🇷 국내 선물·옵션 동시만기일" in thu
+    assert "🇺🇸 Big Bank(BIGC) 실적 발표 (저녁, 미국 장 시작 전, 예상 EPS $2.00)" in thu
     fri = days["2026-12-11"]
-    assert fri[0] == "직접 등록한 일정" and fri[1].startswith("04:00 🇺🇸 미국 FOMC")       # 직접 등록 먼저, 그다음 시각순
-    assert fri.index("04:30 🇺🇸 파월 의장 기자회견") < fri.index("22:30 🇺🇸 미국 소비자물가지수(CPI) (예상 -0.1%·3.7%, 이전 0.4%·3.7%)")
-    assert any("브로드컴" in x for x in fri)
+    assert fri[0] == "직접 등록한 일정"                                     # 직접 등록 먼저
+    assert any("브로드컴" in x for x in fri)                               # 장 마감 후 실적 = 한국 다음 날 새벽
+
+
+def test_fomc_cross_check_with_fed(monkeypatch):
+    """나스닥에 FOMC가 엉뚱한 날짜로 있으면 빼고, 연준 공식 결정일(12/9 수)로 채웁니다."""
+    wrong = [{"gmt": "14:00", "country": "United States", "eventName": "Fed Interest Rate Decision",
+              "consensus": "", "previous": ""}]
+    monkeypatch.setattr(econcal, "_get", lambda url, day: wrong if (url, day) == (econcal.ECON_URL, date(2026, 12, 12)) else [])
+    items, _ = econcal.collect(date(2026, 12, 7), date(2026, 12, 13), is_trading_day, fomc_days={date(2026, 12, 9)})
+    fomc = sorted((i["kst_date"], i["text"]) for i in items if "FOMC" in i["text"] or "파월" in i["text"])
+    assert fomc == [(date(2026, 12, 10), "04:00 🇺🇸 미국 FOMC 금리 결정"), (date(2026, 12, 10), "04:30 🇺🇸 파월 의장 기자회견")]
+
+
+def test_fed_calendar_parse():
+    from kyungbun.sources import fed
+    html = ('<h4>2026 FOMC Meetings</a></h4><div class="fomc-meeting__month x"><strong>December</strong></div>'
+            '<div class="fomc-meeting__date y">8-9</div>'
+            '<div class="fomc-meeting__month x"><strong>Oct/Nov</strong></div><div class="fomc-meeting__date y">31-1</div>'
+            '<h4>2027 FOMC Meetings</h4><div class="fomc-meeting__month x"><strong>January</strong></div>'
+            '<div class="fomc-meeting__date y">26-27*</div>')
+    assert fed.parse(html) == {date(2026, 12, 9), date(2026, 11, 1), date(2027, 1, 27)}
+
+
+def test_estimated_earnings_dropped():
+    rows = [{"symbol": "BHP", "name": "BHP Group", "marketCap": "$192,212,287,000", "time": "time-not-supplied",
+             "lastYearRptDt": "N/A"},
+            {"symbol": "GME", "name": "GameStop", "marketCap": "$120,000,000,000", "time": "time-not-supplied",
+             "lastYearRptDt": "12/09/2025"}]
+    texts = [r["text"] for r in econcal.parse_earnings(rows, date(2026, 12, 8))]
+    assert not any("BHP" in t for t in texts) and any("GME" in t for t in texts)
 
 
 def test_collect_survives_errors(monkeypatch):

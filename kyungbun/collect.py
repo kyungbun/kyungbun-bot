@@ -13,7 +13,7 @@ from .config import DATA_DIR, Settings
 from .market_calendar import is_trading_day, previous_trading_day
 from zoneinfo import ZoneInfo
 
-from .sources import cnn, dart, econcal, experts, naver, news, yahoo
+from .sources import cnn, dart, econcal, experts, fed, naver, news, yahoo
 
 KR_INDEXES = ["KOSPI", "KOSDAQ"]
 
@@ -79,9 +79,10 @@ def _calendar(settings: Settings, errors, start: date, end: date) -> list[dict]:
     manual = events.between(start, end)
     if not cfg.get("auto", True):
         return manual
+    fomc_days = _try(errors, "fed calendar", fed.decision_days)
     items, errs = econcal.collect(start, end, lambda d: is_trading_day(d, settings.extra_holidays),
                                   float(cfg.get("earnings_min_market_cap_billion", 100)),
-                                  int(cfg.get("earnings_per_day", 6)))
+                                  int(cfg.get("earnings_per_day", 6)), fomc_days=fomc_days)
     errors += errs
     return econcal.group(items, manual)
 

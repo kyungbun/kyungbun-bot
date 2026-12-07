@@ -1,6 +1,11 @@
 """주요 일정 자동 수집: 경제지표 발표(나스닥 경제 캘린더) + 미국 대형주 실적 발표(나스닥 실적 캘린더) + 국내 옵션만기일.
 
 - 나스닥 캘린더의 시각은 미국 동부 시간이라 한국 시간으로 바꿔서 날짜별로 묶습니다.
+- 주의(날짜가 하루 밀리던 원인): 경제지표 API는 요청한 date 를 'UTC 그날 00:00'으로 받아서
+  그 순간이 속한 '미국 동부 날짜'의 일정을 돌려줍니다. UTC 00:00 은 동부 시간으로 전날 저녁이라
+  date=12/10 으로 물으면 미국 12/9(수) 일정이 옵니다. 그래서 응답 날짜는 econ_et_day()로 계산합니다.
+  (실적 API는 요청한 날짜 그대로라 해당 없음. MBA·원유재고=수요일, 실업수당=목요일로 검증)
+- FOMC 날짜는 연준 공식 달력(fed.py)과 맞춰 보고, 다르면 공식 일정을 씁니다.
 - 지표는 시장에 영향이 큰 것만 골라 한국어 이름으로 바꿉니다 (아래 KEY_EVENTS).
 - 공식 API가 아니어서 형식이 바뀌면 이 부분만 빠지고, 직접 등록한 일정(/event)은 그대로 나옵니다.
 """
@@ -8,7 +13,7 @@ from __future__ import annotations
 
 import html
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import requests
@@ -37,6 +42,7 @@ KEY_EVENTS = [
     ("United States", r"^PCE Price Index$", "미국 PCE 물가"),
     ("United States", r"^Nonfarm Payrolls$", "미국 비농업 고용"),
     ("United States", r"^Unemployment Rate$", "미국 실업률"),
+    ("United States", r"^Initial Jobless Claims$", "미국 신규 실업수당 청구건수"),
     ("United States", r"^JOLT[sS] Job Openings$", "미국 JOLTS 구인건수"),
     ("United States", r"^Core Retail Sales$", "미국 근원 소매판매"),
     ("United States", r"^Retail Sales$", "미국 소매판매"),
@@ -83,38 +89,77 @@ def korean_name(country: str, event: str) -> str | None:
     return None
 
 
-def parse_econ(rows: list[dict], et_day: date) -> list[dict]:
-    """한 날(미국 동부 기준)의 지표 중 주요 지표만: [{"kst": datetime|None, "kst_date": date, "text": str}]"""
-    picked: dict[tuple, dict] = {}
+def econ_et_day(query_day: date) -> date:
+    """경제지표 API에 date=query_day 로 물었을 때 돌아오는 일정의 미국 동부 날짜 (UTC 자정 → 동부 시간)."""
+    return datetime(query_day.year, query_day.month, query_day.day, tzinfo=timezone.utc).astimezone(ET).date()
+
+
+def econ_query_day(et_day: date) -> date:
+    """미국 동부 날짜 et_day 의 일정을 받으려면 API에 넣을 date."""
+    for q in (et_day, et_day + timedelta(days=1)):
+        if econ_et_day(q) == et_day:
+            return q
+    raise ValueError(et_day)
+
+
+def event_times(rows: list[dict], query_day: date) -> list[tuple[str, str, date, datetime | None]]:
+    """(나라, 지표, 미국 동부 날짜, 동부 시각|None). 'Time' 칸(키 이름은 gmt)은 동부 시간입니다."""
+    et_day = econ_et_day(query_day)
+    out = []
     for r in rows:
-        country, event = _clean(r.get("country")), _clean(r.get("eventName"))
+        t = _clean(r.get("gmt"))
+        et = None
+        if re.fullmatch(r"\d{1,2}:\d{2}", t):
+            h, m = map(int, t.split(":"))
+            et = datetime(et_day.year, et_day.month, et_day.day, h, m, tzinfo=ET)
+        out.append((_clean(r.get("country")), _clean(r.get("eventName")), et_day, et))
+    return out
+
+
+def parse_econ(rows: list[dict], query_day: date) -> list[dict]:
+    """API(date=query_day) 응답 중 주요 지표만: [{"kst", "kst_date", "et_date", "name", "text"}]"""
+    picked: dict[tuple, dict] = {}
+    for r, (country, event, et_day, et) in zip(rows, event_times(rows, query_day)):
         name = korean_name(country, event)
         if not name:
             continue
-        t = _clean(r.get("gmt"))
-        if re.fullmatch(r"\d{1,2}:\d{2}", t):
-            h, m = map(int, t.split(":"))
-            kst = datetime(et_day.year, et_day.month, et_day.day, h, m, tzinfo=ET).astimezone(KST)
-            kst_date = kst.date()
-        else:
-            kst, kst_date = None, et_day
+        kst = et.astimezone(KST) if et else None
+        kst_date = kst.date() if kst else et_day
         key = (kst_date, kst, name)
-        item = picked.setdefault(key, {"kst": kst, "kst_date": kst_date, "name": name, "flag": FLAG.get(country, ""),
-                                       "consensus": [], "previous": []})
-        for field, target in (("consensus", "consensus"), ("previous", "previous")):
+        item = picked.setdefault(key, {"kst": kst, "kst_date": kst_date, "et_date": et_day, "name": name,
+                                       "flag": FLAG.get(country, ""), "consensus": [], "previous": []})
+        for field in ("consensus", "previous"):
             v = _clean(r.get(field))
-            if v and v not in item[target]:
-                item[target].append(v)
-    out = []
-    for it in picked.values():
-        extra = []
-        if it["consensus"]:
-            extra.append("예상 " + "·".join(it["consensus"]))
-        if it["previous"]:
-            extra.append("이전 " + "·".join(it["previous"]))
-        when = it["kst"].strftime("%H:%M ") if it["kst"] else ""
-        text = f"{when}{it['flag']} {it['name']}" + (f" ({', '.join(extra)})" if extra else "")
-        out.append({"kst": it["kst"], "kst_date": it["kst_date"], "text": text.strip()})
+            if v and v not in item[field]:
+                item[field].append(v)
+    return [_econ_item(it) for it in picked.values()]
+
+
+def _econ_item(it: dict) -> dict:
+    extra = []
+    if it.get("consensus"):
+        extra.append("예상 " + "·".join(it["consensus"]))
+    if it.get("previous"):
+        extra.append("이전 " + "·".join(it["previous"]))
+    when = it["kst"].strftime("%H:%M ") if it["kst"] else ""
+    text = f"{when}{it['flag']} {it['name']}" + (f" ({', '.join(extra)})" if extra else "")
+    return {"kst": it["kst"], "kst_date": it["kst_date"], "et_date": it["et_date"], "name": it["name"],
+            "text": text.strip()}
+
+
+FOMC_NAMES = {"미국 FOMC 금리 결정": (14, 0), "파월 의장 기자회견": (14, 30)}
+
+
+def check_fomc(items: list[dict], decision_days: set[date], et_start: date, et_end: date) -> list[dict]:
+    """FOMC 관련 일정을 연준 공식 결정일과 맞춥니다. 공식 일정에 없는 날짜는 빼고, 빠진 결정일은 채웁니다."""
+    out = [i for i in items if i.get("name") not in FOMC_NAMES or i.get("et_date") in decision_days]
+    for d in sorted(decision_days):
+        if not et_start <= d <= et_end:
+            continue
+        for name, (h, m) in FOMC_NAMES.items():
+            if not any(i.get("name") == name and i.get("et_date") == d for i in out):
+                kst = datetime(d.year, d.month, d.day, h, m, tzinfo=ET).astimezone(KST)
+                out.append(_econ_item({"kst": kst, "kst_date": kst.date(), "et_date": d, "name": name, "flag": "🇺🇸"}))
     return out
 
 
@@ -125,9 +170,15 @@ def _cap(r: dict) -> float:
         return 0.0
 
 
+def is_estimated(r: dict) -> bool:
+    """발표 시각 미정 + 작년 발표일 정보 없음 = 회사가 확정하지 않은 추정 일정(예: BHP 반기 실적)."""
+    return _clean(r.get("time")) in ("time-not-supplied", "") and _clean(r.get("lastYearRptDt")) in ("", "N/A")
+
+
 def parse_earnings(rows: list[dict], et_day: date, min_cap_billion: float = 100, max_items: int = 6) -> list[dict]:
     """미국 대형주 실적 발표. 장 마감 후 발표는 한국 시간으로 다음 날 새벽이라 그 날짜에 넣습니다."""
-    big = [r for r in rows if _clean(r.get("symbol")) in EARN_NAMES or _cap(r) >= min_cap_billion * 1e9]
+    big = [r for r in rows if (_clean(r.get("symbol")) in EARN_NAMES or _cap(r) >= min_cap_billion * 1e9)
+           and not is_estimated(r)]
     big.sort(key=_cap, reverse=True)
     out = []
     for r in big[:max_items]:
@@ -165,14 +216,17 @@ def kr_option_expiry(start: date, end: date, is_trading_day) -> list[dict]:
 
 
 def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100,
-            earnings_per_day: int = 6) -> tuple[list[dict], list[str]]:
-    """한국 날짜 start~end 사이 일정. 미국 동부 날짜는 하루 앞부터 조회해 경계 일정을 놓치지 않습니다."""
-    items, errors = [], []
-    d = start - timedelta(days=1)
+            earnings_per_day: int = 6, fomc_days: set[date] | None = None) -> tuple[list[dict], list[str]]:
+    """한국 날짜 start~end 사이 일정. 미국 동부 날짜는 하루 앞부터 조회해 경계 일정을 놓치지 않습니다.
+
+    fomc_days: 연준 공식 금리 결정일(동부 기준). None 이면 대조하지 않습니다.
+    """
+    items, econ, errors = [], [], []
+    et_start, d = start - timedelta(days=1), start - timedelta(days=1)
     while d <= end:
         if d.weekday() < 5:
             try:
-                items += parse_econ(_get(ECON_URL, d), d)
+                econ += parse_econ(_get(ECON_URL, econ_query_day(d)), econ_query_day(d))
             except Exception as e:  # noqa: BLE001
                 errors.append(f"econ calendar {d}: {type(e).__name__}: {e}")
             try:
@@ -180,6 +234,9 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
             except Exception as e:  # noqa: BLE001
                 errors.append(f"earnings calendar {d}: {type(e).__name__}: {e}")
         d += timedelta(days=1)
+    if fomc_days is not None:
+        econ = check_fomc(econ, fomc_days, et_start, end)
+    items += econ
     items += kr_option_expiry(start, end, is_trading_day)
     return [i for i in items if start <= i["kst_date"] <= end], errors
 
