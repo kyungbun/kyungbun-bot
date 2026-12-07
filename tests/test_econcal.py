@@ -127,3 +127,61 @@ def test_collect_survives_errors(monkeypatch):
     monkeypatch.setattr(econcal, "_get", boom)
     items, errors = econcal.collect(date(2026, 12, 7), date(2026, 12, 13), is_trading_day)
     assert [i["text"] for i in items] == ["🇰🇷 국내 선물·옵션 동시만기일"] and errors
+
+
+def test_asian_events_use_same_et_column_and_local_time_is_sane():
+    """나스닥 'Time' 칸은 아시아 지표도 미국 동부 시간. 외부 캘린더(ForexFactory)와 같은 결과인지:
+    중국 CPI = 동부 12/8 20:30 = 한국 12/9(수) 10:30 = 베이징 09:30.  한국 GDP = 한국 08:00."""
+    rows = [{"gmt": "20:30", "country": "China", "eventName": "CPI", "consensus": "", "previous": ""},
+            {"gmt": "18:00", "country": "South Korea", "eventName": "GDP", "consensus": "", "previous": ""}]
+    items = {i["name"]: i for i in econcal.parse_econ(rows, date(2026, 12, 9))}
+    cn, kr = items["중국 소비자물가지수"], items["한국 GDP"]
+    assert cn["kst_date"] == date(2026, 12, 9) and cn["text"].startswith("10:30") and cn["local"] == "현지 12/09 09:30 CST"
+    assert kr["kst_date"] == date(2026, 12, 9) and kr["text"].startswith("08:00") and kr["local"] == "현지 12/09 08:00 KST"
+
+
+def test_midnight_local_time_is_rejected():
+    rows = [{"gmt": "08:30", "country": "China", "eventName": "CPI", "consensus": "", "previous": ""}]   # 베이징 21:30 OK
+    assert econcal.parse_econ(rows, date(2026, 12, 9))
+    rows = [{"gmt": "13:00", "country": "China", "eventName": "CPI", "consensus": "", "previous": ""}]   # 베이징 02:00 → 버림
+    assert econcal.parse_econ(rows, date(2026, 12, 9)) == []
+
+
+def test_top_keeps_important_first():
+    d = date(2026, 12, 10)
+    items = [{"kst": None, "kst_date": d, "text": f"소형 실적 {i}", "priority": 3} for i in range(5)]
+    items += [{"kst": None, "kst_date": d, "text": "FOMC", "priority": 1}, {"kst": None, "kst_date": d, "text": "어도비", "priority": 2}]
+    assert [i["text"] for i in econcal.top(items, 3)] == ["FOMC", "어도비", "소형 실적 0"]
+
+
+REAL_GET = econcal._get      # conftest 가 테스트마다 _get 을 바꾸기 전의 진짜 함수
+
+
+def test_empty_response_is_retried_then_reported(monkeypatch):
+    import pytest
+    answers = [[], [{"gmt": "08:30"}]]
+    monkeypatch.setattr(econcal, "_get_once", lambda url, day: answers.pop(0))
+    monkeypatch.setattr(econcal.time, "sleep", lambda s: None)
+    assert REAL_GET("u", date(2026, 12, 9)) == [{"gmt": "08:30"}]          # 한 번 비어도 다시 받아옴
+    monkeypatch.setattr(econcal, "_get_once", lambda url, day: [])
+    with pytest.raises(ValueError, match="빈 응답"):
+        REAL_GET("u", date(2026, 12, 9))                                    # 끝까지 비면 '없음'이 아니라 실패
+
+
+def test_forexfactory_backup_when_nasdaq_empty(monkeypatch):
+    from kyungbun.sources import ffcal
+    ff = [{"title": "CPI m/m", "country": "USD", "date": "2026-12-10T08:30:00-05:00", "forecast": "0.2%", "previous": "0.3%"},
+          {"title": "Unemployment Claims", "country": "USD", "date": "2026-12-10T08:30:00-05:00", "forecast": "220K", "previous": "215K"},
+          {"title": "CPI y/y", "country": "CNY", "date": "2026-12-08T20:30:00-05:00", "forecast": "0.6%", "previous": "0.7%"},
+          {"title": "Bank Holiday", "country": "USD", "date": "2026-12-10T00:00:00-05:00"}]
+    monkeypatch.setattr(ffcal, "fetch", lambda: ff)
+
+    def nasdaq(url, day):
+        raise ValueError("평일인데 빈 응답")
+    monkeypatch.setattr(econcal, "_get", nasdaq)
+    items, errors = econcal.collect(date(2026, 12, 7), date(2026, 12, 13), is_trading_day)
+    days = {g["date"]: g["items"] for g in econcal.group(items)}
+    assert "22:30 🇺🇸 미국 소비자물가지수(CPI) (예상 0.2%, 이전 0.3%)" in days["2026-12-10"]
+    assert "22:30 🇺🇸 미국 신규 실업수당 청구건수 (예상 220K, 이전 215K)" in days["2026-12-10"]
+    assert days["2026-12-09"][0] == "10:30 🇨🇳 중국 소비자물가지수 (예상 0.6%, 이전 0.7%)"
+    assert any("ForexFactory" in e for e in errors)

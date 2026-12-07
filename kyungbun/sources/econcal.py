@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import html
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import requests
 
-from . import TIMEOUT
+from . import TIMEOUT, ffcal
 
 ECON_URL = "https://api.nasdaq.com/api/calendar/economicevents"
 EARN_URL = "https://api.nasdaq.com/api/calendar/earnings"
@@ -26,6 +27,15 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
                          "Chrome/131.0 Safari/537.36", "Accept": "application/json, text/plain, */*"}
 ET, KST = ZoneInfo("America/New_York"), ZoneInfo("Asia/Seoul")
 WEEKDAYS = "월화수목금토일"
+
+# 지표가 실제 발표되는 현지 시간대. 나스닥의 'Time' 칸은 나라와 상관없이 미국 동부 시간이라,
+# 한국 시간으로 바꾼 뒤 현지 시각이 상식적인 발표 시간(05~22시)인지 한 번 더 확인합니다.
+LOCAL_TZ = {"United States": ZoneInfo("America/New_York"), "China": ZoneInfo("Asia/Shanghai"),
+            "South Korea": ZoneInfo("Asia/Seoul"), "Japan": ZoneInfo("Asia/Tokyo"),
+            "Euro Zone": ZoneInfo("Europe/Berlin")}
+LOCAL_ABBR = {"United States": "ET", "China": "CST", "South Korea": "KST", "Japan": "JST", "Euro Zone": "CET"}
+# 중요도(작을수록 중요): 일정이 많으면 이 순서로 남깁니다
+TOP_EVENTS = ("FOMC", "파월", "소비자물가", "비농업", "PCE", "한국은행", "ECB", "일본은행")
 
 FLAG = {"United States": "🇺🇸", "China": "🇨🇳", "Japan": "🇯🇵", "Euro Zone": "🇪🇺", "South Korea": "🇰🇷"}
 # (나라, 지표 이름 정규식) -> 한국어 이름.  위에서부터 처음 맞는 것을 씁니다.
@@ -76,10 +86,22 @@ def _clean(s) -> str:
     return re.sub(r"\s+", " ", html.unescape(str(s or "")).replace("\xa0", " ")).strip()
 
 
-def _get(url: str, day: date) -> list[dict]:
+def _get_once(url: str, day: date) -> list[dict]:
     r = requests.get(url, params={"date": day.isoformat()}, headers=HEADERS, timeout=TIMEOUT)
     r.raise_for_status()
     return ((r.json() or {}).get("data") or {}).get("rows") or []
+
+
+def _get(url: str, day: date, tries: int = 3, wait: float = 2.0) -> list[dict]:
+    """나스닥 API는 가끔 평일인데도 빈 응답(0건)을 줍니다. 빈 응답은 '일정 없음'이 아니라 실패로 보고 다시 시도,
+    끝까지 비면 예외를 던져 수집 실패로 기록합니다 (검수 DM에 표시)."""
+    for i in range(tries):
+        rows = _get_once(url, day)
+        if rows:
+            return rows
+        if i < tries - 1:
+            time.sleep(wait * (i + 1))
+    raise ValueError("평일인데 빈 응답 (재시도 후에도)")
 
 
 def korean_name(country: str, event: str) -> str | None:
@@ -125,9 +147,13 @@ def parse_econ(rows: list[dict], query_day: date) -> list[dict]:
             continue
         kst = et.astimezone(KST) if et else None
         kst_date = kst.date() if kst else et_day
+        local = et.astimezone(LOCAL_TZ[country]) if et and country in LOCAL_TZ else None
+        if local and not 5 <= local.hour <= 22:
+            continue        # 현지 시각이 한밤중이면 날짜·시간대 해석이 틀린 것 → 싣지 않음 (테스트로 감시)
         key = (kst_date, kst, name)
         item = picked.setdefault(key, {"kst": kst, "kst_date": kst_date, "et_date": et_day, "name": name,
-                                       "flag": FLAG.get(country, ""), "consensus": [], "previous": []})
+                                       "flag": FLAG.get(country, ""), "consensus": [], "previous": [],
+                                       "local": f"현지 {local:%m/%d %H:%M} {LOCAL_ABBR[country]}" if local else ""})
         for field in ("consensus", "previous"):
             v = _clean(r.get(field))
             if v and v not in item[field]:
@@ -143,8 +169,9 @@ def _econ_item(it: dict) -> dict:
         extra.append("이전 " + "·".join(it["previous"]))
     when = it["kst"].strftime("%H:%M ") if it["kst"] else ""
     text = f"{when}{it['flag']} {it['name']}" + (f" ({', '.join(extra)})" if extra else "")
+    pri = 1 if any(k in it["name"] for k in TOP_EVENTS) else 2
     return {"kst": it["kst"], "kst_date": it["kst_date"], "et_date": it["et_date"], "name": it["name"],
-            "text": text.strip()}
+            "text": text.strip(), "local": it.get("local", ""), "priority": pri}
 
 
 FOMC_NAMES = {"미국 FOMC 금리 결정": (14, 0), "파월 의장 기자회견": (14, 30)}
@@ -194,7 +221,8 @@ def parse_earnings(rows: list[dict], et_day: date, min_cap_billion: float = 100,
             kst_date, when = et_day, "미국 시간 미정"
         eps = _clean(r.get("epsForecast"))
         text = f"🇺🇸 {name}({sym}) 실적 발표 ({when}" + (f", 예상 EPS {eps}" if eps else "") + ")"
-        out.append({"kst": None, "kst_date": kst_date, "text": text})
+        out.append({"kst": None, "kst_date": kst_date, "text": text,
+                    "priority": 2 if sym in EARN_NAMES else 3})   # 꼭 챙길 종목은 2순위
     return out
 
 
@@ -210,7 +238,7 @@ def kr_option_expiry(start: date, end: date, is_trading_day) -> list[dict]:
         if start <= exp <= end and exp not in seen:
             seen.add(exp)
             label = "선물·옵션 동시만기일" if exp.month in (3, 6, 9, 12) else "옵션만기일"
-            out.append({"kst": None, "kst_date": exp, "text": f"🇰🇷 국내 {label}"})
+            out.append({"kst": None, "kst_date": exp, "text": f"🇰🇷 국내 {label}", "priority": 2})
         d = (d.replace(day=28) + timedelta(days=4)).replace(day=1)
     return out
 
@@ -222,13 +250,22 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
     fomc_days: 연준 공식 금리 결정일(동부 기준). None 이면 대조하지 않습니다.
     """
     items, econ, errors = [], [], []
+    ff_rows: list[dict] | None = None
     et_start, d = start - timedelta(days=1), start - timedelta(days=1)
     while d <= end:
         if d.weekday() < 5:
             try:
                 econ += parse_econ(_get(ECON_URL, econ_query_day(d)), econ_query_day(d))
             except Exception as e:  # noqa: BLE001
-                errors.append(f"econ calendar {d}: {type(e).__name__}: {e}")
+                # 나스닥이 실패한 날은 보조 캘린더(ForexFactory)로 채움
+                if ff_rows is None:
+                    ff_rows = ffcal.fetch()
+                backup = ffcal.to_nasdaq_rows(ff_rows, d)
+                if backup:
+                    econ += parse_econ(backup, econ_query_day(d))
+                    errors.append(f"econ calendar {d}: 나스닥 {type(e).__name__} → 보조 캘린더(ForexFactory)로 대체")
+                else:
+                    errors.append(f"econ calendar {d}: {type(e).__name__}: {e} (보조 캘린더에도 없음)")
             try:
                 items += parse_earnings(_get(EARN_URL, d), d, min_cap_billion, earnings_per_day)
             except Exception as e:  # noqa: BLE001
@@ -239,6 +276,13 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
     items += econ
     items += kr_option_expiry(start, end, is_trading_day)
     return [i for i in items if start <= i["kst_date"] <= end], errors
+
+
+def top(items: list[dict], limit: int = 14) -> list[dict]:
+    """일정이 많으면 중요도 순으로 limit 개만 (같은 중요도는 날짜·시각 순). 글쓴이(AI)가 따로 고르지 않게 여기서 정합니다."""
+    ranked = sorted(items, key=lambda i: (i.get("priority", 2), i["kst_date"], i["kst"] is None,
+                                          i["kst"] or datetime.min.replace(tzinfo=KST)))
+    return ranked[:limit]
 
 
 def group(items: list[dict], manual: list[dict] | None = None) -> list[dict]:

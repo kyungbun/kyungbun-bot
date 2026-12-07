@@ -31,3 +31,9 @@ def _no_article_network(monkeypatch):
     def blocked(url):
         raise RuntimeError("테스트 중 원문 접속 차단")
     monkeypatch.setattr(experts, "fetch_article", blocked)
+
+
+@pytest.fixture(autouse=True)
+def _no_ff_network(monkeypatch):
+    from kyungbun.sources import ffcal
+    monkeypatch.setattr(ffcal, "fetch", lambda: [])

@@ -96,7 +96,7 @@ def _calendar(settings: Settings, errors, start: date, end: date) -> list[dict]:
                                   float(cfg.get("earnings_min_market_cap_billion", 100)),
                                   int(cfg.get("earnings_per_day", 6)), fomc_days=fomc_days)
     errors += errs
-    return econcal.group(items, manual)
+    return econcal.group(econcal.top(items, int(cfg.get("max_items", 14))), manual)
 
 
 def _us_last_session(errors) -> dict:
