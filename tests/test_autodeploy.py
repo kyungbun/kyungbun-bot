@@ -26,7 +26,11 @@ def fake(tmp_path, monkeypatch):
         if args[:2] == ("git", "log"):
             return "새 기능 추가"
         if args[:2] == ("git", "merge"):
+            if st.get("merge_err"):
+                raise RuntimeError(st["merge_err"])
             st["head"] = st["origin"]
+        if args[:2] == ("git", "ls-tree"):
+            return "\n".join(st.get("tracked", []))
         if args[:2] == ("git", "reset"):
             st["head"] = args[-1]
         return ""
@@ -71,7 +75,7 @@ def test_failed_check_keeps_old_version_and_does_not_repeat(fake):
 def test_restart_failure_rolls_back(fake):
     fake["restart"] = [False, True]
     assert ad.main() == 1
-    assert fake["head"] == "a" * 40 and "되돌렸습니다" in fake["notes"][0][0]
+    assert fake["head"] == "a" * 40 and "로 되돌림" in fake["notes"][0][0]
 
 
 @pytest.mark.skipif(not (ROOT / ".git").exists(), reason="git 저장소 필요")
@@ -80,3 +84,47 @@ def test_check_candidate_on_real_commit(monkeypatch):
     monkeypatch.setattr(ad, "PY", Path(sys.executable))
     head = ad.sh("git", "rev-parse", "HEAD")
     ad.check_candidate(head, head)
+
+
+MERGE_ERR = ("git merge -q 실패: error: The following untracked working tree files would be overwritten by merge:\n"
+             "\tdata/state/2026-12-07.json\nPlease move or remove them before you merge.\nAborting")
+
+
+def test_merge_failure_one_line_then_hourly_summary(fake, monkeypatch):
+    clock = [1_000_000.0]
+    monkeypatch.setattr(ad.time, "time", lambda: clock[0])
+    fake["merge_err"] = MERGE_ERR
+    assert ad.main() == 1
+    first = fake["notes"][0][0]
+    assert first.startswith("🚨 배포 실패") and "서버에만 있는 파일과 새 커밋 파일이 겹침: data/state/2026-12-07.json" in first
+    for _ in range(20):                         # 2분마다 재시도 (40분): 알림 없음
+        clock[0] += 120
+        ad.main()
+    assert len(fake["notes"]) == 1 and ad.load_state()["fail_count"] == 21
+    clock[0] += 30 * 60                          # 1시간 지나면 요약 한 번
+    ad.main()
+    assert len(fake["notes"]) == 2 and fake["notes"][1][0].startswith("🔁 배포 실패 계속 중") and "22회" in fake["notes"][1][0]
+    fake["merge_err"] = None                     # 고쳐지면 복구 알림
+    clock[0] += 120
+    assert ad.main() == 0
+    assert "22회 실패했다가 복구됨" in fake["notes"][-1][0] and fake["notes"][-1][1]
+
+
+def test_different_failure_notifies_immediately(fake, monkeypatch):
+    fake["merge_err"] = MERGE_ERR
+    ad.main()
+    fake["merge_err"] = "git merge 실패: fatal: Not possible to fast-forward, aborting."
+    ad.main()
+    assert len(fake["notes"]) == 2 and "fast-forward 불가" in fake["notes"][1][0]
+
+
+def test_warns_when_runtime_data_tracked(fake):
+    fake["tracked"] = ["data/events.yaml", "data/state/2026-12-07.json"]
+    ad.main()
+    warns = [t for t, _ in fake["notes"] if t.startswith("⚠️ 실행 데이터가 git 추적 중")]
+    assert len(warns) == 1 and "data/state/2026-12-07.json" in warns[0] and "events.yaml" not in warns[0]
+
+
+def test_one_line_reasons():
+    assert ad.one_line(MERGE_ERR) == "서버에만 있는 파일과 새 커밋 파일이 겹침: data/state/2026-12-07.json"
+    assert ad.one_line("x\nfatal: unable to access github") == "fatal: unable to access github"
