@@ -302,6 +302,7 @@ def test_preview_shows_cost_and_status_totals(setup, monkeypatch):
         replies.append(t)
     upd = SimpleNamespace(effective_user=SimpleNamespace(id=ADMIN), effective_chat=SimpleNamespace(id=ADMIN),
                           message=SimpleNamespace(reply_text=reply_text))
+    b._now = lambda: datetime.now(ZoneInfo("Asia/Seoul"))     # 비용 기록은 실제 시각 기준 (자정 넘어도 맞게)
     asyncio.run(b.cmd_status(upd, SimpleNamespace(bot=fbot, args=[])))
     assert "AI 비용(예상): 오늘 $0.04 (1회, 토큰 12,000개) · 이번 달 $0.04 (1회)" in replies[0]
 
