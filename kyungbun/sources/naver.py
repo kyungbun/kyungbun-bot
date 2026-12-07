@@ -64,6 +64,38 @@ def parse_index_trend(d: dict | list) -> dict:
     }
 
 
+FLOW_KEYS = ("개인(억원)", "외국인(억원)", "기관(억원)")
+OTHER_KEY = "기타법인(억원)"
+
+
+def check_flows(f: dict, tolerance: float = 100.0, big: float = 1000.0) -> dict:
+    """수급 검증: 개인+외국인+기관+기타법인 4주체 합이 0 근처여야 정상.
+
+    - 네이버는 3주체만 주므로 기타법인이 없으면 '나머지 = -(3주체 합)'으로 추정해 넣고 estimated=True.
+    - 실제 기타법인 값이 있으면 4주체 합이 tolerance(억원)를 넘을 때 경고.
+    - 기타법인 순매수(또는 순매도)가 big 억원 이상이면 마감시황에 한 줄로 쓰도록 note 를 만듭니다.
+    """
+    vals = [f.get(k) for k in FLOW_KEYS]
+    out = {"ok": True, "warning": None, "note": None, "estimated": False}
+    if any(v is None for v in vals):
+        out.update(ok=False, warning="수급 값 일부가 비어 있음")
+        return out
+    other = f.get(OTHER_KEY)
+    if other is None:
+        other = -sum(vals)
+        out["estimated"] = True
+        f["기타법인 등(억원, 추정)"] = round(other)
+    else:
+        total = sum(vals) + other
+        if abs(total) > tolerance:
+            out.update(ok=False, warning=f"4주체 합이 {total:,.0f}억원으로 0에서 벗어남")
+    if abs(other) >= big:
+        side = "순매수" if other > 0 else "순매도"
+        out["note"] = f"기타법인{' 등' if out['estimated'] else ''} {abs(other):,.0f}억 {side}" + (
+            "(추정)" if out["estimated"] else "")
+    return out
+
+
 def index_trend(code: str) -> dict:
     """투자자별 순매수(억원)."""
     return parse_index_trend(get_json(f"{BASE}/index/{code}/trend"))

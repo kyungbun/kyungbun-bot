@@ -118,6 +118,7 @@ FORMATS = {
 📊 지수 마감 (DATA basis.kr_close)
 • 코스피, 코스닥 종가와 등락률, 원/달러
 • 수급: 개인/외국인/기관 순매수 (억원, DATA 있을 때만)
+• DATA flow_notes 가 있으면 그 문장을 그대로 한 줄로 (예: "코스피 기타법인 등 8,923억 순매수(추정)")
 
 🔥 오늘의 특징주 (5개 이내, 뉴스·공시로 이유가 확인되는 종목만)
 • 종목명 등락률 - 이유 (언론사)
@@ -300,6 +301,7 @@ class TemplateWriter:
         for code, f in (snap.get("investor_flows") or {}).items():
             lines.append(f"💰 {code} 수급(억원) 개인 {_fmt_num(f.get('개인(억원)'), 0)} / "
                          f"외국인 {_fmt_num(f.get('외국인(억원)'), 0)} / 기관 {_fmt_num(f.get('기관(억원)'), 0)}")
+        lines += [f"🏛 {n}" for n in snap.get("flow_notes") or []]
         for name, rows in (snap.get("rankings") or {}).items():
             if "시가총액" in name:
                 continue

@@ -208,6 +208,14 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["kr_indexes"] = _kr_indexes(errors)
         snap["warnings"] = _same_prev_close(now.date(), snap["kr_indexes"])
         snap["investor_flows"] = _flows(errors)
+        notes = []
+        for code, f in snap["investor_flows"].items():
+            c = naver.check_flows(f)
+            if c["warning"]:
+                snap["warnings"].append(f"{code} 수급: {c['warning']}")
+            if c["note"]:
+                notes.append(f"{code} {c['note']}")
+        snap["flow_notes"] = notes
         fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
         errors += errs
         snap["fx"] = fx
