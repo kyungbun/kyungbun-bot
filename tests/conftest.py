@@ -16,3 +16,9 @@ def _no_calendar_network(monkeypatch):
     monkeypatch.setattr(econcal, "_get", lambda url, day: [])
     from kyungbun.sources import fed
     monkeypatch.setattr(fed, "decision_days", lambda: set())
+
+
+@pytest.fixture(autouse=True)
+def _isolated_state(tmp_path, monkeypatch):
+    from kyungbun import state
+    monkeypatch.setattr(state, "FOLDER", tmp_path / "state")

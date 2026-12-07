@@ -1,0 +1,59 @@
+"""하루 단위 상태 파일 data/state/YYYY-MM-DD.json.
+
+- prev_close: 아침에 저장한 국내 지수 '전일 종가'. 10:00·12:30·16:00 브리핑이 같은 기준을 씁니다.
+- (이후) 언급한 종목·전문가·기사 URL 등 하루 중복 방지용 기록도 여기에 둡니다.
+"""
+from __future__ import annotations
+
+import json
+from datetime import date
+from pathlib import Path
+
+from .config import DATA_DIR
+
+FOLDER = DATA_DIR / "state"
+
+
+def path(day: date, folder: Path | None = None) -> Path:
+    return (folder or FOLDER) / f"{day.isoformat()}.json"
+
+
+def load(day: date, folder: Path | None = None) -> dict:
+    p = path(day, folder)
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return {}
+
+
+def update(day: date, folder: Path | None = None, **values) -> dict:
+    data = load(day, folder)
+    data.update(values)
+    p = path(day, folder)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    return data
+
+
+def prev_close_from_indexes(rows: list[dict]) -> dict[str, float]:
+    """지금가 - 등락폭 = 전일 종가."""
+    out = {}
+    for r in rows:
+        if r.get("price") is not None and r.get("change") is not None:
+            out[r["code"]] = round(r["price"] - r["change"], 2)
+    return out
+
+
+def apply_prev_close(rows: list[dict], prev: dict[str, float]) -> list[str]:
+    """저장된 전일 종가로 등락폭·등락률을 다시 계산. 네이버 값과 0.05%p 넘게 다르면 경고 문구를 돌려줍니다."""
+    warnings = []
+    for r in rows:
+        base = prev.get(r.get("code"))
+        if not base or r.get("price") is None:
+            continue
+        change = round(r["price"] - base, 2)
+        pct = round(change / base * 100, 2)
+        if r.get("change_pct") is not None and abs(pct - r["change_pct"]) > 0.05:
+            warnings.append(f"{r.get('name')} 등락률이 기준과 다름: 네이버 {r['change_pct']}% / 아침 기준 {pct}%")
+        r.update({"prev_close": base, "change": change, "change_pct": pct})
+    return warnings

@@ -13,6 +13,7 @@ from .config import DATA_DIR, Settings
 from .market_calendar import is_trading_day, previous_trading_day
 from zoneinfo import ZoneInfo
 
+from . import state
 from .sources import cnn, dart, econcal, experts, fed, naver, news, yahoo
 
 KR_INDEXES = ["KOSPI", "KOSDAQ"]
@@ -42,6 +43,17 @@ def _flows(errors):
         if r:
             out[code] = r
     return out
+
+
+def _same_prev_close(day: date, rows: list[dict]) -> list[str]:
+    """아침에 저장한 전일 종가가 있으면 그 기준으로 등락을 맞추고, 없으면 지금 값으로 저장."""
+    prev = state.load(day).get("prev_close")
+    if not prev:
+        prev = state.prev_close_from_indexes(rows)
+        if prev:
+            state.update(day, prev_close=prev)
+        return []
+    return state.apply_prev_close(rows, prev)
 
 
 def _rankings(errors, size=15):
@@ -155,6 +167,10 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
                          "kr_previous": f"{snap['kr_previous_session']['date']} 종가 기준",
                          "last_week": f"{snap['kr_previous_session']['date']} 종가 기준, 1주 전 대비"}
         snap["kr_previous_close"] = _kr_indexes(errors)
+        # 아침에 본 '전일 종가'를 하루 기준으로 저장 (이후 브리핑이 같은 기준으로 등락 계산)
+        prev = {r["code"]: r["price"] for r in snap["kr_previous_close"] if r.get("price") is not None}
+        if prev:
+            state.update(today, prev_close=prev)
         # 월요일(또는 연휴 뒤 첫 개장일): 지난주 성적표 + 이번 주 일정
         snap["week_start"] = today.weekday() == 0 or (today - kr_day).days >= 3
         if snap["week_start"]:
@@ -174,6 +190,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
     elif kind in ("early", "midday"):
         snap["basis"] = {"live": _hm(now)}
         snap["kr_indexes"] = _kr_indexes(errors)
+        snap["warnings"] = _same_prev_close(now.date(), snap["kr_indexes"])
         today = now.strftime("%Y%m%d")
         # 장중 수급은 오늘 날짜 데이터일 때만 (전일 수치가 섞이지 않게)
         snap["investor_flows_intraday"] = {code: f for code, f in _flows(errors).items()
@@ -189,6 +206,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
     elif kind == "closing":
         snap["basis"] = {"kr_close": f"{now.month}/{now.day} 종가 기준", "live": _hm(now)}
         snap["kr_indexes"] = _kr_indexes(errors)
+        snap["warnings"] = _same_prev_close(now.date(), snap["kr_indexes"])
         snap["investor_flows"] = _flows(errors)
         fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
         errors += errs
