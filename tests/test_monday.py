@@ -25,7 +25,7 @@ def test_previous_trading_day_and_labels():
 def _fake_sources(monkeypatch, us_ts, tmp_path):
     monkeypatch.setattr(yahoo, "quotes", lambda syms: ([{"symbol": s, "name": n, "price": 100.0, "change_pct": -1.5,
                                                           "market_time": us_ts} for s, n in syms], []))
-    monkeypatch.setattr(yahoo, "weekly", lambda syms: ([{"symbol": s, "name": n, "price": 100.0, "change_pct": 2.0}
+    monkeypatch.setattr(yahoo, "weekly", lambda syms, **kw: ([{"symbol": s, "name": n, "price": 100.0, "change_pct": 2.0}
                                                          for s, n in syms], []))
     monkeypatch.setattr(naver, "index_basic", lambda code: {"code": code, "name": code, "price": 5000.0, "change_pct": -5.0})
     monkeypatch.setattr(news, "collect", lambda *a, **k: ([], []))

@@ -158,7 +158,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         # 월요일(또는 연휴 뒤 첫 개장일): 지난주 성적표 + 이번 주 일정
         snap["week_start"] = today.weekday() == 0 or (today - kr_day).days >= 3
         if snap["week_start"]:
-            wk, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS)
+            live = {r["symbol"]: r["price"] for r in rows if r.get("price") is not None}
+            wk, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS, live=live, today=today)
             errors += errs
             snap["last_week"] = wk
             snap["this_week_events"] = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()))

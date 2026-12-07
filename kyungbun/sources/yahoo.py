@@ -1,6 +1,9 @@
 """야후 파이낸스 차트 API: 미국 지수, 환율, 선물, 원자재."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
 from . import get_json, to_float
 
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
@@ -76,23 +79,50 @@ WEEKLY_SYMBOLS = [
 ]
 
 
-def parse_weekly(data: dict, bars: int = 5) -> dict:
-    """일봉 종가로 최근 bars 거래일(약 1주) 등락률."""
+ALWAYS_OPEN = {"BTC-USD", "KRW=X"}   # 주말에도 값이 바뀌는 종목: 지금 시세와 7일 전 종가를 비교
+
+
+def _daily(result: dict, tz) -> list[tuple]:
+    """[(날짜, 종가)] - 값이 빈(None) 날은 버립니다."""
+    ts = result.get("timestamp") or []
+    closes = result.get("indicators", {}).get("quote", [{}])[0].get("close") or []
+    return [(datetime.fromtimestamp(t, tz).date(), c) for t, c in zip(ts, closes) if c is not None]
+
+
+def parse_weekly(data: dict, days: int = 7, price: float | None = None, today=None) -> dict:
+    """일봉 '날짜' 기준 1주 등락률: 마지막 종가(또는 price)와, 그 날짜 7일 전(없으면 그 직전 거래일) 종가 비교.
+
+    봉 개수로 세면 휴장일·빈 값(None) 때문에 기간이 틀어지므로 날짜로 찾습니다.
+    """
     result = data["chart"]["result"][0]
-    closes = [c for c in (result.get("indicators", {}).get("quote", [{}])[0].get("close") or []) if c is not None]
-    if len(closes) < bars + 1:
+    tz = ZoneInfo(result.get("meta", {}).get("exchangeTimezoneName") or "UTC")
+    daily = _daily(result, tz)
+    if not daily:
+        raise ValueError("주간 비교에 필요한 일봉이 없습니다")
+    last_date, last = daily[-1]
+    if price is not None:
+        last, last_date = price, today or last_date
+    target = last_date - timedelta(days=days)
+    base = [(d, c) for d, c in daily if d <= target]
+    if not base:
         raise ValueError("주간 비교에 필요한 일봉이 부족합니다")
-    last, base = closes[-1], closes[-1 - bars]
-    return {"price": last, "week_ago": base, "change": last - base, "change_pct": (last - base) / base * 100}
+    base_date, base_close = base[-1]
+    return {"price": last, "date": last_date.isoformat(), "week_ago": base_close, "week_ago_date": base_date.isoformat(),
+            "change": last - base_close, "change_pct": (last - base_close) / base_close * 100}
 
 
-def weekly(symbols: list[tuple[str, str]]) -> tuple[list[dict], list[str]]:
+def weekly(symbols: list[tuple[str, str]], live: dict[str, float] | None = None,
+           today=None) -> tuple[list[dict], list[str]]:
+    """live: 같은 메시지에서 이미 받은 시세 {심볼: 가격}. 주말에도 움직이는 종목은 이 값을 그대로 써서
+    한 메시지 안에서 같은 종목 숫자가 두 가지로 나오지 않게 합니다."""
     rows, errors = [], []
     for sym, name in symbols:
         try:
             data = get_json(URL.format(symbol=sym), params={"range": "1mo", "interval": "1d"})
-            # 비트코인은 주말에도 거래되므로 7일 전과 비교
-            rows.append({"symbol": sym, "name": name, **parse_weekly(data, 7 if sym == "BTC-USD" else 5)})
+            p = (live or {}).get(sym) if sym in ALWAYS_OPEN else None
+            r = parse_weekly(data, 7, price=p, today=today if p is not None else None)
+            r["basis"] = "실시간, 7일 전 대비" if p is not None else "종가, 1주 전 대비"
+            rows.append({"symbol": sym, "name": name, **r})
         except Exception as e:  # noqa: BLE001
             errors.append(f"yahoo weekly {sym}: {e}")
     return rows, errors

@@ -52,13 +52,30 @@ def test_next_week_range():
 
 
 # ---------- 주간 등락 ----------
-def test_yahoo_weekly_parse():
-    data = {"chart": {"result": [{"indicators": {"quote": [{"close": [100, 101, None, 102, 103, 104, 110]}]}}]}}
-    r = yahoo.parse_weekly(data, bars=5)
-    # 빈 값(None)은 건너뛰므로 남은 종가 [100,101,102,103,104,110] 에서 5거래일 전 = 100
-    assert r["week_ago"] == 100 and round(r["change_pct"], 2) == 10.0
+def _chart(dates_closes, tz="America/New_York"):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    ts = [int(datetime.fromisoformat(d).replace(hour=16, tzinfo=ZoneInfo(tz)).timestamp()) for d, _ in dates_closes]
+    return {"chart": {"result": [{"meta": {"exchangeTimezoneName": tz}, "timestamp": ts,
+                                  "indicators": {"quote": [{"close": [c for _, c in dates_closes]}]}}]}}
+
+
+def test_yahoo_weekly_by_date_not_bars():
+    # 11/26(목) 추수감사절 휴장 → 봉 개수로 5개 전은 11/25. 날짜 기준으로는 11/27 대비가 맞음
+    data = _chart([("2026-11-24", 90), ("2026-11-25", 95), ("2026-11-27", 100), ("2026-11-30", 101),
+                   ("2026-12-01", 102), ("2026-12-02", 103), ("2026-12-03", 104), ("2026-12-04", 110)])
+    r = yahoo.parse_weekly(data)
+    assert r["week_ago_date"] == "2026-11-27" and r["week_ago"] == 100 and round(r["change_pct"], 2) == 10.0
     with pytest.raises(ValueError):
-        yahoo.parse_weekly({"chart": {"result": [{"indicators": {"quote": [{"close": [1, 2]}]}}]}})
+        yahoo.parse_weekly(_chart([("2026-12-03", 1), ("2026-12-04", 2)]))
+
+
+def test_btc_weekly_uses_same_live_price_and_skips_none():
+    from datetime import date
+    data = _chart([("2026-11-29", 90000), ("2026-11-30", 91000), ("2026-12-01", 92000), ("2026-12-02", 93000),
+                   ("2026-12-03", 94000), ("2026-12-04", 95000), ("2026-12-05", 96000), ("2026-12-06", None)], "UTC")
+    r = yahoo.parse_weekly(data, price=99000.0, today=date(2026, 12, 7))
+    assert r["price"] == 99000.0 and r["week_ago_date"] == "2026-11-30" and r["week_ago"] == 91000
 
 
 # ---------- 작성 ----------
