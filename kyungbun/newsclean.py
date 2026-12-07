@@ -1,0 +1,111 @@
+"""뉴스 정리 (요청 6·7).
+
+6) 같은 언론사의 같은 주제 기사는 한 건으로 합칩니다 (나머지 제목은 also 에 보관).
+7) 기사 제목 속 시세 숫자(환율 '1,314.4원', 코스피 '2,512.3포인트')가 이 브리핑 데이터(시세)와 다르면
+   숫자만 지우고 의미는 남깁니다: '환율 1,314.4원 마감…' → '환율 마감…'.
+   기사 시점과 브리핑 시점이 달라 생기는 숫자 충돌을 막기 위함입니다.
+"""
+from __future__ import annotations
+
+import re
+
+STOP = {"속보", "종합", "마감", "시황", "오늘", "출발", "단독", "뉴스", "미국", "증시", "국내", "투자", "전망", "시장"}
+
+
+def _tokens(title: str) -> set[str]:
+    words = re.findall(r"[가-힣A-Za-z0-9]{2,}", re.sub(r"\[.*?\]", " ", title))
+    return {w for w in words if w not in STOP and not w.isdigit()}
+
+
+def same_topic(a: str, b: str) -> bool:
+    ta, tb = _tokens(a), _tokens(b)
+    if not ta or not tb:
+        return False
+    common = ta & tb
+    return len(common) >= 2 or len(common) / min(len(ta), len(tb)) >= 0.5
+
+
+def merge_same_source(rows: list[dict]) -> tuple[list[dict], list[str]]:
+    """앞(최신)부터 보면서, 같은 언론사·같은 주제 기사는 앞 기사 하나로 합침."""
+    out, notes = [], []
+    for r in rows:
+        twin = next((o for o in out if o.get("source") and o.get("source") == r.get("source")
+                     and same_topic(o.get("title", ""), r.get("title", ""))), None)
+        if twin:
+            twin.setdefault("also", []).append(r.get("title", ""))
+            notes.append(f"같은 언론사·주제 합침: {r.get('title', '')[:40]} → {twin.get('title', '')[:40]} ({r.get('source')})")
+        else:
+            out.append(r)
+    return out, notes
+
+
+# (이름, 기사에서 찾는 말, 숫자 뒤 단위)
+INSTRUMENTS = [
+    ("환율", r"환율|원[·/]?달러|달러[·/]?원", r"원"),
+    ("코스피", r"코스피|KOSPI", r"(?:포인트|pt)"),
+    ("코스닥", r"코스닥|KOSDAQ", r"(?:포인트|pt)"),
+]
+
+
+def _values(snap: dict, name: str) -> list[float]:
+    rows = [r for k in ("global_markets", "fx", "kr_indexes", "kr_previous_close") for r in snap.get(k) or []
+            if isinstance(r, dict)]
+    if name == "환율":
+        rows = [r for r in rows if r.get("symbol") == "KRW=X" or "환율" in str(r.get("name", ""))]
+    else:
+        rows = [r for r in rows if str(r.get("name", "")).startswith(name) or r.get("code") == {"코스피": "KOSPI", "코스닥": "KOSDAQ"}[name]]
+    vals = []
+    for r in rows:
+        p = r.get("price")
+        if p is None:
+            continue
+        vals.append(float(p))
+        if r.get("prev_close") is not None:
+            vals.append(float(r["prev_close"]))
+        if r.get("change") is not None:
+            vals.append(float(p) - float(r["change"]))
+    return vals
+
+
+def _matches(v: float, vals: list[float]) -> bool:
+    return any(abs(v - x) <= max(0.05, abs(x) * 0.0005) for x in vals)
+
+
+def price_mismatches(text: str, snap: dict) -> list[tuple[str, str]]:
+    """text 안에서 데이터와 다른 시세 숫자 [(이름, '1,314.4원'), ...]. 데이터가 없는 종목은 건너뜀."""
+    out = []
+    for name, trigger, unit in INSTRUMENTS:
+        if not re.search(trigger, text):
+            continue
+        vals = _values(snap, name)
+        if not vals:
+            continue
+        for m in re.finditer(rf"(\d{{1,3}}(?:,\d{{3}})+(?:\.\d+)?|\d{{3,}}(?:\.\d+)?)\s?{unit}", text):
+            if not _matches(float(m.group(1).replace(",", "")), vals):
+                out.append((name, m.group(0)))
+    return out
+
+
+def scrub_prices(rows: list[dict], snap: dict) -> tuple[list[dict], list[str]]:
+    notes = []
+    for r in rows:
+        for key in ("title",):
+            t = r.get(key) or ""
+            bad = price_mismatches(t, snap)
+            for name, num in bad:
+                t = t.replace(num, "")
+                notes.append(f"기사 시세 숫자 삭제({name} 데이터와 다름): '{num}' ← {r.get('title', '')[:40]} ({r.get('source', '')})")
+            if bad:
+                r[key] = re.sub(r"\s{2,}", " ", re.sub(r"\s+([,…·])", r"\1", t)).strip()
+    return rows, notes
+
+
+def clean(snap: dict) -> None:
+    """스냅샷의 뉴스를 정리하고 사유를 news_audit 에 남김."""
+    if not snap.get("news"):
+        return
+    rows, n1 = merge_same_source(snap["news"])
+    rows, n2 = scrub_prices(rows, snap)
+    snap["news"] = rows
+    if n1 or n2:
+        snap.setdefault("news_audit", []).extend(n1 + n2)

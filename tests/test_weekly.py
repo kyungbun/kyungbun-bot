@@ -206,8 +206,19 @@ def test_sunday_scorecard_format():
     text = TemplateWriter().write(s, "up")
     assert "📊 지난주 성적표 (12/4(금) 종가, 1주 전 대비)" in text
     assert "• 코스피 5,241.55 🔺+6.63% (주간 고점 5,300.12, 저점 4,950.33)" in text
-    assert "• S&P500 7,297.07 🔽-0.01% (주간 고점 7,400.00, 저점 7,250.50)" in text
+    assert "• 미국: S&P500 7,297.07 🔽-0.01%" in text and "7,400.00" not in text
     from kyungbun import validate
     assert not [f for f in validate.check_numbers(text, s) if "코스피" in f or "S&P" in f]
     p = build_user_prompt(s, "up")
     assert "주간 고점" in p and "12/4(금) 종가, 1주 전 대비" in p
+
+
+def test_sunday_us_three_in_one_line():
+    s = weekly_snap()
+    s["last_week"] = [{"symbol": sym, "name": n, "price": p, "change_pct": c, "date": "2026-12-04", "week_high": 1, "week_low": 1}
+                      for sym, n, p, c in (("^KS11", "코스피", 5241.55, 6.63), ("^GSPC", "S&P500", 7297.07, -0.01),
+                                           ("^IXIC", "나스닥", 24186.78, 0.24), ("^SOX", "필라델피아 반도체", 9362.48, 1.91))]
+    text = TemplateWriter().write(s, "up")
+    assert ("• 미국: S&P500 7,297.07 🔽-0.01% · 나스닥 24,186.78 🔺+0.24% · 필라델피아 반도체 9,362.48 🔺+1.91%") in text
+    from kyungbun import validate
+    assert validate.check_numbers(text, s) == []

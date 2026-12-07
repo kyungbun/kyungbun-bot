@@ -443,6 +443,9 @@ class BriefingBot:
                  f"• AI 작성: {'Claude ' + self.s.claude_model if self.s.anthropic_api_key else '❌ 키 없음 (숫자만 초안)'}",
                  f"• 발송 채널: {self.s.channel_kr or '❌ 미설정'}"]
         t = usage.totals(now.date())
+        ys = yahoo.stats(now.date())
+        lines.append(f"• 야후 요청 제한(429): 오늘 {ys.get('429', 0)}회 → 재시도로 받음 {ys.get('recovered', 0)}회, "
+                     f"끝내 실패 {ys.get('failed', 0)}회" if ys.get("429") else "• 야후 요청 제한(429): 오늘 없음")
         lines += [f"• 💰 AI 비용(예상): 오늘 {usage.money(t['day'][0])} ({t['day'][1]}회, 토큰 {t['day'][2]:,}개) · "
                   f"이번 달 {usage.money(t['month'][0])} ({t['month'][1]}회)", "", "⏰ 일정"]
         for k in KINDS:

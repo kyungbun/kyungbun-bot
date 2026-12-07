@@ -19,7 +19,7 @@ import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import freshness, relevance, remarks, state, usage, validate
+from . import freshness, newsclean, relevance, remarks, state, usage, validate
 from .config import DATA_DIR, KIND_LABEL
 from .mood import pick_mood
 from .sources import experts, naver, yahoo
@@ -78,6 +78,7 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
             else:
                 snap["news_audit"].append(f"제외: {r.get('title', '')} ({r.get('source', '')}, 발행 {_fmt_ts(r.get('published_ts'), settings.tz)})")
         snap["news"] = kept
+    newsclean.clean(snap)
     # 전문가: 원문을 열어 실제 발행일·발언 문장 확인 (5·6·7)
     if "expert_views" in snap:
         max_age = 16 if snap["kind"] == "morning" else 6

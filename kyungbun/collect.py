@@ -14,7 +14,7 @@ from .config import DATA_DIR, Settings
 from .market_calendar import is_trading_day, previous_trading_day
 from zoneinfo import ZoneInfo
 
-from . import freshness, relevance, state
+from . import freshness, newsclean, relevance, state
 from .sources import cnn, dart, econcal, experts, fed, naver, news, yahoo
 
 KR_INDEXES = ["KOSPI", "KOSDAQ"]
@@ -318,6 +318,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
     else:
         raise ValueError(f"unknown briefing kind: {kind}")
 
+    newsclean.clean(snap)          # 같은 언론사·주제 합치기, 데이터와 다른 기사 속 시세 숫자 삭제
     snap["errors"] = errors
     return snap
 

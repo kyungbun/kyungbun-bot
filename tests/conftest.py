@@ -50,3 +50,11 @@ def _isolated_events(tmp_path, monkeypatch):
     from kyungbun import events
     monkeypatch.setattr(events, "EVENTS_FILE", tmp_path / "events_local.yaml")
     monkeypatch.setattr(events, "LEGACY_FILE", tmp_path / "events_legacy.yaml")
+
+
+@pytest.fixture(autouse=True)
+def _isolated_yahoo(tmp_path, monkeypatch):
+    from kyungbun.sources import yahoo
+    monkeypatch.setattr(yahoo, "STATS_FILE", tmp_path / "yahoo_stats.json")
+    monkeypatch.setattr(yahoo, "_cache", {})
+    monkeypatch.setattr(yahoo, "_bad_hosts", set())

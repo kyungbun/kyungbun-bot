@@ -4,9 +4,91 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import get_json, to_float
+import json
+import random
+import threading
+import time
+
+import requests
+
+from . import TIMEOUT, UA, to_float
+from ..config import DATA_DIR
 
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
+HOSTS = ("query1.finance.yahoo.com", "query2.finance.yahoo.com")
+
+# ---- 요청 제한(429) 대응: 짧은 캐시 + 간격 두기 + 재시도(호스트 번갈아) + 오늘 횟수 기록 ----
+CACHE_TTL = {"1d": 60, "1mo": 900, "5d": 300}     # range 별 캐시 초 (같은 실행 안에서 같은 값을 다시 받지 않게)
+MIN_GAP = 0.35                                       # 야후 요청 사이 최소 간격(초)
+RETRY_WAITS = (2.0, 5.0, 10.0)                       # 429 일 때 기다렸다 다시 (총 4번 시도)
+STATS_FILE = DATA_DIR / "yahoo_stats.json"
+_cache: dict[tuple, tuple[float, dict]] = {}
+_lock = threading.Lock()
+_last = [0.0]
+_bad_hosts: set[str] = set()
+
+
+def _stat(key: str) -> None:
+    today = datetime.now(ZoneInfo("Asia/Seoul")).date().isoformat()
+    with _lock:
+        try:
+            st = json.loads(STATS_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            st = {}
+        day = st.setdefault(today, {})
+        day[key] = day.get(key, 0) + 1
+        st = {k: v for k, v in st.items() if k >= today[:8] + "01" or k == today}       # 이번 달만 보관
+        try:
+            STATS_FILE.parent.mkdir(parents=True, exist_ok=True)
+            STATS_FILE.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
+        except OSError:
+            pass
+
+
+def stats(day=None) -> dict:
+    """오늘 야후 요청 제한 기록: {"429": 맞은 횟수, "recovered": 재시도로 받은 횟수, "failed": 끝내 실패}."""
+    day = (day or datetime.now(ZoneInfo("Asia/Seoul")).date()).isoformat()
+    try:
+        return json.loads(STATS_FILE.read_text(encoding="utf-8")).get(day, {})
+    except (OSError, ValueError):
+        return {}
+
+
+def get_json(url: str, params: dict | None = None) -> dict:
+    key = (url, tuple(sorted((params or {}).items())))
+    ttl = CACHE_TTL.get((params or {}).get("range", ""), 60)
+    hit = _cache.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    hit429 = False
+    for attempt in range(len(RETRY_WAITS) + 1):
+        with _lock:
+            wait = _last[0] + MIN_GAP - time.time()
+            if wait > 0:
+                time.sleep(wait)
+            _last[0] = time.time()
+        host = HOSTS[attempt % 2] if HOSTS[1] not in _bad_hosts else HOSTS[0]
+        try:
+            r = requests.get(url.replace(HOSTS[0], host), params=params, headers=UA, timeout=TIMEOUT)
+        except requests.RequestException:
+            if host == HOSTS[0] or attempt >= len(RETRY_WAITS):
+                raise
+            _bad_hosts.add(host)              # 보조 호스트에 연결이 안 되면 이후엔 기본 호스트만
+            continue
+        if r.status_code == 429:
+            hit429 = True
+            _stat("429")
+            if attempt < len(RETRY_WAITS):
+                time.sleep(RETRY_WAITS[attempt] + random.random())
+                continue
+            _stat("failed")
+        r.raise_for_status()
+        data = r.json()
+        if hit429:
+            _stat("recovered")
+        _cache[key] = (time.time(), data)
+        return data
+    raise RuntimeError("unreachable")
 
 # 아침 브리핑에 쓰는 기본 종목: (심볼, 표시 이름)
 MORNING_SYMBOLS = [

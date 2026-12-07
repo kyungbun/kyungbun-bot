@@ -215,6 +215,16 @@ def check_forecast_arrows(text: str) -> list[str]:
     return [f"일정 예상치·이전치에 화살표: {line.strip()[:60]}" for line in text.splitlines() if FORECAST_ARROW.search(line)]
 
 
+def check_article_prices(text: str, snap: dict) -> list[str]:
+    """[요청 7] 글 속 환율·지수 숫자(원/포인트 단위)가 데이터와 다르면 실패 (기사 숫자를 그대로 옮긴 경우)."""
+    from .newsclean import price_mismatches
+    fails = []
+    for line in text.splitlines():
+        for name, num in price_mismatches(line, snap):
+            fails.append(f"데이터와 다른 시세 숫자: {name} '{num}' ({line.strip()[:40]})")
+    return fails
+
+
 def check_cleanliness(text: str) -> list[str]:
     """[7] 빈 섹션·내부 문구가 없는가. (테스트 재현 초안의 첫 줄 '🧪 스냅샷 재현: …' 표시는 제외)"""
     text = "\n".join(l for l in text.splitlines() if not l.startswith("🧪 스냅샷 재현"))
@@ -318,6 +328,7 @@ def check(text: str, snap: dict | None, judge=None) -> list[str]:
     fails += check_dates(text, year, int(str(snap.get("as_of", "2026-06"))[5:7] or 6))
     fails += check_cleanliness(text)
     fails += check_forecast_arrows(text)
+    fails += check_article_prices(text, snap)
     fails += check_repeats(text, snap)
     fails += check_experts(text, snap, judge)
     fails += check_time_words(text, snap.get("kind"))
