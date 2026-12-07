@@ -179,7 +179,11 @@ def build_user_prompt(snap: dict, mood: str, recent_remarks: list[str] | None = 
 
 
 # 들어가면 안 되는 '모른다' 류 문구: 이런 줄은 발송 전에 통째로 지웁니다.
-BANNED_PHRASES = ("재료 확인 안", "재료 확인 안됨", "재료 미확인", "이유 불명", "이유 확인 안", "확인되지 않", "확인 안 됨")
+BANNED_PHRASES = ("재료 확인 안", "재료 확인 안됨", "재료 미확인", "이유 불명", "이유 확인 안", "확인되지 않", "확인 안 됨",
+                  # 내부(시스템) 문구: 독자에게 나가면 안 됨
+                  "으로 생략", "로 생략", "생략합니다", "생략했습니다", "근거 있는 종목 없음", "해당 데이터", "데이터 없음",
+                  "DATA", "basis.", "snapshot", "스냅샷", "(없음)", "해당 없음", "정보 없음", "자료 없음")
+HEADING = re.compile(r"^\s*[^\w\s•\-·\d(\[]")   # 이모지 등으로 시작하는 제목 줄
 MD_LINK = re.compile(r"\[([^\]]+)\]\((?:https?://)?[^)]+\)")
 URL = re.compile(r"\s*\(?https?://\S+\)?")
 
@@ -189,8 +193,25 @@ def clean(text: str) -> str:
     text = text.replace("🔻", "🔽")  # 하락은 파란 화살표로 통일
     text = MD_LINK.sub(lambda m: m.group(1).removeprefix("www."), text)
     text = URL.sub("", text)
-    return "\n".join(line for line in text.splitlines()
-                     if not any(p in line.replace("  ", " ") for p in BANNED_PHRASES))
+    lines = [line for line in text.splitlines() if not any(p in line.replace("  ", " ") for p in BANNED_PHRASES)]
+    return drop_empty_sections("\n".join(lines))
+
+
+def drop_empty_sections(text: str) -> str:
+    """제목 줄만 남고 내용이 없는 섹션은 제목까지 지웁니다 (빈 줄로 구분된 덩어리 기준)."""
+    blocks = re.split(r"\n\s*\n", text)
+    out = []
+    for i, b in enumerate(blocks):
+        rows = [x for x in b.splitlines() if x.strip()]
+        if not rows:
+            continue
+        lone_heading = len(rows) == 1 and HEADING.match(rows[0]) and len(rows[0]) <= 40 and 0 < i < len(blocks) - 1
+        title = rows[0].rstrip()
+        looks_title = not re.search(r"\d", title) or title.endswith("기준)")   # 숫자 든 한 줄 정보는 남김
+        if lone_heading and looks_title and not title.endswith((".", "다", "요", "!", "?")):
+            continue
+        out.append("\n".join(rows))
+    return "\n\n".join(out)
 
 
 def finalize(text: str) -> str:

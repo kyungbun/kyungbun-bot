@@ -39,3 +39,19 @@ def test_ten_year_in_bp(monkeypatch):
     rows, _ = yahoo.quotes([("^TNX", "미국 10년물 금리")])
     assert rows[0]["change_bp"] == 5.0 and rows[0]["change_pct"] is None
     assert writer._fmt_row(rows[0]) == "4.15% (🔺+5.0bp)"
+
+
+def test_internal_phrases_and_empty_sections_removed():
+    from kyungbun import writer
+    text = ("🔔 12/7(월) 경분이 마감시황\n😌 차분한 하루였습니다.\n\n📊 지수 마감 (12/7 종가 기준)\n• 코스피 5,223.94 🔽-0.34%\n\n"
+            "🔥 오늘의 특징주\n• 근거 있는 종목 없음으로 생략\n\n🗣 전문가 코멘트\n\n💬 경분이 해석: 숨 고르기입니다.\n\n"
+            + writer.DISCLAIMER)
+    out = writer.finalize(text)
+    assert "특징주" not in out and "전문가 코멘트" not in out and "생략" not in out
+    assert "📊 지수 마감" in out and out.startswith("🔔") and "경분이 해석" in out and out.endswith(writer.DISCLAIMER)
+
+
+def test_one_line_info_section_kept():
+    from kyungbun import writer
+    out = writer.finalize("🔔 제목\n\n🏛 코스피 기타법인 등 8,923억 순매수(추정)\n\n📅 오늘 일정 (12/7 기준)\n\n끝 인사입니다.")
+    assert "8,923억" in out and "오늘 일정" not in out

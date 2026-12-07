@@ -40,7 +40,7 @@ def prev_close_from_indexes(rows: list[dict]) -> dict[str, float]:
     out = {}
     for r in rows:
         if r.get("price") is not None and r.get("change") is not None:
-            out[r["code"]] = round(r["price"] - r["change"], 2)
+            out[r.get("code") or r["symbol"]] = round(r["price"] - r["change"], 2)
     return out
 
 
@@ -48,7 +48,7 @@ def apply_prev_close(rows: list[dict], prev: dict[str, float]) -> list[str]:
     """저장된 전일 종가로 등락폭·등락률을 다시 계산. 네이버 값과 0.05%p 넘게 다르면 경고 문구를 돌려줍니다."""
     warnings = []
     for r in rows:
-        base = prev.get(r.get("code"))
+        base = prev.get(r.get("code") or r.get("symbol"))
         if not base or r.get("price") is None:
             continue
         change = round(r["price"] - base, 2)

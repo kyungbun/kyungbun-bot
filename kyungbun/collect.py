@@ -47,13 +47,12 @@ def _flows(errors):
 
 def _same_prev_close(day: date, rows: list[dict]) -> list[str]:
     """아침에 저장한 전일 종가가 있으면 그 기준으로 등락을 맞추고, 없으면 지금 값으로 저장."""
-    prev = state.load(day).get("prev_close")
-    if not prev:
-        prev = state.prev_close_from_indexes(rows)
-        if prev:
-            state.update(day, prev_close=prev)
-        return []
-    return state.apply_prev_close(rows, prev)
+    prev = state.load(day).get("prev_close") or {}
+    missing = [r for r in rows if (r.get("code") or r.get("symbol")) not in prev]
+    if missing:   # 아침 기록이 없는 항목은 지금 값으로 기준을 만들어 저장
+        prev.update(state.prev_close_from_indexes(missing))
+        state.update(day, prev_close=prev)
+    return state.apply_prev_close([r for r in rows if r not in missing], prev)
 
 
 def _rankings(errors, size=15):
@@ -169,6 +168,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["kr_previous_close"] = _kr_indexes(errors)
         # 아침에 본 '전일 종가'를 하루 기준으로 저장 (이후 브리핑이 같은 기준으로 등락 계산)
         prev = {r["code"]: r["price"] for r in snap["kr_previous_close"] if r.get("price") is not None}
+        # 원/달러: 아침 시점 야후의 전일 종가를 하루 기준으로
+        prev.update({r["symbol"]: r["prev_close"] for r in rows if r["symbol"] == yahoo.FX_SYMBOL[0] and r.get("prev_close")})
         if prev:
             state.update(today, prev_close=prev)
         # 월요일(또는 연휴 뒤 첫 개장일): 지난주 성적표 + 이번 주 일정
@@ -197,6 +198,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
                                            if str(f.get("date") or "").replace("-", "")[:8] == today}
         fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
         errors += errs
+        snap["warnings"] += _same_prev_close(now.date(), fx)
         snap["fx"] = fx
         snap["rankings"] = _rankings(errors, size=15)
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=3 if kind == "early" else 5)
@@ -221,6 +223,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["flow_notes"] = notes
         fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
         errors += errs
+        snap["warnings"] += _same_prev_close(now.date(), fx)
         snap["fx"] = fx
         snap["rankings"] = _rankings(errors, size=15)
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=10)
