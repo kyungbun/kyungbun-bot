@@ -206,6 +206,14 @@ def check_dates(text: str, year: int, month: int = 6) -> list[str]:
     return fails
 
 
+FORECAST_ARROW = re.compile(r"(?:예상|이전|컨센서스|전망치)\s*[^,)\n]*[🔽🔺🔻🔼]")
+
+
+def check_forecast_arrows(text: str) -> list[str]:
+    """경제 일정의 예상치·이전치에 등락 화살표가 붙으면 실패 (예: 'CPI 예상 🔽-0.1%')."""
+    return [f"일정 예상치·이전치에 화살표: {line.strip()[:60]}" for line in text.splitlines() if FORECAST_ARROW.search(line)]
+
+
 def check_cleanliness(text: str) -> list[str]:
     """[7] 빈 섹션·내부 문구가 없는가."""
     fails = [f"내부 문구 포함: '{p}'" for p in writer.BANNED_PHRASES if p in text]
@@ -307,6 +315,7 @@ def check(text: str, snap: dict | None, judge=None) -> list[str]:
     fails += check_news_age(snap)
     fails += check_dates(text, year, int(str(snap.get("as_of", "2026-06"))[5:7] or 6))
     fails += check_cleanliness(text)
+    fails += check_forecast_arrows(text)
     fails += check_repeats(text, snap)
     fails += check_experts(text, snap, judge)
     fails += check_time_words(text, snap.get("kind"))

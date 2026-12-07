@@ -133,3 +133,13 @@ def test_claude_judge_parses_and_caches():
     pairs = [{"name": "한지영", "quote": "하락 우려 축소", "summary": "하락 전망"}]
     assert w.judge_experts(pairs) == {"한지영": {"same": False, "reason": "방향 반대"}}
     assert w.judge_experts(pairs)["한지영"]["same"] is False and len(calls) == 1      # 캐시
+
+
+def test_forecast_values_have_no_arrows():
+    from kyungbun.writer import normalize_arrows
+    line = "• 12/10(목) 22:30 🇺🇸 미국 소비자물가지수(CPI) (예상 -0.1%·3.7%, 이전 0.4%·3.7%)"
+    assert normalize_arrows(line) == line
+    assert normalize_arrows("• CPI (예상 🔽-0.1%, 이전 🔺+0.4%)") == "• CPI (예상 -0.1%, 이전 +0.4%)"
+    assert normalize_arrows("• 코스피 5,000 -1.20% (예상 -0.1%)") == "• 코스피 5,000 🔽-1.20% (예상 -0.1%)"
+    assert validate.check_forecast_arrows("• CPI (예상 🔽-0.1%)")
+    assert validate.check_forecast_arrows(line) == []

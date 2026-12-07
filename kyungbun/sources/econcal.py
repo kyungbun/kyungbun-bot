@@ -14,6 +14,7 @@ from __future__ import annotations
 import html
 import re
 import time
+import uuid
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -87,21 +88,25 @@ def _clean(s) -> str:
 
 
 def _get_once(url: str, day: date) -> list[dict]:
-    r = requests.get(url, params={"date": day.isoformat()}, headers=HEADERS, timeout=TIMEOUT)
+    # '_' 캐시 회피 값 + 연결 재사용 안 함: 같은 주소로 다시 물으면 앞선 빈 응답(No record found)을
+    # 그대로 돌려받는 경우가 많아서, 매번 다른 주소·새 연결로 묻습니다.
+    r = requests.get(url, params={"date": day.isoformat(), "_": uuid.uuid4().hex[:8]},
+                     headers={**HEADERS, "Connection": "close"}, timeout=TIMEOUT)
     r.raise_for_status()
     return ((r.json() or {}).get("data") or {}).get("rows") or []
 
 
-def _get(url: str, day: date, tries: int = 3, wait: float = 2.0) -> list[dict]:
-    """나스닥 API는 가끔 평일인데도 빈 응답(0건)을 줍니다. 빈 응답은 '일정 없음'이 아니라 실패로 보고 다시 시도,
-    끝까지 비면 예외를 던져 수집 실패로 기록합니다 (검수 DM에 표시)."""
+def _get(url: str, day: date, tries: int = 6, wait: float = 1.0) -> list[dict]:
+    """나스닥 API는 같은 날짜를 물어도 무작위로 빈 응답('No record found', 0건)을 줍니다 (12/7 측정: 같은 주소
+    반복 시 연속으로 비기도 하고, 매번 다른 주소로 물으면 약 13%가 빈 응답). 빈 응답은 '일정 없음'이 아니라
+    실패로 보고 최대 6번 다시 묻고, 끝까지 비면 예외 → 보조 캘린더(ForexFactory)로 대체합니다."""
     for i in range(tries):
         rows = _get_once(url, day)
         if rows:
             return rows
         if i < tries - 1:
             time.sleep(wait * (i + 1))
-    raise ValueError("평일인데 빈 응답 (재시도 후에도)")
+    raise ValueError(f"나스닥 빈 응답 {tries}회 연속 (No record found)")
 
 
 def korean_name(country: str, event: str) -> str | None:
