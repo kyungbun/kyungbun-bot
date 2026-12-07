@@ -140,6 +140,36 @@ def _us_session_date(rows: list[dict]) -> date | None:
 US_CLOSE_SYMBOLS = {"^GSPC", "^IXIC", "^DJI", "^SOX", "^VIX", "EWY", "^TNX", "^RUT", "DX-Y.NYB"}
 
 
+def _stamp(ts, tz) -> str:
+    return datetime.fromtimestamp(ts, tz).strftime("%m/%d %H:%M") if ts else ""
+
+
+def _et_date(r: dict) -> date | None:
+    ts = r.get("market_time")
+    return datetime.fromtimestamp(ts, ZoneInfo("America/New_York")).date() if ts else None
+
+
+def _day_label(d: date) -> str:
+    return f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]})"
+
+
+def _split_weekly(snap: dict, rows: list[dict], now: datetime) -> None:
+    """지난주 성적표: 종가 기준 값(last_week)과 주말에도 움직이는 실시간 값(last_week_live)을 다른 블록으로.
+    블록 제목 날짜는 실제 값의 날짜로 붙입니다 (코스피·S&P 마지막 종가가 12/4 면 '12/4(금) 종가 기준')."""
+    closes = [r for r in rows if "실시간" not in str(r.get("basis", ""))]
+    lives = [r for r in rows if "실시간" in str(r.get("basis", ""))]
+    snap["last_week"], snap["last_week_live"] = closes, lives
+    dates = sorted({r["date"] for r in closes if r.get("date")})
+    if len(dates) == 1:
+        snap["basis"]["last_week"] = f"{_day_label(date.fromisoformat(dates[0]))} 종가 기준, 1주 전 대비"
+    elif dates:      # 휴장 등으로 시장마다 마지막 종가 날짜가 다르면 줄마다 날짜를 붙임
+        for r in closes:
+            r["name"] = f"{r['name']}({_day_label(date.fromisoformat(r['date']))})" if r.get("date") else r["name"]
+        snap["basis"]["last_week"] = "시장별 마지막 종가 기준(괄호 날짜), 1주 전 대비"
+    if lives:
+        snap["basis"]["last_week_live"] = f"{_hm(now)} 실시간, 7일 전 대비"
+
+
 def _hm(now: datetime) -> str:
     return f"{now.month}/{now.day} {now:%H:%M} 기준"
 
@@ -167,11 +197,17 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         kr_day = date.fromisoformat(max(traded)) if traded else previous_trading_day(today, settings.extra_holidays)
         snap["kr_previous_session"] = {"date": f"{kr_day.month}/{kr_day.day}({WEEKDAYS[kr_day.weekday()]})",
                                        "label": session_label(kr_day, today, "전일")}
+        # 값마다 시점을 붙이고, 블록 제목의 시점과 같은 값만 그 블록에 넣습니다.
+        #  - 미국 종가 블록: 그 미국 거래일(us_day)에 마지막으로 찍힌 값만. 다른 날짜면 실시간 블록으로
+        #  - 국내 전일 블록: kr_day 에 거래된 지수만
         for r in rows:
-            r["basis"] = "미국 종가" if r["symbol"] in US_CLOSE_SYMBOLS else "실시간"
+            r["as_of"] = _stamp(r.get("market_time"), settings.tz)
+            same_session = _et_date(r) == us_day
+            r["basis"] = "미국 종가" if r["symbol"] in US_CLOSE_SYMBOLS and same_session else "실시간"
+        snap["kr_previous_close"] = [r for r in snap["kr_previous_close"]
+                                     if str(r.get("traded_at") or "")[:10] in ("", kr_day.isoformat())]
         snap["basis"] = {"us_close": f"{snap['us_session']['date']} 미국 종가 기준", "live": _hm(now),
-                         "kr_previous": f"{snap['kr_previous_session']['date']} 종가 기준",
-                         "last_week": f"{snap['kr_previous_session']['date']} 종가 기준, 1주 전 대비"}
+                         "kr_previous": f"{snap['kr_previous_session']['date']} 종가 기준"}
         # 아침에 본 '전일 종가'를 하루 기준으로 저장 (이후 브리핑이 같은 기준으로 등락 계산)
         prev = state.prev_close_from_indexes(snap["kr_previous_close"], today)
         # 원/달러: 아침 시점 야후의 전일 종가를 하루 기준으로
@@ -184,7 +220,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
             live = {r["symbol"]: r["price"] for r in rows if r.get("price") is not None}
             wk, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS, live=live, today=today, until=today - timedelta(days=1))
             errors += errs
-            snap["last_week"] = wk
+            _split_weekly(snap, wk, now)
             snap["this_week_events"] = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()))
             todays = [d for d in snap["this_week_events"] if d["date"] == today.isoformat()]
         else:
@@ -238,11 +274,10 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
     elif kind == "weekly":
         snap["us_last_session"] = _us_last_session(errors)
         day = snap["us_last_session"].get("session_date", "직전 거래일")
-        snap["basis"] = {"us_close": f"{day} 미국 종가 기준",
-                         "last_week": f"{day} 종가 기준, 1주 전 대비"}
+        snap["basis"] = {"us_close": f"{day} 미국 종가 기준"}
         rows, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS)
         errors += errs
-        snap["last_week"] = rows
+        _split_weekly(snap, rows, now)
         start, end = events.next_week_range(now.date())
         snap["next_week_range"] = f"{start.isoformat()} ~ {end.isoformat()}"
         snap["next_week_events"] = _calendar(settings, errors, start, end)

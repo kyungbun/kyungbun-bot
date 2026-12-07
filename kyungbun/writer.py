@@ -32,7 +32,7 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
 7. 전체 2,500자 이내. DATA의 errors 항목(수집 실패)은 본문에 언급하지 않는다. '기준일은 ~이다' 같은 작성 메모나 설명문은 쓰지 않는다.
 8. expert_views 의 'quote'는 기사 원문에서 그 전문가가 한 말 문장이다. quote 만 근거로 한 줄 요약하고 뜻을 바꾸지 않는다: 숫자(지수·%·bp·가격)는 원문 그대로, 상승/하락 방향은 원문 그대로, '~할 경우', '~면', '가능성' 같은 조건·가정과 '다음 주', '이번 주' 같은 시간 표현도 빼지 않는다. 원문에 없는 숫자·방향·전망을 덧붙이지 않는다. 시간 표현만 지우거나 바꿔서 쓰지 않는다(맞지 않으면 그 사람 줄을 통째로 뺀다). 형식: '• 키움증권 한지영: 요약 (언론사)'
 9. '🐱 경분이 한마디:'는 투자자에게 사람이 직접 건네는 말 1~2문장이다. 하락한 날은 위로와 격려(버티면 지나간다, 원칙을 다시 떠올린다, 쉬어가는 것도 괜찮다 같은 마음), 오른 날은 들뜨지 않는 차분함, 보합인 날은 여유를 담는다. 그날 시장 상황(지수, 업종, 일정)을 한 조각 녹여 매번 새로 쓴다. DATA recent_remarks 에 있는 최근 한마디와 같은 문장·같은 비유·같은 문장 구조를 반복하지 않는다. 매수·매도 권유, '화이팅', 느낌표 남발, 이모지, '여러분의 성공 투자를 응원합니다' 같은 상투적인 AI 말투는 쓰지 않는다.
-10. 숫자(지수·등락률·환율)가 있는 섹션은 제목 끝 괄호에 언제 기준인지 DATA basis 값을 그대로 쓴다. 예: '📊 지난주 성적표 (12/4(금) 종가 기준, 1주 전 대비)', '💱 환율·원자재 (12/7 07:45 기준)'. 미국 종가 항목(global_markets 의 basis 가 '미국 종가')과 실시간 항목(환율·선물·원자재·비트코인)을 한 섹션에 섞지 않는다.
+10. 숫자(지수·등락률·환율)가 있는 섹션은 제목 끝 괄호에 언제 기준인지 DATA basis 값을 그대로 쓴다. 각 값의 basis(미국 종가/실시간)가 섹션 제목의 기준과 다르면 그 섹션에 넣지 않는다. 예: '📊 지난주 성적표 (12/4(금) 종가 기준, 1주 전 대비)', '💱 환율·원자재 (12/7 07:45 기준)'. 미국 종가 항목(global_markets 의 basis 가 '미국 종가')과 실시간 항목(환율·선물·원자재·비트코인)을 한 섹션에 섞지 않는다.
 11. 맨 마지막 줄은 정확히 다음 문장이다: {DISCLAIMER}"""
 
 FORMATS = {
@@ -49,7 +49,8 @@ FORMATS = {
 • 원/달러, 유가, 금, 비트코인, 미국 지수 선물 중 의미 있는 것
 
 📊 지난주 성적표 (DATA basis.last_week) (week_start 가 true 이고 DATA last_week 가 있을 때만)
-• 코스피, 코스닥, S&P500, 나스닥, 반도체, 원/달러, 비트코인 주간 등락률
+• DATA last_week 의 항목만 주간 등락률로 (코스피, 코스닥, S&P500, 나스닥, 반도체)
+💱 주간 환율·비트코인 (DATA basis.last_week_live) (DATA last_week_live 가 있을 때만, 위 블록과 섞지 않는다)
 
 🎙 전문가 시각 (DATA expert_views 가 비었으면 이 섹션 생략, 최대 4명)
 • 증권사 이름: 발언 요약 (언론사)
@@ -148,7 +149,8 @@ FORMATS = {
 • bigtech 8개를 한두 줄로 압축: '엔비디아 +1.2% · 애플 -0.3% · ...'
 
 📊 지난주 성적표 (DATA basis.last_week)
-• 코스피, 코스닥, S&P500, 나스닥, 필라델피아 반도체, 원/달러, 비트코인 주간 등락률
+• DATA last_week 의 항목만 주간 등락률로 (코스피, 코스닥, S&P500, 나스닥, 필라델피아 반도체)
+💱 주간 환율·비트코인 (DATA basis.last_week_live) (DATA last_week_live 가 있을 때만, 위 블록과 섞지 않는다)
 
 📅 다음 주 주요 일정 (next_week_range)
 • next_week_events 를 요일별로 정리한다. 시각은 모두 한국 시간이다: '12/11(목) 22:30 🇺🇸 미국 CPI (예상 3.7%, 이전 3.7%)'
@@ -374,6 +376,9 @@ class TemplateWriter:
             if snap.get("last_week"):
                 lines.append("\n📊 지난주 성적표" + (f" ({basis['last_week']})" if basis.get("last_week") else ""))
                 lines += [f"• {r['name']} {_fmt_row(r)}" for r in snap["last_week"]]
+            if snap.get("last_week_live"):
+                lines.append("\n💱 주간 환율·비트코인" + (f" ({basis['last_week_live']})" if basis.get("last_week_live") else ""))
+                lines += [f"• {r['name']} {_fmt_row(r)}" for r in snap["last_week_live"]]
             if snap.get("this_week_events"):
                 lines.append("\n📅 이번 주 주요 일정")
                 for day in snap["this_week_events"]:
@@ -416,6 +421,9 @@ class TemplateWriter:
         if snap.get("last_week"):
             lines.append("\n📊 지난주 성적표" + (f" ({basis['last_week']})" if basis.get("last_week") else ""))
             lines += [f"• {r['name']} {_fmt_row(r)}" for r in snap["last_week"]]
+        if snap.get("last_week_live"):
+            lines.append("\n💱 주간 환율·비트코인" + (f" ({basis['last_week_live']})" if basis.get("last_week_live") else ""))
+            lines += [f"• {r['name']} {_fmt_row(r)}" for r in snap["last_week_live"]]
         lines.append("\n📅 다음 주 주요 일정")
         if snap.get("next_week_events"):
             for day in snap["next_week_events"]:

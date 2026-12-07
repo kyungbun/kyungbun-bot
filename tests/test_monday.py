@@ -25,7 +25,9 @@ def test_previous_trading_day_and_labels():
 def _fake_sources(monkeypatch, us_ts, tmp_path):
     monkeypatch.setattr(yahoo, "quotes", lambda syms: ([{"symbol": s, "name": n, "price": 100.0, "change_pct": -1.5,
                                                           "market_time": us_ts} for s, n in syms], []))
-    monkeypatch.setattr(yahoo, "weekly", lambda syms, **kw: ([{"symbol": s, "name": n, "price": 100.0, "change_pct": 2.0}
+    monkeypatch.setattr(yahoo, "weekly", lambda syms, **kw: ([{"symbol": s, "name": n, "price": 100.0, "change_pct": 2.0,
+                                                          **({"basis": "실시간, 7일 전 대비"} if s in yahoo.ALWAYS_OPEN
+                                                             else {"date": "2026-12-04", "basis": "종가, 1주 전 대비"})}
                                                          for s, n in syms], []))
     monkeypatch.setattr(naver, "index_basic", lambda code: {"code": code, "name": code, "price": 5000.0, "change_pct": -5.0})
     monkeypatch.setattr(news, "collect", lambda *a, **k: ([], []))
@@ -43,7 +45,8 @@ def test_monday_morning_snapshot_and_template(monkeypatch, tmp_path):
     snap = collect.build_snapshot("morning", make_settings(), datetime(2026, 12, 7, 7, 40, tzinfo=KST))
     assert snap["us_session"] == {"date": "12/4(금)", "label": "지난 금요일(12/4)"}
     assert snap["kr_previous_session"]["label"] == "지난 금요일(12/4)"
-    assert snap["week_start"] and len(snap["last_week"]) == len(yahoo.WEEKLY_SYMBOLS)
+    assert snap["week_start"] and len(snap["last_week"]) + len(snap["last_week_live"]) == len(yahoo.WEEKLY_SYMBOLS)
+    assert all(r["symbol"] not in yahoo.ALWAYS_OPEN for r in snap["last_week"])
     assert snap["this_week_events"] == [{"date": "2026-12-10", "weekday": "목",
                                          "items": ["04:00 FOMC", "🇰🇷 국내 선물·옵션 동시만기일"]}]
 

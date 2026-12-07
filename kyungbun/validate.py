@@ -126,6 +126,38 @@ def check_numbers(text: str, snap: dict) -> list[str]:
     return sorted(set(fails))
 
 
+CLOSE_HEAD = re.compile(r"종가 기준")
+
+
+def _live_names(snap: dict) -> set[str]:
+    rows = [r for k in ("global_markets", "fx", "last_week_live") for r in snap.get(k) or []]
+    us = snap.get("us_last_session") or {}
+    rows += list(us.get("indexes") or []) + list(us.get("sectors") or [])
+    return {_short(r["name"]) for r in rows
+            if isinstance(r, dict) and r.get("name") and "실시간" in str(r.get("basis", ""))}
+
+
+def check_block_basis(text: str, snap: dict) -> list[str]:
+    """[시점] '…종가 기준' 블록 안에 실시간 값(VIX·10년물·환율·비트코인 등)이 들어가면 실패."""
+    live = sorted(_live_names(snap), key=len, reverse=True)
+    if not live:
+        return []
+    fails, head = [], None
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if not s.startswith(("•", "-", "·")) and "%" not in s:
+            head = s if CLOSE_HEAD.search(s) and "실시간" not in s else None
+            continue
+        if head:
+            for n in live:
+                if re.search(_name_pattern(n), s):
+                    fails.append(f"시점 섞임: '{head}' 블록에 실시간 값 {n}")
+                    break
+    return fails
+
+
 def check_week_vs_day(snap: dict) -> list[str]:
     """[3] 주간 등락의 끝 값이 같은 날 일간 값과 같은가 (서로 다른 시점 숫자가 섞이지 않았는지)."""
     fails = []
@@ -251,6 +283,7 @@ def check(text: str, snap: dict | None) -> list[str]:
     year = int(str(snap.get("as_of", "2026"))[:4])
     fails = []
     fails += check_numbers(text, snap)
+    fails += check_block_basis(text, snap)
     fails += [f"기준가/수급 경고: {w}" for w in snap.get("warnings") or []]      # [2][4]
     fails += check_week_vs_day(snap)
     fails += check_news_age(snap)

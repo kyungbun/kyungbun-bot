@@ -89,3 +89,13 @@ def test_time_words_per_slot():
     text = "🔔 마감시황\n출근길 무거운 마음 내려놓으세요.\n• 12/8(화) 🇺🇸 실적 (저녁, 미국 장 시작 전)"
     assert validate.check_time_words(text, "closing") == ["시간대에 맞지 않는 표현: '출근길' (오후 16:00, 장 마감 후 발송분)"]
     assert validate.check_time_words(text.replace("출근길 ", ""), "morning") == []    # • 일정 줄의 '저녁'은 제외
+
+
+def test_block_basis_rejects_live_value_in_close_block():
+    snap = {"global_markets": [{"symbol": "^VIX", "name": "VIX", "price": 20.0, "change_pct": 1.0, "basis": "실시간"},
+                               {"symbol": "^GSPC", "name": "S&P500", "price": 6000.0, "change_pct": -1.0,
+                                "basis": "미국 종가"}]}
+    bad = "🇺🇸 지난 금요일(12/4) 미국장 (12/4(금) 미국 종가 기준)\n• S&P500 🔻 -1.00%\n• VIX 🔺 +1.00%"
+    ok = "🇺🇸 미국장 (12/4(금) 미국 종가 기준)\n• S&P500 🔻 -1.00%\n\n⏱ 실시간 (12/7 07:40 기준)\n• VIX 🔺 +1.00%"
+    assert any("시점 섞임" in f and "VIX" in f for f in validate.check_block_basis(bad, snap))
+    assert validate.check_block_basis(ok, snap) == []
