@@ -1,0 +1,10 @@
+[Unit]
+Description=Kyungbun auto deploy from GitHub main (separate from the bot)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=__APP_DIR__
+ExecStart=__APP_DIR__/.venv/bin/python __APP_DIR__/deploy/autodeploy.py
+TimeoutStartSec=20min

@@ -4,7 +4,7 @@
 #   sudo bash deploy/harden_server.sh user  kbadmin                  # ① 관리용 계정 만들기(sudo), root 키 복사
 #   sudo bash deploy/harden_server.sh addkey kbadmin 'ssh-ed25519 AAAA… 휴대폰'   # 휴대폰 등 공개키 추가
 #   (새 창에서  ssh kbadmin@서버IP  로 키 접속되는지 확인한 뒤에만 ↓)
-#   sudo bash deploy/harden_server.sh apply kbadmin                  # ② 비번 로그인·root 로그인 끄기 + fail2ban + 자동 업데이트
+#   sudo bash deploy/harden_server.sh apply kbadmin                  # ② 비번 로그인·root 로그인 끄기 + fail2ban
 #   sudo bash deploy/harden_server.sh rollback                       # 문제 생기면 SSH 설정만 원래대로
 set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -60,12 +60,6 @@ bantime  = 1h
 JAIL
   systemctl enable -q --now fail2ban; systemctl restart fail2ban; sleep 2
   fail2ban-client status sshd | sed -n 1,6p
-  echo "▶ GitHub 자동 업데이트(5분마다)"
-  for u in kyungbun-update.service kyungbun-update.timer; do
-    sed "s|__APP_DIR__|$APP_DIR|g" "$APP_DIR/deploy/$u" > "/etc/systemd/system/$u"
-  done
-  systemctl daemon-reload; systemctl enable -q --now kyungbun-update.timer
-  systemctl list-timers kyungbun-update.timer --no-pager | sed -n 1,2p
   cat <<MSG
 
 ✅ 적용 완료. 지금 창은 닫지 말고, 새 창에서 확인하세요:

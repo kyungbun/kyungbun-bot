@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timedelta, time as dtime
+import re
+import subprocess
+from datetime import date, datetime, timedelta, time as dtime
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Update
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
@@ -12,7 +14,7 @@ from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler,
 
 from . import alerts, events, validate
 from .collect import build_snapshot, save_snapshot
-from .config import ASSETS_DIR, KIND_LABEL, KINDS, Settings
+from .config import ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, ROOT, Settings
 from .market_calendar import is_trading_day
 from .mood import MOODS, pick_mood
 from .review import CANCELLED, EXPIRED, PENDING, PUBLISHED, Draft, DraftStore
@@ -29,7 +31,9 @@ HELP = """🐱 경분이 비서 사용법
 /run midday   — 오전장 브리핑(12:30) 지금 만들기
 /run closing  — 마감시황 지금 만들기
 /run weekly   — 일요일 주간 브리핑(금요일 미국장 + 다음 주 일정) 지금 만들기
-/status       — 오늘 일정과 검수 대기 초안
+/status       — 봇 상태, 현재 커밋·마지막 배포, 오늘 일정, 검수 대기 초안
+/deploy       — GitHub 최신 코드 지금 배포 (원래는 2분마다 자동)
+/regen [날짜] — 그날 브리핑을 새 코드로 다시 만들어 비교 보고서 받기 (날짜 생략 시 오늘, 예: /regen 2026-12-07)
 /pause        — 자동 일정 잠시 멈춤 (휴가 등)
 /resume       — 자동 일정 다시 시작
 /id           — 내 텔레그램 ID 확인
@@ -46,17 +50,60 @@ HELP = """🐱 경분이 비서 사용법
   예) !삼성전자 내용은 빼줘"""
 
 
+def parse_day(arg: str, today: date) -> date | None:
+    """'' → 오늘, '2026-12-07' 또는 '12-07' / '12/7' → 그 날짜."""
+    arg = (arg or "").strip()
+    if not arg or arg in ("오늘", "today"):
+        return today
+    m = re.fullmatch(r"(?:(\d{4})[-/.])?(\d{1,2})[-/.](\d{1,2})", arg)
+    if not m:
+        return None
+    try:
+        return date(int(m[1] or today.year), int(m[2]), int(m[3]))
+    except ValueError:
+        return None
+
+
+def deploy_info() -> dict:
+    """현재 커밋, 마지막 배포 기록(data/deploy_state.json), 자동 배포 타이머 상태. 정해진 명령만 실행."""
+    def run(*args):
+        try:
+            r = subprocess.run(list(args), cwd=ROOT, capture_output=True, text=True, timeout=10)
+            return r.stdout.strip()
+        except Exception:  # noqa: BLE001
+            return ""
+    try:
+        st = json.loads((DATA_DIR / "deploy_state.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        st = {}
+    timer = run("systemctl", "is-active", "kyungbun-deploy.timer")
+    return {"commit": run("git", "log", "-1", "--format=%h %s (%cd)", "--date=format:%m/%d %H:%M") or "알 수 없음",
+            "last_deploy": (st.get("last_deploy") or "기록 없음")[:16].replace("T", " "),
+            "last_result": st.get("last_result") or "-",
+            "timer": "켜짐" if timer == "active" else f"꺼짐({timer or '미설치'})"}
+
+
 class BriefingBot:
     def __init__(self, settings: Settings):
         self.s = settings
         self.store = DraftStore()
         self.writer = make_writer(settings)
         self.paused = False
+        self.started_at = datetime.now(settings.tz)
+        self._regen_lock = asyncio.Lock()
 
     # ---------- 공통 ----------
     def _is_admin(self, update: Update) -> bool:
-        user = update.effective_user
-        return bool(user and self.s.admin_chat_id and user.id == self.s.admin_chat_id)
+        """관리자(ADMIN_CHAT_ID)가 자기 1:1 대화에서 보낸 것만 허용. 나머지는 무시하고 로그만 남김."""
+        user, chat = update.effective_user, getattr(update, "effective_chat", None)
+        ok = bool(user and self.s.admin_chat_id and user.id == self.s.admin_chat_id
+                  and (chat is None or chat.id == self.s.admin_chat_id))
+        if not ok:
+            text = getattr(getattr(update, "message", None), "text", None) or getattr(
+                getattr(update, "callback_query", None), "data", "")
+            log.warning("관리자 아닌 요청 무시: user=%s chat=%s %r", getattr(user, "id", None),
+                        getattr(chat, "id", None), str(text)[:40])
+        return ok
 
     def _now(self) -> datetime:
         return datetime.now(self.s.tz)
@@ -203,6 +250,10 @@ class BriefingBot:
             await q.answer("권한이 없습니다.")
             return
         action, _, draft_id = (q.data or "").partition(":")
+        if action == "regen":
+            await q.answer()
+            await self._regen(context.bot, draft_id)
+            return
         d = self.store.get(draft_id)
         if d and d.test and action in ("ok", "test"):
             await q.answer("테스트 모드 초안은 채널로 보낼 수 없습니다. 정해진 시간에 다시 만들어 주세요.", show_alert=True)
@@ -296,18 +347,17 @@ class BriefingBot:
                 f"서버의 .env 파일에 ADMIN_CHAT_ID={uid} 를 적고 봇을 재시작하세요.")
             return
         if not self._is_admin(update):
-            await update.message.reply_text("경분이네 브리핑 채널에서 만나요! 🐱")
             return
         await update.message.reply_text(HELP)
 
     async def cmd_id(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        # 처음 설정할 때(ADMIN_CHAT_ID 비어 있음)만 누구에게나 알려주고, 그 뒤로는 관리자에게만
+        if self.s.admin_chat_id and not self._is_admin(update):
+            return
         await update.message.reply_text(f"텔레그램 ID: {update.effective_user.id}")
 
     async def cmd_run(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not self._is_admin(update):
-            await update.message.reply_text(
-                f"관리자만 쓸 수 있는 명령이다옹. 내 ID {update.effective_user.id} 가 "
-                f"서버 .env 의 ADMIN_CHAT_ID 와 같은지 확인해주세요.")
             return
         kind = (context.args or [""])[0]
         if kind not in KINDS:
@@ -325,7 +375,12 @@ class BriefingBot:
             return
         now = self._now()
         open_today = is_trading_day(now.date(), self.s.extra_holidays)
+        dep = deploy_info()
         lines = [f"📋 경분이 상태 ({now:%m/%d %H:%M})",
+                 f"• 봇: 실행 중 ({self.started_at:%m/%d %H:%M} 시작)",
+                 f"• 현재 코드: {dep['commit']}",
+                 f"• 마지막 배포: {dep['last_deploy']} / 최근 결과: {dep['last_result']}",
+                 f"• 자동 배포(2분마다): {dep['timer']}",
                  f"• 자동 일정: {'⏸ 멈춤' if self.paused else '▶️ 작동 중'}",
                  f"• 오늘은 {'개장일' if open_today else '휴장일 (자동 브리핑 없음)'}",
                  f"• AI 작성: {'Claude ' + self.s.claude_model if self.s.anthropic_api_key else '❌ 키 없음 (숫자만 초안)'}",
@@ -337,6 +392,45 @@ class BriefingBot:
         pend = self.store.pending()
         lines += ["", f"📝 검수 대기: {len(pend)}건"] + [f"• #{d.id} {KIND_LABEL[d.kind]}" for d in pend]
         await update.message.reply_text("\n".join(lines))
+
+    async def cmd_regen(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_admin(update):
+            return
+        arg = (context.args or [""])[0]
+        await self._regen(context.bot, arg)
+
+    async def _regen(self, bot, arg: str):
+        day = parse_day(arg, self._now().date())
+        if not day:
+            await self._tell_admin(bot, "사용법: /regen 또는 /regen 2026-12-07 (날짜 생략 시 오늘)")
+            return
+        if self._regen_lock.locked():
+            await self._tell_admin(bot, "이미 regen 중입니다. 끝나면 다시 시도해주세요.")
+            return
+        async with self._regen_lock:
+            await self._tell_admin(bot, f"🔁 {day.isoformat()} 브리핑 재생성 중… (몇 분 걸림, 끝나면 보고서 파일을 보냅니다)")
+            try:
+                from . import regen
+                results = await asyncio.to_thread(regen.run, self.s, day, self.writer, True, True, log.info)
+                if not results:
+                    await self._tell_admin(bot, f"{day.isoformat()} 에 저장된 초안·데이터가 없어 비교할 것이 없습니다.")
+            except Exception as e:  # noqa: BLE001
+                log.exception("regen failed")
+                await self._tell_admin(bot, f"🚨 regen 실패: {type(e).__name__}: {str(e)[:300]}")
+
+    async def cmd_deploy(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """정해진 배포 서비스만 시작합니다 (임의 명령 실행 없음). 배포는 봇과 별도 서비스라 재시작돼도 끊기지 않음."""
+        if not self._is_admin(update):
+            return
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        (DATA_DIR / "deploy_request").touch()
+        try:
+            await asyncio.to_thread(subprocess.run, ["systemctl", "start", "--no-block", "kyungbun-deploy.service"],
+                                    check=True, capture_output=True, timeout=30)
+            await update.message.reply_text("🚀 배포 확인을 시작했습니다. 결과는 곧 알림으로 옵니다 (새 코드면 봇이 잠깐 재시작됩니다).")
+        except Exception as e:  # noqa: BLE001
+            await update.message.reply_text(f"🚨 배포 서비스를 시작하지 못했습니다: {type(e).__name__}. "
+                                            "서버에서 install_autodeploy.sh 를 실행했는지 확인해주세요.")
 
     async def cmd_pause(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if self._is_admin(update):
@@ -419,6 +513,8 @@ class BriefingBot:
         app.add_handler(CommandHandler("id", self.cmd_id))
         app.add_handler(CommandHandler("run", self.cmd_run))
         app.add_handler(CommandHandler("status", self.cmd_status))
+        app.add_handler(CommandHandler("regen", self.cmd_regen))
+        app.add_handler(CommandHandler("deploy", self.cmd_deploy))
         app.add_handler(CommandHandler("pause", self.cmd_pause))
         app.add_handler(CommandHandler("resume", self.cmd_resume))
         app.add_handler(CommandHandler("event", self.cmd_event))

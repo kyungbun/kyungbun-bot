@@ -195,3 +195,57 @@ def test_run_outside_window_is_test_mode(setup):
     asyncio.run(b.on_button(update_for(ADMIN, callback_query=q), SimpleNamespace(bot=fbot)))
     assert "테스트 모드" in alerts[0] and not [m for m in fbot.sent if m.chat_id == CHANNEL]
     assert b.in_window("morning", IN_WINDOW) and not b.in_window("morning", datetime(2026, 12, 6, 7, 50, tzinfo=ZoneInfo("Asia/Seoul")))
+
+
+def test_parse_day():
+    from datetime import date
+    t = date(2026, 12, 8)
+    assert botmod.parse_day("", t) == t and botmod.parse_day("2026-12-07", t) == date(2026, 12, 7)
+    assert botmod.parse_day("12/7", t) == date(2026, 12, 7) and botmod.parse_day("rm -rf", t) is None
+
+
+def test_non_admin_commands_ignored(setup, monkeypatch):
+    b, fbot, jq = setup
+    replies = []
+
+    async def reply(t, **k):
+        replies.append(t)
+    calls = []
+    monkeypatch.setattr(botmod.subprocess, "run", lambda *a, **k: calls.append(a))
+    for uid, chat in ((999, 999), (ADMIN, -100123)):          # 남, 그리고 관리자라도 단체방이면 무시
+        upd = SimpleNamespace(effective_user=SimpleNamespace(id=uid), effective_chat=SimpleNamespace(id=chat),
+                              message=SimpleNamespace(text="/deploy", reply_text=reply))
+        for cmd in (b.cmd_deploy, b.cmd_regen, b.cmd_status, b.cmd_run, b.cmd_start):
+            asyncio.run(cmd(upd, SimpleNamespace(bot=fbot, args=[], job_queue=jq)))
+    assert replies == [] and calls == [] and fbot.sent == []
+
+
+def test_deploy_command_starts_service_only(setup, monkeypatch, tmp_path):
+    b, fbot, jq = setup
+    monkeypatch.setattr(botmod, "DATA_DIR", tmp_path)
+    calls, replies = [], []
+    monkeypatch.setattr(botmod.subprocess, "run", lambda args, **k: calls.append(args))
+
+    async def reply(t, **k):
+        replies.append(t)
+    upd = SimpleNamespace(effective_user=SimpleNamespace(id=ADMIN), effective_chat=SimpleNamespace(id=ADMIN),
+                          message=SimpleNamespace(text="/deploy", reply_text=reply))
+    asyncio.run(b.cmd_deploy(upd, SimpleNamespace(bot=fbot, args=["; rm -rf /"])))
+    assert calls == [["systemctl", "start", "--no-block", "kyungbun-deploy.service"]]   # 인자는 무시, 정해진 명령만
+    assert (tmp_path / "deploy_request").exists() and "배포 확인" in replies[0]
+
+
+def test_regen_button(setup, monkeypatch):
+    b, fbot, jq = setup
+    from kyungbun import regen
+    got = []
+    monkeypatch.setattr(regen, "run", lambda s, day, w, dm, refetch, say: got.append((day, dm)) or [{"kind": "x"}])
+
+    async def answer(*a, **k):
+        return None
+    q = SimpleNamespace(data="regen:2026-12-07", answer=answer)
+    upd = SimpleNamespace(effective_user=SimpleNamespace(id=ADMIN), effective_chat=SimpleNamespace(id=ADMIN),
+                          callback_query=q)
+    asyncio.run(b.on_button(upd, SimpleNamespace(bot=fbot)))
+    from datetime import date
+    assert got == [(date(2026, 12, 7), True)] and "재생성 중" in fbot.sent[0].text

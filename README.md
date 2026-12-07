@@ -143,6 +143,16 @@ sudo systemctl status kyungbun
 
 ---
 
+### 9. 자동 배포 켜기 (한 번만)
+```bash
+cd ~/kyungbun-bot && git pull && sudo bash deploy/install_autodeploy.sh
+```
+- 2분마다 GitHub main 을 확인해 새 커밋이 있으면: 임시 폴더에서 문법·import 검사 → 통과하면 반영하고 봇 재시작
+- 검사에 실패하거나 재시작 후 봇이 안 켜지면 이전 버전 유지(되돌림)
+- 결과는 관리자에게만 텔레그램으로: "✅ 배포 완료 (커밋 메시지)" + [regen 오늘] 버튼
+- 텔레그램 명령: `/deploy` 지금 배포, `/regen [날짜]` 재생성 비교, `/status` 현재 커밋·마지막 배포·봇 상태
+- 배포 기록: `journalctl -u kyungbun-deploy -n 50 --no-pager`
+
 ## 비용 참고
 
 - 기본 모델: Claude Sonnet 5.5 (effort medium). 하루 3~4회 브리핑 기준 월 1~2달러 수준 (재작성·AI 수정을 많이 하면 늘어남)
