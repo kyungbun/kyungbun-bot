@@ -35,12 +35,22 @@ def update(day: date, folder: Path | None = None, **values) -> dict:
     return data
 
 
-def prev_close_from_indexes(rows: list[dict]) -> dict[str, float]:
-    """지금가 - 등락폭 = 전일 종가."""
+def prev_close_from_indexes(rows: list[dict], today: date | None = None) -> dict[str, float]:
+    """오늘의 '전일 종가'.
+
+    - 시세가 오늘 거래된 값이면: 지금가 - 등락폭
+    - 아직 오늘 장이 안 열려 시세가 지난 거래일 값이면(아침 07:45): 그 값 자체가 전일 종가
+    """
     out = {}
     for r in rows:
-        if r.get("price") is not None and r.get("change") is not None:
-            out[r.get("code") or r["symbol"]] = round(r["price"] - r["change"], 2)
+        if r.get("price") is None:
+            continue
+        traded = str(r.get("traded_at") or "")[:10]
+        key = r.get("code") or r["symbol"]
+        if today and traded and traded < today.isoformat():
+            out[key] = r["price"]
+        elif r.get("change") is not None:
+            out[key] = round(r["price"] - r["change"], 2)
     return out
 
 

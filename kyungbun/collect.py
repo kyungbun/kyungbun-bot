@@ -50,7 +50,7 @@ def _same_prev_close(day: date, rows: list[dict]) -> list[str]:
     prev = state.load(day).get("prev_close") or {}
     missing = [r for r in rows if (r.get("code") or r.get("symbol")) not in prev]
     if missing:   # 아침 기록이 없는 항목은 지금 값으로 기준을 만들어 저장
-        prev.update(state.prev_close_from_indexes(missing))
+        prev.update(state.prev_close_from_indexes(missing, day))
         state.update(day, prev_close=prev)
     return state.apply_prev_close([r for r in rows if r not in missing], prev)
 
@@ -167,7 +167,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
                          "last_week": f"{snap['kr_previous_session']['date']} 종가 기준, 1주 전 대비"}
         snap["kr_previous_close"] = _kr_indexes(errors)
         # 아침에 본 '전일 종가'를 하루 기준으로 저장 (이후 브리핑이 같은 기준으로 등락 계산)
-        prev = {r["code"]: r["price"] for r in snap["kr_previous_close"] if r.get("price") is not None}
+        prev = state.prev_close_from_indexes(snap["kr_previous_close"], today)
         # 원/달러: 아침 시점 야후의 전일 종가를 하루 기준으로
         prev.update({r["symbol"]: r["prev_close"] for r in rows if r["symbol"] == yahoo.FX_SYMBOL[0] and r.get("prev_close")})
         if prev:
@@ -176,7 +176,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["week_start"] = today.weekday() == 0 or (today - kr_day).days >= 3
         if snap["week_start"]:
             live = {r["symbol"]: r["price"] for r in rows if r.get("price") is not None}
-            wk, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS, live=live, today=today)
+            wk, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS, live=live, today=today, until=today - timedelta(days=1))
             errors += errs
             snap["last_week"] = wk
             snap["this_week_events"] = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()))

@@ -57,9 +57,14 @@ def check_numbers(text: str, snap: dict) -> list[str]:
     for line in text.splitlines():
         hits, rest = [], line
         for n in names:            # 긴 이름부터 ('나스닥 선물'이 '나스닥'보다 먼저)
-            if n and n in rest:
+            # 앞은 단어 경계, 한 글자 이름('금')은 뒤도 경계 ('금리', '금요일'과 구분)
+            if len(n) == 1:   # '(금)' 요일 표기, '금리'와 구분: 앞뒤가 띄어쓰기·글머리표일 때만
+                pat = rf"(?:^|(?<=[\s•·])){re.escape(n)}(?=\s|$)"
+            else:
+                pat = rf"(?<![가-힣A-Za-z]){re.escape(n)}"
+            if n and re.search(pat, rest):
                 hits.append(n)
-                rest = rest.replace(n, " ")
+                rest = re.sub(pat, " ", rest)
         if not hits:
             continue
         rows = [r for n in hits for r in by_name[n]]

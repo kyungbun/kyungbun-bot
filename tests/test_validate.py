@@ -32,3 +32,10 @@ def test_dates_and_cleanliness():
 def test_old_news_flagged():
     snap = {**SNAP, "news": [{"title": "옛날 기사", "published_ts": SNAP["as_of_ts"] - 50 * 3600}]}
     assert validate.check_news_age(snap) and validate.check_news_age(SNAP) == []
+
+
+def test_short_name_not_confused():
+    snap = {"global_markets": [{"symbol": "GC=F", "name": "금", "price": 3796.8, "change_pct": 0.36}]}
+    text = "• 12/11(금) 코스트코 실적 (예상 EPS $4.88)\n• 미국 FOMC 금리 결정 (예상 4.25%)\n• 금 3,796.80 🔺+0.36%"
+    assert validate.check_numbers(text, snap) == []
+    assert validate.check_numbers("• 금 3,700.00 🔺+0.36%", snap)

@@ -55,3 +55,10 @@ def test_one_line_info_section_kept():
     from kyungbun import writer
     out = writer.finalize("🔔 제목\n\n🏛 코스피 기타법인 등 8,923억 순매수(추정)\n\n📅 오늘 일정 (12/7 기준)\n\n끝 인사입니다.")
     assert "8,923억" in out and "오늘 일정" not in out
+
+
+def test_prev_close_before_and_after_open():
+    rows = [{"code": "KOSPI", "price": 5241.55, "change": -276.4, "traded_at": "2026-12-04T15:30:00+09:00"}]
+    assert state.prev_close_from_indexes(rows, date(2026, 12, 7)) == {"KOSPI": 5241.55}     # 아침: 금요일 종가 그대로
+    rows = [{"code": "KOSPI", "price": 5223.94, "change": -17.61, "traded_at": "2026-12-07T16:44:23+09:00"}]
+    assert state.prev_close_from_indexes(rows, date(2026, 12, 7)) == {"KOSPI": 5241.55}     # 장중·장후: 지금가-등락폭

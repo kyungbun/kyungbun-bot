@@ -3,6 +3,7 @@
   python -m kyungbun check                     키 설정·데이터 출처 점검
   python -m kyungbun preview morning           실제 데이터로 초안만 만들어 화면에 출력 (발송 안 함)
   python -m kyungbun preview closing --offline 인터넷 없이 예시 데이터로 출력 (AI 키 있으면 AI 사용)
+  python -m kyungbun regen 2026-12-07          그날 4개 브리핑을 새 코드로 다시 만들어 수정 전/후 비교 (관리자 DM)
 """
 from __future__ import annotations
 
@@ -119,6 +120,11 @@ def main(argv=None):
     pv.add_argument("kind", choices=KINDS)
     pv.add_argument("--offline", action="store_true", help="예시 데이터 사용")
     pv.add_argument("--no-ai", action="store_true", help="AI 없이 숫자만")
+    rg = sub.add_parser("regen", help="그날 브리핑 4개를 새 코드로 다시 만들어 수정 전/후 비교")
+    rg.add_argument("day", type=date.fromisoformat, help="예: 2026-12-07")
+    rg.add_argument("--no-ai", action="store_true", help="AI 없이 숫자만 (비용 없음)")
+    rg.add_argument("--no-dm", action="store_true", help="관리자 DM 없이 화면에만")
+    rg.add_argument("--no-refetch", action="store_true", help="일정·주간 성적표를 다시 받지 않음")
     args = p.parse_args(argv)
 
     if args.cmd == "setkey":
@@ -137,6 +143,11 @@ def main(argv=None):
         sys.exit(cmd_check(settings))
     elif args.cmd == "preview":
         cmd_preview(settings, args.kind, args.offline, args.no_ai)
+    elif args.cmd == "regen":
+        from .regen import run as regen_run
+        from .writer import TemplateWriter, make_writer
+        regen_run(settings, args.day, TemplateWriter() if args.no_ai else make_writer(settings),
+                  dm=not args.no_dm, refetch=not args.no_refetch)
 
 
 if __name__ == "__main__":

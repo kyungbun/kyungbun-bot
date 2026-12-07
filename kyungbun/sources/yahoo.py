@@ -90,14 +90,14 @@ def _daily(result: dict, tz) -> list[tuple]:
     return [(datetime.fromtimestamp(t, tz).date(), c) for t, c in zip(ts, closes) if c is not None]
 
 
-def parse_weekly(data: dict, days: int = 7, price: float | None = None, today=None) -> dict:
+def parse_weekly(data: dict, days: int = 7, price: float | None = None, today=None, until=None) -> dict:
     """일봉 '날짜' 기준 1주 등락률: 마지막 종가(또는 price)와, 그 날짜 7일 전(없으면 그 직전 거래일) 종가 비교.
 
     봉 개수로 세면 휴장일·빈 값(None) 때문에 기간이 틀어지므로 날짜로 찾습니다.
     """
     result = data["chart"]["result"][0]
     tz = ZoneInfo(result.get("meta", {}).get("exchangeTimezoneName") or "UTC")
-    daily = _daily(result, tz)
+    daily = [(d, c) for d, c in _daily(result, tz) if until is None or d <= until]   # until: 과거 시점 재현용
     if not daily:
         raise ValueError("주간 비교에 필요한 일봉이 없습니다")
     last_date, last = daily[-1]
@@ -113,7 +113,7 @@ def parse_weekly(data: dict, days: int = 7, price: float | None = None, today=No
 
 
 def weekly(symbols: list[tuple[str, str]], live: dict[str, float] | None = None,
-           today=None) -> tuple[list[dict], list[str]]:
+           today=None, until=None) -> tuple[list[dict], list[str]]:
     """live: 같은 메시지에서 이미 받은 시세 {심볼: 가격}. 주말에도 움직이는 종목은 이 값을 그대로 써서
     한 메시지 안에서 같은 종목 숫자가 두 가지로 나오지 않게 합니다."""
     rows, errors = [], []
@@ -121,7 +121,7 @@ def weekly(symbols: list[tuple[str, str]], live: dict[str, float] | None = None,
         try:
             data = get_json(URL.format(symbol=sym), params={"range": "1mo", "interval": "1d"})
             p = (live or {}).get(sym) if sym in ALWAYS_OPEN else None
-            r = parse_weekly(data, 7, price=p, today=today if p is not None else None)
+            r = parse_weekly(data, 7, price=p, today=today if p is not None else None, until=until)
             r["basis"] = "실시간, 7일 전 대비" if p is not None else "종가, 1주 전 대비"
             rows.append({"symbol": sym, "name": name, **r})
         except Exception as e:  # noqa: BLE001
