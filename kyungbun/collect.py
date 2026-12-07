@@ -55,6 +55,29 @@ def _fix_preopen(rows: list[dict], today: date, errors) -> list[dict]:
     return out
 
 
+def since_morning(day: date, snap: dict, settings: Settings) -> dict | None:
+    """12:30 '아침 이후 달라진 점': 오늘 아침 브리핑 스냅샷의 값과 지금 값, 아침에 이미 다룬 주제(반복 금지용)."""
+    from . import regen      # 순환 import 방지
+    sp = regen.find_snapshot(day, "morning", None, settings=settings)
+    if not sp:
+        return None
+    try:
+        m = json.loads(sp.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    out: dict = {"morning_as_of": m.get("as_of", "")}
+    fx_m = next((r for r in m.get("global_markets") or [] if r.get("symbol") == yahoo.FX_SYMBOL[0]), None)
+    fx_n = next((r for r in snap.get("fx") or [] if r.get("symbol") == yahoo.FX_SYMBOL[0]), None)
+    if fx_m and fx_n and fx_m.get("price") and fx_n.get("price") is not None:
+        diff = fx_n["price"] - fx_m["price"]
+        out["fx"] = {"morning": round(fx_m["price"], 2), "now": round(fx_n["price"], 2), "change": round(diff, 2),
+                     "text": f"원/달러 아침 {fx_m['price']:,.2f} → 지금 {fx_n['price']:,.2f} ({diff:+,.2f}원)"}
+    us = [f"{r.get('name')} {r.get('change_pct'):+.2f}%" for r in m.get("global_markets") or []
+          if r.get("basis") == "미국 종가" and r.get("change_pct") is not None][:4]
+    out["morning_topics"] = ([f"미국장: {', '.join(us)}"] if us else []) + [n.get("title", "") for n in (m.get("news") or [])[:6]]
+    return out
+
+
 def _flows(errors):
     out = {}
     for code in KR_INDEXES:
@@ -422,10 +445,13 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=3 if kind == "early" else 5)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
-        views = _experts(settings, kind, errors, now, max_age_hours=6)
+        # 10:00 속보는 전문가 시각을 쓰지 않음 (역할 분리) → 수집도 하지 않음
+        views = _experts(settings, kind, errors, now, max_age_hours=6) if kind == "midday" else []
         kospi = next((r.get("change_pct") for r in snap["kr_indexes"] if r.get("code") == "KOSPI"), None)
         snap["expert_views"] = views
         snap["review_notes"] = freshness.direction_warnings(views, kospi)
+        if kind == "midday":
+            snap["since_morning"] = since_morning(now.date(), snap, settings)
     elif kind == "closing":
         snap["basis"] = {"kr_close": f"{now.month}/{now.day} 종가 기준", "live": _hm(now)}
         snap["kr_indexes"] = _kr_indexes(errors)

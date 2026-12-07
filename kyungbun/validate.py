@@ -330,12 +330,33 @@ def check_us_intraday(text: str, snap: dict) -> list[str]:
     return fails
 
 
+# 시간대별 역할: 이 시간대에 넣지 않는 섹션 (제목 이모지 → 이름)
+ROLE_BANNED = {
+    "early": {"🎙": "전문가 시각", "🏢": "대형주 흐름", "📅": "일정", "⏳": "일정", "🇺🇸": "미국장 정리"},
+    "midday": {"🇺🇸": "미국장 정리(아침에 다룸)", "📅": "일정", "⏳": "일정", "💱": "환율·원자재 블록(아침에 다룸)"},
+}
+ROLE_MAX_CHARS = {"early": 1300}
+
+
+def check_role(text: str, kind: str | None) -> list[str]:
+    banned = ROLE_BANNED.get(kind or "", {})
+    heads = [l.strip() for l in text.splitlines() if l.strip()]
+    found = {name for emoji, name in banned.items() if any(h.startswith(emoji) for h in heads)}
+    label = {"early": "10:00 속보", "midday": "12:30 오전장 해석"}.get(kind or "", kind)
+    return [f"{label}에 넣지 않는 섹션: {name}" for name in sorted(found)]
+
+
 def warnings(text: str, snap: dict | None) -> list[str]:
     """발송을 막지 않는 경고 (검수 요청에 ⚠️ 로만 표시)."""
     if not snap:
         return []
     from . import repeat
-    return repeat.check(text, snap)
+    out = repeat.check(text, snap)
+    limit = ROLE_MAX_CHARS.get(snap.get("kind", ""))
+    body = len(text.replace("⚠️ 정보 제공 목적이며 투자 권유가 아닙니다.", "").strip()) if limit else 0
+    if limit and body > limit:
+        out.append(f"분량: {body}자 (이 시간대 목표 {limit}자 이내)")
+    return out
 
 
 def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> list[str]:
@@ -345,6 +366,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails = []
     fails += check_numbers(text, snap)
     fails += check_block_basis(text, snap)
+    fails += check_role(text, snap.get("kind"))
     fails += check_us_intraday(text, snap)
     fails += [f"기준가/수급 경고: {w}" for w in snap.get("warnings") or []]      # [2][4]
     fails += check_week_vs_day(snap)
