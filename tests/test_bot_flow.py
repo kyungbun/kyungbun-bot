@@ -347,8 +347,10 @@ def test_replay_old_morning_snapshot_fixes_basis(setup, tmp_path, monkeypatch):
 
 
 def _real_0745_and_night(folder, fri_close_vix=True):
-    """12/7 실제 아침 발송본 값(원/달러 1,316.59, VIX 21.67 = 금요일 종가)이 든 07:45 스냅샷과,
-    같은 폴더에 예전 코드가 밤 /run 으로 저장한 23:23 스냅샷(원/달러 1,312.87, VIX 22.74)."""
+    """07:45 스냅샷과, 같은 폴더에 예전 코드가 밤 /run 으로 저장한 23:23 스냅샷.
+    [실제 값] 07:45: 원/달러 1,316.59 (-0.07%), VIX 21.67 (+17.39%, 금요일 종가) — 12/7 아침 발송본
+              23:23: 원/달러 1,312.87 (-0.40%), VIX 22.74 (+4.94%) — 12/7 23:23 실행
+    [임의 값] S&P500 7,297.07 (-1.47%) 와 각 시세 시각(market_time) — 테스트용으로 정한 값"""
     fri = datetime(2026, 12, 4, 16, 0, tzinfo=ZoneInfo("America/New_York")).timestamp()
     night = datetime(2026, 12, 7, 9, 20, tzinfo=ZoneInfo("America/New_York")).timestamp()
     sun = datetime(2026, 12, 6, 17, 40, tzinfo=ZoneInfo("America/New_York")).timestamp()
@@ -365,7 +367,7 @@ def _real_0745_and_night(folder, fri_close_vix=True):
                 "this_week_events": [], "news": [], "expert_views": [], "errors": []}
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "2026-12-07_0745_morning.json").write_text(json.dumps(
-        snap("2026-12-07 07:45 KST", 1316.59, 0.12, 21.67, 3.29, fri, sun), ensure_ascii=False), encoding="utf-8")
+        snap("2026-12-07 07:45 KST", 1316.59, -0.07, 21.67, 17.39, fri, sun), ensure_ascii=False), encoding="utf-8")
     (folder / "2026-12-07_2323_morning.json").write_text(json.dumps(
         snap("2026-12-07 23:23 KST", 1312.87, -0.40, 22.74, 4.94, night, night), ensure_ascii=False), encoding="utf-8")
 
@@ -405,10 +407,44 @@ def test_replaycheck_side_by_side_without_network(tmp_path, monkeypatch):
     _real_0745_and_night(folder)
     out = replaycheck.report(make_settings(), date(2026, 12, 7), "morning", folder)
     print("\n" + out)
-    assert "▶ 2026-12-07_0745_morning.json" in out and "외부 요청 시도 0건" in out
-    fx = next(l for l in out.splitlines() if l.startswith("원/달러"))
-    assert fx.count("1,316.59") == 2 and "≠" not in fx and "✅" in fx
+    assert "▶ 2026-12-07_0745_morning.json" in out and "외부 요청 시도: 0건" in out
+    fx = next(l for l in out.splitlines() if l.startswith("• 원/달러"))
+    assert fx == "• 원/달러 환율: 1,316.59 (-0.07%) → 1,316.59 (-0.07%) | ✅ 표시"
+    vix = next(l for l in out.splitlines() if l.startswith("• VIX"))
+    assert vix == "• VIX(공포지수): 21.67 (+17.39%) → 21.67 (+17.39%) | ✅ 표시"
+    assert "✅ 원본과 재현 값이 모두 같음" in out
     assert "1,312.87" not in out.split("재현 초안")[1]
+
+
+def test_replaycheck_command_admin_only(setup, tmp_path):
+    b, fbot, jq = setup
+    folder = tmp_path / "data" / "snapshots"
+    _real_0745_and_night(folder)
+    b.snap_dir = folder
+    ctx = SimpleNamespace(bot=fbot, args=["2026-12-07"], job_queue=jq)
+    asyncio.run(b.cmd_replaycheck(update_for(999), ctx))                 # 관리자 아님 → 무시
+    assert fbot.sent == []
+    asyncio.run(b.cmd_replaycheck(update_for(ADMIN), ctx))
+    texts = [m.text for m in fbot.sent]
+    assert all(m.chat_id == ADMIN for m in fbot.sent)
+    assert texts[0].startswith("🔎 재현 검증: 12/7 아침 브리핑") and "▶ 2026-12-07_0745_morning.json" in texts[0]
+    assert "• 원/달러 환율: 1,316.59 (-0.07%) → 1,316.59 (-0.07%) | ✅ 표시" in texts[0]
+    assert texts[1].startswith("📄 재현 초안") and "🧪 스냅샷 재현: 12/7 07:45 데이터" in texts[1]
+    assert b.store.pending() == []                                      # 초안 만들지 않음, 발송 없음
+
+
+def test_replaycheck_command_no_snapshot_and_bad_args(setup, tmp_path):
+    b, fbot, jq = setup
+    b.snap_dir = tmp_path / "none"
+    asyncio.run(b.cmd_replaycheck(update_for(ADMIN), SimpleNamespace(bot=fbot, args=["12/5"])))
+    assert "스냅샷 없음" in fbot.sent[-1].text
+    asyncio.run(b.cmd_replaycheck(update_for(ADMIN), SimpleNamespace(bot=fbot, args=["어제", "x"])))
+    assert fbot.sent[-1].text.startswith("사용법: /replaycheck")
+
+
+def test_chunks_split_long_text():
+    parts = botmod._chunks("\n".join(f"줄 {i} " + "가" * 80 for i in range(200)))
+    assert len(parts) > 1 and all(len(p) <= 3900 for p in parts)
 
 
 def _us_rows(ts):

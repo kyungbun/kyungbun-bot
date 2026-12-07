@@ -15,6 +15,7 @@ from datetime import date
 from pathlib import Path
 
 from . import regen
+from .config import KIND_LABEL
 from .mood import pick_mood
 from .writer import TemplateWriter
 
@@ -58,43 +59,51 @@ def _rows(snap: dict) -> dict[str, dict]:
     return out
 
 
-def report(settings, day: date, kind: str = "morning", folder: Path | None = None) -> str:
+def build(settings, day: date, kind: str = "morning", folder: Path | None = None) -> dict:
+    """{'summary': 후보·선택·외부 요청·항목별 비교, 'draft': 재현 초안(숫자만 템플릿), 'mismatch': 다른 항목 수}.
+    모든 값은 스냅샷 파일에서 읽은 실제 값입니다(예시·임의 값 없음)."""
     lines = []
     cands = regen.snapshot_candidates(day, kind, folder)
     chosen = regen.find_snapshot(day, kind, None, folder, settings)
     target = settings.briefings[kind].collect.strftime("%H:%M")
-    lines.append(f"[{day} {kind}] 후보 스냅샷 {len(cands)}개 (정규 수집 시각 {target})")
+    lines.append(f"🔎 재현 검증: {day.month}/{day.day} {KIND_LABEL.get(kind, kind)} (정규 수집 시각 {target})")
+    lines.append(f"후보 스냅샷 {len(cands)}개:")
     for c in cands:
         try:
             as_of = json.loads(c.read_text(encoding="utf-8")).get("as_of", "?")
         except Exception:  # noqa: BLE001
             as_of = "읽기 실패"
-        lines.append(f"  {'▶' if c == chosen else ' '} {c.name}  (as_of {as_of})")
+        lines.append(f"{'▶' if c == chosen else '·'} {c.name} (as_of {as_of})")
     if not chosen:
-        lines.append("  스냅샷 없음")
-        return "\n".join(lines)
+        lines.append("스냅샷 없음")
+        return {"summary": "\n".join(lines), "draft": "", "mismatch": 0, "found": False}
     raw = json.loads(chosen.read_text(encoding="utf-8"))
     with no_network() as tried:
         got = regen.replay(settings, day, kind, folder)
         snap = got[0]
         text = TemplateWriter().write(snap, pick_mood(snap, settings.mood_threshold_pct))
-    lines.append(f"재현에 쓴 파일: {got[1].name} / 재현 중 외부 요청 시도 {len(tried)}건"
-                 + ("" if not tried else " ⚠️ " + ", ".join(tried[:3])))
+    lines.append(f"재현에 쓴 파일: {got[1].name}")
+    lines.append(f"재현 중 외부 요청 시도: {len(tried)}건" + (" ⚠️ " + ", ".join(tried[:3]) if tried else " (스냅샷 값만 사용)"))
     lines.append("")
-    lines.append(f"{'항목':<22}{'스냅샷 원본':>24}{'재현 데이터':>24}  초안 표시")
+    lines.append("항목: 스냅샷 원본 → 재현 데이터 | 초안 표시")
     a, b = _rows(raw), _rows(snap)
-    for key in a:
-        ra, rb = a[key], b.get(key, {})
+    mismatch = 0
+    for key, ra in a.items():
+        rb = b.get(key, {})
         va, vb = ra.get("price"), rb.get("price")
-        same = "" if va == vb else "  ≠ 다름"
-        shown = "✅" if va is not None and _fmt(va) in text else "—"
-        name = (ra.get("name") or key)[:20]
-        lines.append(f"{name:<22}{_fmt(va) + _pct(ra.get('change_pct')):>24}{_fmt(vb) + _pct(rb.get('change_pct')):>24}"
-                     f"  {shown}{same}")
+        diff = va != vb or ra.get("change_pct") != rb.get("change_pct")
+        mismatch += diff
+        shown = "✅ 표시" if va is not None and _fmt(va) in text else "— 미표시"
+        lines.append(f"• {ra.get('name') or key}: {_fmt(va)}{_pct(ra.get('change_pct'))} → "
+                     f"{_fmt(vb)}{_pct(rb.get('change_pct'))} | {shown}{' ⚠️ 다름' if diff else ''}")
     lines.append("")
-    lines.append("재현 초안 (숫자만 템플릿, AI 미사용):")
-    lines.append(f"{regen_label(snap)}\n{text}")
-    return "\n".join(lines)
+    lines.append("결과: " + ("✅ 원본과 재현 값이 모두 같음" if not mismatch else f"⚠️ {mismatch}개 항목이 원본과 다름"))
+    return {"summary": "\n".join(lines), "draft": f"{regen_label(snap)}\n{text}", "mismatch": mismatch, "found": True}
+
+
+def report(settings, day: date, kind: str = "morning", folder: Path | None = None) -> str:
+    r = build(settings, day, kind, folder)
+    return r["summary"] + ("\n\n재현 초안 (숫자만 템플릿, AI 미사용):\n" + r["draft"] if r["draft"] else "")
 
 
 def regen_label(snap: dict) -> str:

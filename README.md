@@ -153,7 +153,7 @@ cd ~/kyungbun-bot && git pull && sudo bash deploy/install_autodeploy.sh
 - 테스트가 하나라도 실패하면 배포하지 않고 지금 버전 유지 + 텔레그램 알림 (실패 개수·테스트 이름 한 줄). pytest 가 없으면 `requirements-dev.txt` 로 자동 설치
 - 검사에 실패하거나 재시작 후 봇이 안 켜지면 이전 버전 유지(되돌림)
 - 결과는 관리자에게만 텔레그램으로: "✅ 배포 완료 (커밋 메시지)" + [regen 오늘] 버튼
-- 텔레그램 명령: `/deploy` 지금 배포, `/regen [날짜]` 재생성 비교, `/status` 현재 커밋·마지막 배포·봇 상태
+- 텔레그램 명령: `/deploy` 지금 배포, `/regen [날짜]` 재생성 비교, `/replaycheck [날짜] [종류]` 스냅샷 원본 값 vs 재현 값 비교(관리자만, AI·외부 요청 없음), `/status` 현재 커밋·마지막 배포·봇 상태
 - 배포 기록: `journalctl -u kyungbun-deploy -n 50 --no-pager`
 
 ## 비용 참고

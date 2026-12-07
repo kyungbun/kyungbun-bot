@@ -34,6 +34,7 @@ HELP = """🐱 경분이 비서 사용법
 /status       — 봇 상태, 현재 커밋·마지막 배포, 오늘 일정, 검수 대기 초안
 /deploy       — GitHub 최신 코드 지금 배포 (원래는 2분마다 자동)
 /regen [날짜] — 그날 브리핑을 새 코드로 다시 만들어 비교 보고서 받기 (날짜 생략 시 오늘, 예: /regen 2026-12-07)
+/replaycheck [날짜] [종류] — 스냅샷 원본 값과 재현 값 나란히 (AI·외부 요청 없음, 기본 아침. 예: /replaycheck 2026-12-07)
 /pause        — 자동 일정 잠시 멈춤 (휴가 등)
 /resume       — 자동 일정 다시 시작
 /id           — 내 텔레그램 ID 확인
@@ -62,6 +63,17 @@ def parse_day(arg: str, today: date) -> date | None:
         return date(int(m[1] or today.year), int(m[2]), int(m[3]))
     except ValueError:
         return None
+
+
+def _chunks(text: str, limit: int = 3900) -> list[str]:
+    """텔레그램 한 메시지 한도(4096자) 안으로 줄 단위로 나눔."""
+    out, cur = [], ""
+    for line in text.splitlines():
+        if cur and len(cur) + len(line) + 1 > limit:
+            out.append(cur)
+            cur = ""
+        cur = f"{cur}\n{line}" if cur else line[:limit]
+    return out + ([cur] if cur else [])
 
 
 def replay_label(snap: dict | None) -> str:
@@ -481,6 +493,31 @@ class BriefingBot:
                 log.exception("regen failed")
                 await self._tell_admin(bot, f"🚨 regen 실패: {type(e).__name__}: {str(e)[:300]}")
 
+    async def cmd_replaycheck(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """관리자만: 그날 스냅샷 원본 값 vs 재현 값 비교표 (AI 호출·외부 요청 없음, 발송 없음)."""
+        if not self._is_admin(update):
+            return
+        args = list(context.args or [])
+        kind = next((a for a in args if a in KIND_LABEL), "morning")
+        rest = [a for a in args if a not in KIND_LABEL]
+        day = parse_day(rest[0] if rest else "", self._now().date())
+        if not day or len(rest) > 1:
+            await self._tell_admin(context.bot, "사용법: /replaycheck [날짜] [종류]  예: /replaycheck 2026-12-07 · "
+                                                "/replaycheck 12/7 closing (날짜 생략 시 오늘, 종류 생략 시 아침)")
+            return
+        from . import replaycheck
+        try:
+            r = await asyncio.to_thread(replaycheck.build, self.s, day, kind, self.snap_dir)
+        except Exception as e:  # noqa: BLE001
+            log.exception("replaycheck failed")
+            await self._tell_admin(context.bot, f"🚨 replaycheck 실패: {type(e).__name__}: {str(e)[:300]}")
+            return
+        for chunk in _chunks(r["summary"]):
+            await self._tell_admin(context.bot, chunk)
+        if r["draft"]:
+            for chunk in _chunks("📄 재현 초안 (숫자만 템플릿, AI 미사용, 발송 안 함)\n\n" + r["draft"]):
+                await self._tell_admin(context.bot, chunk)
+
     async def cmd_deploy(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """정해진 배포 서비스만 시작합니다 (임의 명령 실행 없음). 배포는 봇과 별도 서비스라 재시작돼도 끊기지 않음."""
         if not self._is_admin(update):
@@ -577,6 +614,7 @@ class BriefingBot:
         app.add_handler(CommandHandler("run", self.cmd_run))
         app.add_handler(CommandHandler("status", self.cmd_status))
         app.add_handler(CommandHandler("regen", self.cmd_regen))
+        app.add_handler(CommandHandler("replaycheck", self.cmd_replaycheck))
         app.add_handler(CommandHandler("deploy", self.cmd_deploy))
         app.add_handler(CommandHandler("pause", self.cmd_pause))
         app.add_handler(CommandHandler("resume", self.cmd_resume))
