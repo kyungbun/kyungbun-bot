@@ -47,10 +47,11 @@ def find_drafts(day: date, path: Path | None = None) -> dict[str, dict]:
     return best
 
 
-def find_snapshot(day: date, kind: str, draft: dict | None) -> Path | None:
+def find_snapshot(day: date, kind: str, draft: dict | None, folder: Path | None = None) -> Path | None:
+    """그날 그 시간대 스냅샷 (data/snapshots/ 바로 아래만. 테스트 실행분 data/snapshots/test/ 는 제외)."""
     if draft and draft.get("snapshot_path") and Path(draft["snapshot_path"]).exists():
         return Path(draft["snapshot_path"])
-    found = sorted((DATA_DIR / "snapshots").glob(f"{day.isoformat()}*_{kind}.json"))
+    found = sorted((folder or DATA_DIR / "snapshots").glob(f"{day.isoformat()}*_{kind}.json"))
     return found[-1] if found else None
 
 
@@ -147,6 +148,23 @@ def morning_prev_close(snap: dict, day: date) -> dict:
     prev.update({r["symbol"]: r["prev_close"] for r in snap.get("global_markets") or []
                  if r.get("symbol") == yahoo.FX_SYMBOL[0] and r.get("prev_close")})
     return prev
+
+
+def replay(settings, day: date, kind: str, folder: Path | None = None) -> tuple[dict, Path] | None:
+    """테스트 모드: 그날 그 시간대 스냅샷을 새 코드로 다시 처리 (실시간 데이터 대신). 없으면 None.
+    기사 원문은 다시 열지 않습니다(그때 확인한 결과 그대로) → 같은 입력으로 재현."""
+    sp = find_snapshot(day, kind, None, folder)
+    if not sp:
+        return None
+    old = json.loads(sp.read_text(encoding="utf-8"))
+    prev = None
+    if kind != "morning":
+        mp = find_snapshot(day, "morning", None, folder)
+        if mp:
+            prev = morning_prev_close(json.loads(mp.read_text(encoding="utf-8")), day)
+    snap = upgrade(old, settings, prev, refetch=False)
+    snap["replay_of"] = sp.name
+    return snap, sp
 
 
 def run(settings, day: date, writer, dm: bool = True, refetch: bool = True, say=print) -> list[dict]:

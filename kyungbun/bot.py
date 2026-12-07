@@ -12,7 +12,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOpti
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
-from . import alerts, events, validate
+from . import alerts, events, regen, validate
 from .collect import build_snapshot, save_snapshot
 from .config import ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, ROOT, Settings
 from .market_calendar import is_trading_day
@@ -91,6 +91,7 @@ class BriefingBot:
         self.paused = False
         self.started_at = datetime.now(settings.tz)
         self._regen_lock = asyncio.Lock()
+        self.snap_dir = DATA_DIR / "snapshots"      # 테스트 모드 재현용 원본 스냅샷 위치
 
     # ---------- 공통 ----------
     def _is_admin(self, update: Update) -> bool:
@@ -129,9 +130,11 @@ class BriefingBot:
         if d.test:
             sc = self.s.briefings[d.kind]
             snap = self._load_snapshot(d) or {}
+            src = (f"{snap['replay_of']} 스냅샷 재현" if snap.get("replay_of")
+                   else "실시간 데이터(/run … live)")
             info.append(f"• 🧪 테스트 모드: 정해진 시간대({sc.collect:%H:%M}~{sc.deadline:%H:%M}"
-                        f"{', 일요일' if d.kind == 'weekly' else ', 개장일'}) 밖에서 실행해 채널 발송 버튼을 껐습니다. "
-                        f"날짜·기준 표시는 실제 데이터 시점({snap.get('as_of', '?')}) 기준입니다.")
+                        f"{', 일요일' if d.kind == 'weekly' else ', 개장일'}) 밖 실행 → 채널 발송 버튼을 껐습니다. "
+                        f"데이터: {src}, 시점 {snap.get('as_of', '?')}.")
         info += [
                 f"• 경분이 표정: {MOODS[d.mood]['label']}",
                 f"• 승인 마감: {deadline} (" + ("지나면 자동 발송" if self.s.briefings[d.kind].auto_publish_on_timeout
@@ -170,7 +173,9 @@ class BriefingBot:
         start = (datetime.combine(now.date(), sc.collect, self.s.tz) - timedelta(minutes=15)).time()
         return day_ok and start <= now.time().replace(tzinfo=None) <= sc.deadline
 
-    async def produce(self, kind: str, bot, job_queue, manual: bool = False):
+    async def produce(self, kind: str, bot, job_queue, manual: bool = False, source: str = ""):
+        """source: '' = 시간대 안이면 실시간, 밖이면 오늘 그 시간대 스냅샷 재현 / 'live' = 실시간 강제(테스트)
+        / 'YYYY-MM-DD' = 그날 스냅샷 재현(테스트)."""
         now = self._now()
         if not manual:
             if self.paused:
@@ -182,10 +187,22 @@ class BriefingBot:
             elif not is_trading_day(now.date(), self.s.extra_holidays):
                 log.info("휴장일: skip %s", kind)
                 return
-        await self._tell_admin(bot, f"⏳ {KIND_LABEL[kind]} 데이터 수집·작성 중이다옹… (1~3분)")
-
-        snap = await asyncio.to_thread(build_snapshot, kind, self.s, now)
-        path = await asyncio.to_thread(save_snapshot, snap)
+        test = manual and (source not in ("", "live") or not self.in_window(kind, now))
+        if test and source != "live":
+            day = date.fromisoformat(source) if source else now.date()
+            got = await asyncio.to_thread(regen.replay, self.s, day, kind, self.snap_dir)
+            if not got:
+                await self._tell_admin(
+                    bot, f"📭 {day.month}/{day.day} {KIND_LABEL[kind]} 스냅샷이 없습니다 (data/snapshots/{day.isoformat()}*_{kind}.json).\n"
+                         f"정해진 시간대 밖이라 실시간 데이터로 만들지 않았습니다. "
+                         f"다른 날짜: /run {kind} 12/4 · 지금 데이터로 테스트: /run {kind} live")
+                return
+            snap, src = got
+            await self._tell_admin(bot, f"🧪 테스트 모드: {src.name} 스냅샷({snap.get('as_of', '?')})으로 재현합니다…")
+        else:
+            await self._tell_admin(bot, f"⏳ {KIND_LABEL[kind]} 데이터 수집·작성 중이다옹… (1~3분)")
+            snap = await asyncio.to_thread(build_snapshot, kind, self.s, now)
+        path = await asyncio.to_thread(save_snapshot, snap, test)
         mood = pick_mood(snap, self.s.mood_threshold_pct)
         note = ""
         try:
@@ -199,7 +216,7 @@ class BriefingBot:
         if manual or deadline <= now + timedelta(minutes=5):
             deadline = now + timedelta(minutes=40)
         d = self.store.new(kind, text, mood, now.isoformat(), deadline.isoformat(), str(path), note)
-        if manual and not self.in_window(kind, now):
+        if test:
             d.test = True
             self.store.update(d)
         await self._send_preview(bot, d, snap.get("errors"))
@@ -359,13 +376,25 @@ class BriefingBot:
     async def cmd_run(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not self._is_admin(update):
             return
-        kind = (context.args or [""])[0]
-        if kind not in KINDS:
-            await update.message.reply_text("사용법: /run morning | early | midday | closing | weekly")
+        args = list(context.args or [])
+        kind = args[0] if args else ""
+        source = ""
+        if len(args) > 1:
+            if args[1].lower() == "live":
+                source = "live"
+            else:
+                day = parse_day(args[1], self._now().date())
+                source = day.isoformat() if day else "?"
+        if kind not in KINDS or source == "?":
+            await update.message.reply_text(
+                "사용법: /run morning | early | midday | closing | weekly [날짜|live]\n"
+                "• 시간대 안: 실시간 데이터로 정식 초안\n"
+                "• 시간대 밖: 오늘 그 시간대 스냅샷으로 재현(테스트, 발송 불가)\n"
+                "• 날짜(예: 12/4): 그날 스냅샷 재현 · live: 지금 데이터로 테스트")
             return
         await update.message.reply_text(f"🐱 {KIND_LABEL[kind]} 만드는 중이다옹… (1~2분)")
         try:
-            await self.produce(kind, context.bot, context.job_queue, manual=True)
+            await self.produce(kind, context.bot, context.job_queue, manual=True, source=source)
         except Exception as e:  # noqa: BLE001
             log.exception("manual run failed")
             await update.message.reply_text(f"🚨 실패: {type(e).__name__}: {e}")

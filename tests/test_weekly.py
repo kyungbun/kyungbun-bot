@@ -112,7 +112,7 @@ def test_weekly_runs_only_on_sunday(monkeypatch, tmp_path, weekday_date, should_
     b.writer = TemplateWriter()
     monkeypatch.setattr(b, "_now", lambda: weekday_date.replace(tzinfo=s.tz))
     monkeypatch.setattr(botmod, "build_snapshot", lambda kind, st, now: weekly_snap())
-    monkeypatch.setattr(botmod, "save_snapshot", lambda snap: tmp_path / "w.json")
+    monkeypatch.setattr(botmod, "save_snapshot", lambda snap, test=False: tmp_path / "w.json")
     fbot = FakeBot()
     asyncio.run(b.produce("weekly", fbot, FakeJobQueue()))
     assert bool(b.store.pending()) == should_run

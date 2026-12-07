@@ -51,7 +51,7 @@ def make_settings():
 def setup(tmp_path, monkeypatch):
     snap = json.loads((FIX / "snapshot_closing.json").read_text(encoding="utf-8"))
     monkeypatch.setattr(botmod, "build_snapshot", lambda kind, s, now: snap)
-    monkeypatch.setattr(botmod, "save_snapshot", lambda s: tmp_path / "snap.json")
+    monkeypatch.setattr(botmod, "save_snapshot", lambda s, test=False: tmp_path / "snap.json")
     (tmp_path / "snap.json").write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setattr(botmod, "ASSETS_DIR", tmp_path)  # 표정 이미지 없음
     b = botmod.BriefingBot(make_settings())
@@ -160,7 +160,7 @@ def test_failed_checks_block_auto_publish(setup):
     b, fbot, jq = setup
     sched = BriefingSchedule(time(16, 0), time(17, 30), True)            # 자동 발송 켜도
     b.s.briefings["closing"] = sched
-    asyncio.run(b.produce("closing", fbot, jq, manual=True))
+    asyncio.run(b.produce("closing", fbot, jq, manual=True, source="live"))
     d = b.store.pending()[0]
     bad = SimpleNamespace(text="근거 있는 종목 없음으로 생략", reply_to_message=SimpleNamespace(message_id=fbot.sent[-1].message_id),
                           reply_text=fbot.send_message)
@@ -173,11 +173,40 @@ def test_failed_checks_block_auto_publish(setup):
     del bad
 
 
-def test_run_outside_window_is_test_mode(setup):
+def _snapdir(tmp_path):
+    folder = tmp_path / "snapshots"
+    folder.mkdir(exist_ok=True)
+    snap = json.loads((FIX / "snapshot_closing.json").read_text(encoding="utf-8"))
+    snap.update(kind="morning", as_of="2026-12-07 07:40 KST")
+    (folder / "2026-12-07_0740_morning.json").write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+    return folder
+
+
+def test_run_outside_window_without_snapshot_says_so(setup, tmp_path, monkeypatch):
+    b, fbot, jq = setup
+    b._now = lambda: datetime(2026, 12, 7, 17, 5, tzinfo=ZoneInfo("Asia/Seoul"))
+    b.snap_dir = tmp_path / "empty"
+    monkeypatch.setattr(botmod, "build_snapshot", lambda *a: pytest.fail("실시간 수집 금지"))
+    asyncio.run(b.produce("early", fbot, jq, manual=True))
+    assert not b.store.pending()
+    assert any("📭" in m.text and "스냅샷이 없습니다" in m.text for m in fbot.sent)
+
+
+def test_run_live_outside_window_uses_live_but_test(setup):
+    b, fbot, jq = setup
+    b._now = lambda: datetime(2026, 12, 7, 17, 5, tzinfo=ZoneInfo("Asia/Seoul"))
+    asyncio.run(b.produce("closing", fbot, jq, manual=True, source="live"))
+    assert b.store.pending()[0].test
+
+
+def test_run_outside_window_is_test_mode(setup, tmp_path, monkeypatch):
     b, fbot, jq = setup
     b._now = lambda: datetime(2026, 12, 7, 17, 5, tzinfo=ZoneInfo("Asia/Seoul"))   # 아침 시간대 밖
+    b.snap_dir = _snapdir(tmp_path)
+    monkeypatch.setattr(botmod, "build_snapshot", lambda *a: pytest.fail("시간대 밖에서 실시간 수집하면 안 됨"))
     asyncio.run(b.produce("morning", fbot, jq, manual=True))
     d = b.store.pending()[0]
+    assert any("2026-12-07_0740_morning.json" in m.text for m in fbot.sent if m.chat_id == ADMIN)
     assert d.test
     info = [m.text for m in fbot.sent if m.chat_id == ADMIN]
     assert any("🧪 테스트 모드" in t for t in info)

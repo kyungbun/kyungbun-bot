@@ -290,8 +290,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
     return snap
 
 
-def save_snapshot(snap: dict) -> Path:
-    folder = DATA_DIR / "snapshots"
+def save_snapshot(snap: dict, test: bool = False) -> Path:
+    """정규 실행분은 data/snapshots/, 테스트 실행분은 data/snapshots/test/ (재현·regen 원본과 섞이지 않게)."""
+    folder = DATA_DIR / "snapshots" / ("test" if test else "")
     folder.mkdir(parents=True, exist_ok=True)
     stamp = snap["as_of"].replace(" ", "_").replace(":", "")[:15]
     path = folder / f"{stamp}_{snap['kind']}.json"
