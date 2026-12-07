@@ -22,3 +22,12 @@ def _no_calendar_network(monkeypatch):
 def _isolated_state(tmp_path, monkeypatch):
     from kyungbun import state
     monkeypatch.setattr(state, "FOLDER", tmp_path / "state")
+
+
+@pytest.fixture(autouse=True)
+def _no_article_network(monkeypatch):
+    from kyungbun.sources import experts
+
+    def blocked(url):
+        raise RuntimeError("테스트 중 원문 접속 차단")
+    monkeypatch.setattr(experts, "fetch_article", blocked)

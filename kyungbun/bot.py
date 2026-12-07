@@ -87,6 +87,10 @@ class BriefingBot:
             info += [f"   - {c}" for c in d.checks[:12]]
         else:
             info.append("• ✅ 발송 전 검증 통과")
+        snap_notes = (self._load_snapshot(d) or {}).get("review_notes") or []
+        if snap_notes:
+            info.append("• 👀 확인 필요 (발송은 막지 않음):")
+            info += [f"   - {n}" for n in snap_notes[:6]]
         if errors:
             info.append(f"• 데이터 수집 실패 {len(errors)}건 (해당 정보는 빠짐): " + "; ".join(errors)[:600])
         info.append("• 고치려면 아래 초안에 답장하세요 (! 로 시작하면 AI 수정)")

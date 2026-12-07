@@ -13,75 +13,116 @@ from zoneinfo import ZoneInfo
 from . import writer
 from .freshness import MAX_AGE_HOURS
 
-# 소수점이 있는 숫자만 검사 ('2% 넘게', '5,000선' 같은 어림수 표현은 제외)
-PCT = re.compile(r"([+-]?\d+\.\d+)%")
-PRICE = re.compile(r"(?<![\d/.])((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})(?![\d%/])")
+# 등락률: 화살표(🔺🔼=양수, 🔽🔻=음수)와 부호를 함께 읽습니다. 소수점 있는 값만 ('2% 넘게' 같은 어림수 제외)
+PCT = re.compile(r"(🔺|🔼|🔽|🔻)?\s*\(?\s*([+\-−]?)\s*(\d+\.\d+)\s*%(?!p)")
+PRICE = re.compile(r"(?<![\d/.$+-])((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})(?![\d%/]|\s*%)")
 DATE_WD = re.compile(r"(\d{1,2})/(\d{1,2})\(([월화수목금토일])\)")
 WEEKDAYS = "월화수목금토일"
 KST = ZoneInfo("Asia/Seoul")
-
-
-def _rows(snap: dict) -> list[dict]:
-    """메시지에 숫자로 나올 수 있는 항목들 (이름·가격·등락률이 있는 것)."""
-    rows = []
-    for key in ("global_markets", "kr_previous_close", "kr_indexes", "fx", "last_week"):
-        rows += [r for r in snap.get(key) or [] if isinstance(r, dict)]
-    us = snap.get("us_last_session") or {}
-    for key in ("indexes", "sectors", "bigtech"):
-        rows += [r for r in us.get(key) or [] if isinstance(r, dict)]
-    return [r for r in rows if r.get("name")]
+UP_ARROWS, DOWN_ARROWS = ("🔺", "🔼"), ("🔽", "🔻")
+WEEK_HEAD = re.compile(r"지난주|지난 주|주간|1주|한 주 성적")
+STOCK_HEAD = re.compile(r"특징주|대형주|종목|상승률|하락률|공시|빅테크|시가총액|시총")
 
 
 def _short(name: str) -> str:
     """'비트코인(달러)' -> '비트코인'. 메시지에서는 괄호 설명을 빼고 쓰는 경우가 많아서."""
-    return re.sub(r"\(.*?\)", "", name).strip()
+    return re.sub(r"\(.*?\)", "", str(name)).strip()
 
 
-def _values(text: str, rx: re.Pattern) -> list[float]:
+def _registry(snap: dict) -> dict[str, dict[str, dict]]:
+    """항목별 키로 1:1 대조하기 위한 표: {"daily": {이름: 행}, "weekly": {...}, "stock": {...}}.
+
+    같은 이름이라도 일간(코스피 -5.01%)과 주간(코스피 +6.63%)은 다른 항목입니다.
+    """
+    reg: dict[str, dict[str, dict]] = {"daily": {}, "weekly": {}, "stock": {}}
+    us = snap.get("us_last_session") or {}
+    groups = {"daily": [snap.get(k) or [] for k in ("global_markets", "kr_previous_close", "kr_indexes", "fx")]
+                       + [us.get("indexes") or [], us.get("sectors") or []],
+              "weekly": [snap.get("last_week") or []],
+              "stock": [us.get("bigtech") or []] + list((snap.get("rankings") or {}).values())}
+    for g, lists in groups.items():
+        for rows in lists:
+            for r in rows:
+                if isinstance(r, dict) and r.get("name"):
+                    reg[g].setdefault(_short(r["name"]), r)
+    return reg
+
+
+def _signed_pcts(seg: str) -> list[tuple[float, bool, str | None]]:
+    """[(값, 부호를 알 수 있나, 오류)]  예: '🔽0.34%' → -0.34, '🔽+0.34%' → 부호 충돌 오류."""
     out = []
-    for m in rx.findall(text):
-        try:
-            out.append(float(m.replace(",", "")))
-        except ValueError:
-            pass
+    for arrow, sign, num in PCT.findall(seg):
+        v = float(num)
+        a = 1 if arrow in UP_ARROWS else -1 if arrow in DOWN_ARROWS else 0
+        sg = 1 if sign == "+" else -1 if sign in ("-", "−") else 0
+        err = f"화살표({arrow})와 부호({sign})가 반대" if a and sg and a != sg else None
+        direction = sg or a
+        out.append((v * direction if direction else v, bool(direction), err))
     return out
 
 
+def _name_pattern(n: str) -> str:
+    if len(n) == 1:   # '(금)' 요일 표기, '금리'와 구분: 앞뒤가 띄어쓰기·글머리표일 때만
+        return rf"(?:^|(?<=[\s•·])){re.escape(n)}(?=\s|$)"
+    return rf"(?<![가-힣A-Za-z]){re.escape(n)}"
+
+
 def check_numbers(text: str, snap: dict) -> list[str]:
-    """[1] 메시지 안 같은 지표 값이 모두 데이터(한 시점 스냅샷)와 같은가."""
-    fails = []
-    by_name: dict[str, list[dict]] = {}
-    for r in _rows(snap):
-        by_name.setdefault(_short(r["name"]), []).append(r)
-    names = sorted(by_name, key=len, reverse=True)
+    """[1] 메시지 숫자를 데이터 항목과 1:1로 대조.
+
+    - 줄을 '항목 이름' 위치로 나눠, 이름 바로 뒤 첫 가격·첫 등락률만 그 항목 값과 비교
+    - 섹션 제목에 '지난주/주간'이 있으면 주간 값, 아니면 일간 값과 비교 (서로 섞이지 않음)
+    - 종목명이 들어간 줄(또는 특징주·대형주 섹션)은 지수 값과 비교하지 않음
+    """
+    reg = _registry(snap)
+    stock_names = set(reg["stock"])
+    names = sorted(set(reg["daily"]) | set(reg["weekly"]) | stock_names, key=len, reverse=True)
+    fails, section = [], "daily"
     for line in text.splitlines():
-        hits, rest = [], line
-        for n in names:            # 긴 이름부터 ('나스닥 선물'이 '나스닥'보다 먼저)
-            # 앞은 단어 경계, 한 글자 이름('금')은 뒤도 경계 ('금리', '금요일'과 구분)
-            if len(n) == 1:   # '(금)' 요일 표기, '금리'와 구분: 앞뒤가 띄어쓰기·글머리표일 때만
-                pat = rf"(?:^|(?<=[\s•·])){re.escape(n)}(?=\s|$)"
-            else:
-                pat = rf"(?<![가-힣A-Za-z]){re.escape(n)}"
-            if n and re.search(pat, rest):
-                hits.append(n)
-                rest = re.sub(pat, " ", rest)
-        if not hits:
+        stripped = line.strip()
+        if not stripped:
             continue
-        rows = [r for n in hits for r in by_name[n]]
-        label = "/".join(hits)
-        pcts = {round(r["change_pct"], 2) for r in rows if r.get("change_pct") is not None}
-        prices = [r["price"] for r in rows if r.get("price") is not None]
-        changes = [abs(r["change"]) for r in rows if r.get("change") is not None]
-        if pcts:
-            for v in _values(line, PCT):
-                if not any(abs(v - p) < 0.011 for p in pcts) and not any(abs(v - p) < 0.006 for p in prices):
-                    fails.append(f"숫자 불일치: '{label}' 줄의 {v:+.2f}% 가 데이터"
-                                 f"({', '.join(f'{p:+.2f}%' for p in sorted(pcts))})와 다름")
-        if prices:
-            for v in _values(line, PRICE):
-                if any(abs(v - p) <= 0.006 for p in prices + changes):
+        if not stripped.startswith(("•", "-", "·")) and "%" not in stripped:     # 섹션 제목·문단
+            section = "weekly" if WEEK_HEAD.search(stripped) else "stock" if STOCK_HEAD.search(stripped) else "daily"
+            continue
+        # 이름 위치 찾기 (긴 이름 우선, 겹치면 건너뜀)
+        spans: list[tuple[int, int, str]] = []
+        for n in names:
+            for m in re.finditer(_name_pattern(n), line):
+                if not any(m.start() < e and s0 < m.end() for s0, e, _ in spans):
+                    spans.append((m.start(), m.end(), n))
+        spans.sort()
+        has_stock = section == "stock" or any(n in stock_names for _, _, n in spans)
+        for i, (_, end, n) in enumerate(spans):
+            seg = line[end: spans[i + 1][0] if i + 1 < len(spans) else len(line)]
+            if n in stock_names:
+                row, label = reg["stock"][n], n
+            elif has_stock:
+                continue                                    # 종목 줄의 지수 언급은 비교 안 함
+            else:
+                grp = "weekly" if section == "weekly" else "daily"
+                row = reg[grp].get(n)
+                label = f"{n}({'주간' if grp == 'weekly' else '일간'})"
+                if row is None:
                     continue
-                fails.append(f"숫자 불일치: '{label}' 값 {v:,.2f} 가 데이터({', '.join(f'{p:,.2f}' for p in prices)})와 다름")
+            pcts = _signed_pcts(seg)
+            if row.get("change_bp") is not None:            # 금리: '%' 숫자는 금리 수준
+                if pcts and row.get("price") is not None and abs(abs(pcts[0][0]) - row["price"]) > 0.006:
+                    fails.append(f"숫자 불일치: {label} {abs(pcts[0][0]):.2f}% ≠ 데이터 {row['price']:.2f}%")
+                continue
+            if pcts and row.get("change_pct") is not None:
+                v, signed, err = pcts[0]
+                want = round(row["change_pct"], 2)
+                if err:
+                    fails.append(f"부호 오류: {label} {err}")
+                elif abs((v if signed else abs(v)) - (want if signed else abs(want))) > 0.011:
+                    fails.append(f"숫자 불일치: {label} {v:+.2f}% ≠ 데이터 {want:+.2f}%")
+            prices = PRICE.findall(seg)
+            if prices and row.get("price") is not None:
+                v = float(prices[0].replace(",", ""))
+                okv = [row["price"]] + ([abs(row["change"])] if row.get("change") is not None else [])
+                if not any(abs(v - x) <= 0.006 for x in okv):
+                    fails.append(f"숫자 불일치: {label} {v:,.2f} ≠ 데이터 {row['price']:,.2f}")
     return sorted(set(fails))
 
 
@@ -148,6 +189,62 @@ def check_repeats(text: str, snap: dict) -> list[str]:
     return fails
 
 
+# 조건·가정·가능성 표현: '~면', '~ㄹ 경우', '가능', '~수 있', '여부', '변수' 등
+COND = re.compile(r"[가-힣]면(?=[\s,.\"”']|$)|경우|조건|전제|가능|여부|불확실|변수|우려|리스크|수 있")
+NUM = re.compile(r"\d+(?:[.,]\d+)*")
+EXPERT_LINE = re.compile(r"^\s*[•·-]\s*(?P<firm>\S+)\s+(?P<name>[가-힣]{2,4})\s*[:：]\s*(?P<body>.+)$")
+
+
+def _nums(text: str) -> set[str]:
+    return {n.replace(",", "") for n in NUM.findall(text)}
+
+
+def check_experts(text: str, snap: dict) -> list[str]:
+    """[7] 전문가 코멘트를 기사 원문 문장(quote)과 대조: 숫자·방향·조건·시간 표현이 달라지면 실패."""
+    from .freshness import DAY_WORDS, WEEK_WORDS, direction
+
+    views = {v.get("name"): v for v in snap.get("expert_views") or [] if v.get("name")}
+    fails = []
+    for line in text.splitlines():
+        m = EXPERT_LINE.match(line)
+        if not m or not re.search(r"(증권|투자|자산운용|리서치|연구소|금융)", m["firm"]):
+            continue
+        name, body = m["name"], re.sub(r"\s*\([^()]*\)\s*$", "", m["body"]).strip()   # 끝의 (언론사) 제외
+        v = views.get(name)
+        if not v:
+            fails.append(f"전문가 대조: {m['firm']} {name} - 수집된 기사에 없는 사람")
+            continue
+        src = v.get("quote") or ""
+        if not src:
+            fails.append(f"전문가 대조: {name} - 원문 문장이 없어 확인 불가")
+            continue
+        extra = _nums(body) - _nums(src)
+        if extra:
+            fails.append(f"전문가 대조: {name} - 원문에 없는 숫자 {', '.join(sorted(extra))}")
+        d_out, d_src = direction(body), direction(src)
+        if d_out and d_out != d_src:
+            fails.append(f"전문가 대조: {name} - 방향이 원문과 다름 (요약 {'상승' if d_out > 0 else '하락'}, "
+                         f"원문 {'상승' if d_src > 0 else '하락' if d_src < 0 else '방향 없음'})")
+        if COND.search(src) and not COND.search(body):
+            fails.append(f"전문가 대조: {name} - 원문의 조건·가능성 표현이 빠짐")
+        for rx, label in ((WEEK_WORDS, "주"), (DAY_WORDS, "날짜")):
+            src_t, out_t = set(rx.findall(src)), set(rx.findall(body))
+            if src_t and not out_t:
+                fails.append(f"전문가 대조: {name} - 원문의 시간 표현({', '.join(sorted(src_t))})이 빠짐")
+            elif out_t - src_t:
+                fails.append(f"전문가 대조: {name} - 원문에 없는 시간 표현({', '.join(sorted(out_t - src_t))})")
+    return fails
+
+
+def check_time_words(text: str, kind: str | None) -> list[str]:
+    """[9] 발송 시간대에 맞지 않는 표현 (16시에 '출근길' 등). 일정·숫자 목록(• 줄)은 제외."""
+    if kind not in writer.TIME_SLOT:
+        return []
+    banned = writer.TIME_SLOT[kind][1]
+    prose = "\n".join(x for x in text.splitlines() if not x.strip().startswith(("•", "-", "·")))
+    return [f"시간대에 맞지 않는 표현: '{w}' ({writer.TIME_SLOT[kind][0]} 발송분)" for w in banned if w in prose]
+
+
 def check(text: str, snap: dict | None) -> list[str]:
     if not snap:
         return ["검증용 데이터(스냅샷)를 찾지 못함"]
@@ -160,4 +257,6 @@ def check(text: str, snap: dict | None) -> list[str]:
     fails += check_dates(text, year, int(str(snap.get("as_of", "2026-06"))[5:7] or 6))
     fails += check_cleanliness(text)
     fails += check_repeats(text, snap)
+    fails += check_experts(text, snap)
+    fails += check_time_words(text, snap.get("kind"))
     return fails

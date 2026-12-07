@@ -73,8 +73,7 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
             snap[key] = [r for r in snap[key] if freshness.keep(r, now.timestamp())]
     if snap.get("expert_views") and snap.get("kr_indexes"):
         kospi = next((r.get("change_pct") for r in snap["kr_indexes"] if r.get("code") == "KOSPI"), None)
-        snap["expert_views"], w = freshness.drop_contradicting(snap["expert_views"], kospi)
-        snap["warnings"] += w
+        snap["review_notes"] = freshness.direction_warnings(snap["expert_views"], kospi)
     # 0-2 아침 전일 종가 기준
     if prev_close:
         for key in ("kr_indexes", "fx"):

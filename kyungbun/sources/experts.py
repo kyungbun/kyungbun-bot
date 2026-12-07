@@ -2,7 +2,10 @@
 
 - NAVER API HUB (네이버 클라우드 콘솔) 의 'NAVER 검색 > 뉴스' Application 키가 필요합니다.
   (2026-07-31부터 developers.naver.com 에서는 검색 API 를 새로 신청할 수 없습니다.)
-- 기사 원문은 가져오지 않습니다. API 가 주는 제목·요약문(1~2문장)만 쓰고, 언론사를 표기합니다.
+- 검색 API 의 pubDate 는 '네이버에 들어온 시각'이라 재송고·묶음 기사에서는 실제 발행일과 다를 수 있습니다.
+  그래서 후보 기사마다 원문 페이지를 열어 (1) 실제 발행 시각을 확인하고 (2) 전문가 이름이 나온 원문 문장을
+  quote 로 저장합니다. 발행 시각이나 원문 문장을 확인하지 못한 기사는 뺍니다 (verify).
+- 브리핑에는 quote 를 요약한 한 줄만 쓰고, validate 가 숫자·방향·조건·시간 표현이 원문과 같은지 대조합니다.
 """
 from __future__ import annotations
 
@@ -85,9 +88,12 @@ def parse_items(data: dict) -> list[dict]:
         if not expert:
             continue
         ts = _parse_ts(it.get("pubDate", ""))
+        link = it.get("link", "")
         rows.append({**expert, "headline": title, "summary": desc,
-                     "source": press_name(it.get("originallink") or it.get("link")),
-                     "link": it.get("originallink") or it.get("link", ""), "published_ts": ts})
+                     "source": press_name(it.get("originallink") or link),
+                     "link": it.get("originallink") or link,
+                     "naver_link": link if NAVER_ARTICLE.match(link or "") else "",
+                     "api_published_ts": ts, "published_ts": ts})
     return rows
 
 
@@ -99,22 +105,109 @@ def search(query: str, client_id: str, client_secret: str, display: int = 30) ->
     return r.json()
 
 
+NAVER_ARTICLE = re.compile(r"https?://n\.news\.naver\.com/")
+BROWSER = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                         "Chrome/131.0 Safari/537.36"}
+DATE_PATTERNS = [
+    re.compile(r'data-date-time="(\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?)"'),          # 네이버 뉴스 '입력' 시각
+    re.compile(r'<meta[^>]+property="article:published_time"[^>]+content="([^"]+)"'),
+    re.compile(r'<meta[^>]+content="([^"]+)"[^>]+property="article:published_time"'),
+    re.compile(r'"datePublished"\s*:\s*"([^"]+)"'),
+]
+
+
+def _page_ts(page: str) -> float | None:
+    for rx in DATE_PATTERNS:
+        m = rx.search(page)
+        if not m:
+            continue
+        v = m.group(1).strip()
+        try:
+            dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if dt.tzinfo is None:                     # 네이버 표기는 한국 시간
+            dt = dt.replace(tzinfo=freshness.KST)
+        return dt.timestamp()
+    return None
+
+
+def _body(page: str) -> str:
+    m = re.search(r'id="dic_area"[^>]*>(.*?)</article>', page, re.S)
+    raw = m.group(1) if m else " ".join(re.findall(r"<p[^>]*>(.*?)</p>", page, re.S))
+    raw = re.sub(r"<br\s*/?>", " ", raw)
+    return clean_text(raw)
+
+
+def quote_sentences(body: str, name: str, limit: int = 600) -> str:
+    """원문에서 전문가 이름이 나온 문장 (+ 바로 뒤 인용 문장). 요약의 근거가 되는 원문."""
+    sents = [x.strip() for x in re.split(r"(?<=[.!?])\s+|(?<=다\.)", body) if x.strip()]
+    picked: list[str] = []
+    for i, sent in enumerate(sents):
+        if name in sent:
+            picked.append(sent)
+            nxt = sents[i + 1] if i + 1 < len(sents) else ""
+            if nxt and re.search(r"[\"“”']", nxt) and not find_expert(nxt):
+                picked.append(nxt)
+    out = " ".join(dict.fromkeys(picked))
+    return out[:limit]
+
+
+def fetch_article(url: str) -> tuple[float | None, str]:
+    r = requests.get(url, headers=BROWSER, timeout=TIMEOUT)
+    r.raise_for_status()
+    r.encoding = r.encoding if r.encoding and r.encoding.lower() != "iso-8859-1" else r.apparent_encoding
+    return _page_ts(r.text), _body(r.text)
+
+
+def verify(item: dict, fetch=None) -> str | None:
+    """원문으로 발행일·인용 문장 확인. 성공하면 item 을 채우고 None, 실패하면 제외 사유."""
+    fetch = fetch or fetch_article
+    url = item.get("naver_link") or item.get("link")
+    if not url:
+        return "기사 주소 없음"
+    try:
+        ts, body = fetch(url)
+    except Exception as e:  # noqa: BLE001
+        return f"원문을 열지 못함({type(e).__name__})"
+    if ts is None:
+        return "원문에서 발행일을 확인할 수 없음"
+    quote = quote_sentences(body, item["name"])
+    if not quote:
+        return "원문에서 전문가 발언 문장을 찾지 못함"
+    item["published_ts"], item["quote"], item["verified_url"] = ts, quote, url
+    return None
+
+
 def collect(queries: list[str], client_id: str, client_secret: str, now_ts: float,
-            max_age_hours: float = 16, max_items: int = 6) -> tuple[list[dict], list[str]]:
-    """검색어별로 전문가 발언 기사를 모아, 한 사람당 가장 최근 1건씩 최대 max_items 명."""
+            max_age_hours: float = 16, max_items: int = 6, fetch=None) -> tuple[list[dict], list[str]]:
+    """검색어별로 전문가 발언 기사를 모아, 원문으로 발행일·발언을 확인한 것만 한 사람당 최신 1건, 최대 max_items 명.
+
+    errors 에는 수집 실패와 함께 '제외: …' 사유도 남깁니다 (검수 DM·regen 보고서에 표시).
+    """
+    fetch = fetch or fetch_article
     rows, errors = [], []
     for q in queries:
         try:
             rows += parse_items(search(q, client_id, client_secret))
         except Exception as e:  # noqa: BLE001
             errors.append(f"experts '{q}': {type(e).__name__}: {e}")
-    rows = [r for r in rows if freshness.keep(r, now_ts, max_age_hours)]
-    rows.sort(key=lambda r: r["published_ts"], reverse=True)
+    rows.sort(key=lambda r: r["published_ts"] or 0, reverse=True)
     out, seen = [], set()
     for r in rows:
         key = (r["name"], r["firm"])
-        if key in seen:
+        if key in seen or len(out) >= max_items:
+            continue
+        if r["published_ts"] is None:
+            errors.append(f"전문가 기사 제외: {r['firm']} {r['name']} - 검색 결과에 발행일 없음")
+            continue
+        if now_ts - r["published_ts"] > max_age_hours * 3600:     # 검색 날짜로 1차 거르기 (원문 열기 전)
+            continue
+        reason = verify(r, fetch) or (None if freshness.keep(r, now_ts, max_age_hours) else
+                                      "원문 발행일 기준으로 오래됐거나 '다음 주' 같은 표현이 지금과 맞지 않음")
+        if reason:
+            errors.append(f"전문가 기사 제외: {r['firm']} {r['name']} - {reason}")
             continue
         seen.add(key)
         out.append(r)
-    return out[:max_items], errors
+    return out, errors

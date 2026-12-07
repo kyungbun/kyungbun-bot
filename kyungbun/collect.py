@@ -206,8 +206,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
         views = _experts(settings, kind, errors, now, max_age_hours=6)
         kospi = next((r.get("change_pct") for r in snap["kr_indexes"] if r.get("code") == "KOSPI"), None)
-        snap["expert_views"], warns = freshness.drop_contradicting(views, kospi)
-        snap["warnings"] += warns
+        snap["expert_views"] = views
+        snap["review_notes"] = freshness.direction_warnings(views, kospi)
     elif kind == "closing":
         snap["basis"] = {"kr_close": f"{now.month}/{now.day} 종가 기준", "live": _hm(now)}
         snap["kr_indexes"] = _kr_indexes(errors)

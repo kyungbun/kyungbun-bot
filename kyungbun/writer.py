@@ -20,7 +20,7 @@ DISCLAIMER = "⚠️ 정보 제공 목적이며 투자 권유가 아닙니다."
 MAX_CHARS = 3800  # 텔레그램 한 메시지 한도 4096자보다 여유 있게
 
 SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리핑'의 작가 '경분이'다. 경분이는 경제분석(경분)을 하는 안경 쓴 치즈냥 애널리스트 고양이다.
-독자는 출근길에 3분 안에 시장을 파악하고 싶은 한국 개인 투자자다.
+독자는 짧은 시간에 시장을 파악하고 싶은 한국 개인 투자자다. 몇 시에 보내는 글인지는 사용자 메시지의 '발송 시간대'를 따른다.
 
 반드시 지킬 규칙:
 1. DATA에 있는 숫자와 사실만 쓴다. DATA에 없는 수치·일정·종목·원인은 절대 만들지 않는다. 근거가 없는 내용은 그 줄을 통째로 뺀다. '재료 확인 안 됨', '이유 불명', '확인되지 않음'처럼 모른다는 말은 절대 쓰지 않는다.
@@ -28,9 +28,9 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
 3. 매수·매도 권유, 목표가, '지금 담아라' 같은 표현, 수익 보장 표현은 쓰지 않는다. 관찰과 정리만 한다.
 4. 말투: 고양이 말투('~다옹', '~냥')와 귀여운 의성어는 쓰지 않는다. 현직 애널리스트가 직접 쓰는 것처럼 차분한 존댓말('~습니다')로 쓴다. 첫 인사 1~2문장은 시장 분위기를 담담하게 짚고, 전망은 단정하지 않고 조심스럽게 쓴다(예: '오늘은 조심스럽게 장을 지켜보겠습니다', '변동성이 이어질 가능성이 있어 보입니다'). 본문은 짧고 건조한 개조식(•)으로 쓴다.
 5. 텔레그램 일반 텍스트로 쓴다. 마크다운 기호(**, ##, 표, 백틱, [글자](주소) 링크)와 인터넷 주소(URL)는 쓰지 않는다. 이모지는 섹션 제목에만 쓴다.
-6. 숫자 표기: 지수는 소수 둘째 자리, 등락률은 +1.23% / -0.45% 처럼 부호를 붙인다. 상승은 🔺(빨강), 하락은 🔽(파랑)을 쓴다. 🔻는 쓰지 않는다. 금리(미국 10년물 등)는 % 등락률이 아니라 change_bp 를 써서 '4.15% (🔺3.2bp)'처럼 bp로 쓴다.
+6. 숫자 표기: 지수는 소수 둘째 자리. 등락률은 반드시 화살표와 부호를 함께 쓴다: 상승 '🔺+1.23%', 하락 '🔽-0.45%', 보합 '0.00%'. 🔻·🔼는 쓰지 않는다. 한 줄에는 한 항목만 쓰고, 이름 바로 뒤에 그 항목의 값만 쓴다(다른 항목 값과 섞지 않는다). 금리(미국 10년물 등)는 % 등락률이 아니라 change_bp 를 써서 '4.15% (🔺3.2bp)'처럼 bp로 쓴다.
 7. 전체 2,500자 이내. DATA의 errors 항목(수집 실패)은 본문에 언급하지 않는다. '기준일은 ~이다' 같은 작성 메모나 설명문은 쓰지 않는다.
-8. expert_views 는 증권사 전문가 발언이 인용된 기사 요약문이다. 'summary'에 실제로 있는 내용만 한 줄로 요약하고, 요약문에 없는 의견을 그 사람이 한 말처럼 쓰지 않는다. 기사 문장을 길게 그대로 옮기지 말고 핵심만 짧게 바꿔 쓴다. 형식: '• 키움증권 한지영: 요약 (언론사)'
+8. expert_views 의 'quote'는 기사 원문에서 그 전문가가 한 말 문장이다. quote 만 근거로 한 줄 요약하고 뜻을 바꾸지 않는다: 숫자(지수·%·bp·가격)는 원문 그대로, 상승/하락 방향은 원문 그대로, '~할 경우', '~면', '가능성' 같은 조건·가정과 '다음 주', '이번 주' 같은 시간 표현도 빼지 않는다. 원문에 없는 숫자·방향·전망을 덧붙이지 않는다. 시간 표현만 지우거나 바꿔서 쓰지 않는다(맞지 않으면 그 사람 줄을 통째로 뺀다). 형식: '• 키움증권 한지영: 요약 (언론사)'
 9. '🐱 경분이 한마디:'는 투자자에게 사람이 직접 건네는 말 1~2문장이다. 하락한 날은 위로와 격려(버티면 지나간다, 원칙을 다시 떠올린다, 쉬어가는 것도 괜찮다 같은 마음), 오른 날은 들뜨지 않는 차분함, 보합인 날은 여유를 담는다. 그날 시장 상황(지수, 업종, 일정)을 한 조각 녹여 매번 새로 쓴다. DATA recent_remarks 에 있는 최근 한마디와 같은 문장·같은 비유·같은 문장 구조를 반복하지 않는다. 매수·매도 권유, '화이팅', 느낌표 남발, 이모지, '여러분의 성공 투자를 응원합니다' 같은 상투적인 AI 말투는 쓰지 않는다.
 10. 숫자(지수·등락률·환율)가 있는 섹션은 제목 끝 괄호에 언제 기준인지 DATA basis 값을 그대로 쓴다. 예: '📊 지난주 성적표 (12/4(금) 종가 기준, 1주 전 대비)', '💱 환율·원자재 (12/7 07:45 기준)'. 미국 종가 항목(global_markets 의 basis 가 '미국 종가')과 실시간 항목(환율·선물·원자재·비트코인)을 한 섹션에 섞지 않는다.
 11. 맨 마지막 줄은 정확히 다음 문장이다: {DISCLAIMER}"""
@@ -168,12 +168,28 @@ def _date_str(snap: dict) -> str:
     return f"{int(m)}/{int(d)}"
 
 
+# 발송 시간대별로 맞는 표현 / 쓰면 안 되는 표현 (한마디·인사말). validate.check_time_words 도 같은 표를 씁니다.
+TIME_SLOT = {
+    "morning": ("아침 07:45, 장 시작 전", ("퇴근길", "저녁", "점심", "오후", "오늘 하루 수고", "푹 쉬", "주말 잘")),
+    "early": ("오전 10:00, 장 초반", ("출근길", "좋은 아침", "퇴근길", "저녁", "점심", "오늘 하루 수고", "푹 쉬")),
+    "midday": ("낮 12:30, 점심시간", ("출근길", "좋은 아침", "퇴근길", "저녁", "오늘 하루 수고", "푹 쉬")),
+    "closing": ("오후 16:00, 장 마감 후", ("출근길", "좋은 아침", "아침 커피", "점심", "장 시작 전", "개장 전")),
+    "weekly": ("일요일 밤 21:00, 주말", ("출근길", "퇴근길", "점심", "장중", "오늘 장", "개장 전")),
+}
+
+
+def time_rule(kind: str) -> str:
+    when, banned = TIME_SLOT[kind]
+    return (f"발송 시간대: {when}. 인사말과 경분이 한마디는 이 시간대에 맞게 쓴다. "
+            f"다음 표현은 쓰지 않는다: {', '.join(banned)}.")
+
+
 def build_user_prompt(snap: dict, mood: str, recent_remarks: list[str] | None = None) -> str:
     fmt = FORMATS[snap["kind"]].format(date=_date_str(snap), weekday=snap.get("weekday", ""),
                                       mood_emoji=MOODS[mood]["emoji"])
     data = {k: v for k, v in snap.items() if k != "errors"}
     data["recent_remarks"] = recent_remarks or []
-    return (f"{fmt}\n\n오늘 시장 분위기: {MOODS[mood]['label']}\n\n"
+    return (f"{fmt}\n\n{time_rule(snap['kind'])}\n오늘 시장 분위기: {MOODS[mood]['label']}\n\n"
             f"DATA (수집 시각 {snap['as_of']}):\n{json.dumps(data, ensure_ascii=False, default=str)}\n\n"
             "위 형식과 규칙대로 브리핑 본문만 출력해라.")
 
@@ -188,9 +204,20 @@ MD_LINK = re.compile(r"\[([^\]]+)\]\((?:https?://)?[^)]+\)")
 URL = re.compile(r"\s*\(?https?://\S+\)?")
 
 
+def normalize_arrows(text: str) -> str:
+    """등락률 표기 통일: 🔻→🔽, 🔼→🔺, '🔽0.45%'→'🔽-0.45%', '🔺0.45%'→'🔺+0.45%', 부호만 있으면 화살표 추가.
+    화살표와 부호가 반대('🔽+0.45%')면 고치지 않고 그대로 둬서 검증에서 잡히게 합니다."""
+    text = text.replace("🔻", "🔽").replace("🔼", "🔺").replace("−", "-")
+    text = re.sub(r"🔽\s*(?=\d)", "🔽-", text)
+    text = re.sub(r"🔺\s*(?=\d)", "🔺+", text)
+    text = re.sub(r"(?<=[\s(])-(?=\d+\.\d+%)", "🔽-", text)
+    text = re.sub(r"(?<=[\s(])\+(?=\d+\.\d+%)", "🔺+", text)
+    return text
+
+
 def clean(text: str) -> str:
     """금지 문구가 든 줄 삭제, 마크다운 링크는 글자만, 맨 URL 제거."""
-    text = text.replace("🔻", "🔽")  # 하락은 파란 화살표로 통일
+    text = normalize_arrows(text)
     text = MD_LINK.sub(lambda m: m.group(1).removeprefix("www."), text)
     text = URL.sub("", text)
     lines = [line for line in text.splitlines() if not any(p in line.replace("  ", " ") for p in BANNED_PHRASES)]
@@ -342,7 +369,7 @@ class TemplateWriter:
             lines += [f"• {d['company']} - {d['title']}" for d in snap["disclosures"][:5]]
         if snap.get("expert_views"):
             lines.append("\n🎙 전문가 시각 (관련 기사)")
-            lines += [f"• {x['firm']} {x['name']}: {x['headline']} ({x['source']})" for x in snap["expert_views"][:4]]
+            lines += [f"• {x['firm']} {x['name']}: {x.get('quote') or x['headline']} ({x['source']})" for x in snap["expert_views"][:4]]
         if snap.get("week_start"):
             if snap.get("last_week"):
                 lines.append("\n📊 지난주 성적표" + (f" ({basis['last_week']})" if basis.get("last_week") else ""))

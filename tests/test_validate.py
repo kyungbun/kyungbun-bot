@@ -12,10 +12,34 @@ SNAP = {"as_of": "2026-12-07 07:45 KST", "as_of_ts": 1796597100.0,
 
 
 def test_numbers_must_match_snapshot():
-    ok = "• 비트코인 45,872.46 🔺+6.63%\n• 코스피 5,241.55 🔽-5.01%"
+    ok = "💱 원자재\n• 비트코인 45,872.46 🔺+6.63%\n🇰🇷 국내 지수\n• 코스피 5,241.55 🔽-5.01%"
     assert validate.check_numbers(ok, SNAP) == []
     bad = validate.check_numbers("• 비트코인 45,880.99 🔺+6.63%\n• S&P500 7,297.07 🔺+0.85%", SNAP)
     assert any("45,880.99" in f for f in bad) and any("+0.85%" in f for f in bad)
+
+
+def test_one_to_one_daily_vs_weekly():
+    """비트코인 일간이 다른 값인데 코스피 '주간' +6.63%와 숫자가 같아서 통과되던 버그."""
+    snap = {**SNAP, "global_markets": [{"symbol": "BTC-USD", "name": "비트코인(달러)", "price": 45872.46, "change_pct": 1.20}]}
+    fails = validate.check_numbers("💱 원자재\n• 비트코인 45,872.46 🔺+6.63%", snap)
+    assert fails == ["숫자 불일치: 비트코인(일간) +6.63% ≠ 데이터 +1.20%"]
+    # 주간 섹션에서는 주간 값으로 비교
+    assert validate.check_numbers("📊 지난주 성적표\n• 코스피 5,241.55 🔺+6.63%", SNAP) == []
+    assert validate.check_numbers("📊 지난주 성적표\n• 코스피 5,241.55 🔽-5.01%", SNAP)   # 일간 값을 주간에 쓰면 실패
+
+
+def test_arrow_sign():
+    assert validate.check_numbers("🇰🇷 국내\n• 코스피 5,241.55 🔽5.01%", SNAP) == []         # 🔽 = 음수
+    assert validate.check_numbers("🇰🇷 국내\n• 코스피 5,241.55 🔻-5.01%", SNAP) == []
+    assert "부호 오류" in validate.check_numbers("🇰🇷 국내\n• 코스피 5,241.55 🔽+5.01%", SNAP)[0]
+    assert validate.check_numbers("🇰🇷 국내\n• 코스피 5,241.55 🔺5.01%", SNAP)                # 🔺 = 양수 → 불일치
+
+
+def test_stock_line_not_compared_to_index():
+    snap = {**SNAP, "rankings": {"KOSPI 하락률 상위": [{"name": "삼성전자", "price": 186800.0, "change_pct": -1.06}]}}
+    text = "🏢 대형주 흐름\n• 삼성전자 🔽-1.06% (코스피 하락 주도)\n🔥 특징주\n• 예시전자 🔺+12.30% 코스피 이전 상장 기대"
+    assert validate.check_numbers(text, snap) == []
+    assert validate.check_numbers("🏢 대형주\n• 삼성전자 🔽-2.06%", snap)                         # 종목끼리는 1:1 대조
 
 
 def test_week_vs_day_snapshot_mismatch():
@@ -39,3 +63,29 @@ def test_short_name_not_confused():
     text = "• 12/11(금) 코스트코 실적 (예상 EPS $4.88)\n• 미국 FOMC 금리 결정 (예상 4.25%)\n• 금 3,796.80 🔺+0.36%"
     assert validate.check_numbers(text, snap) == []
     assert validate.check_numbers("• 금 3,700.00 🔺+0.36%", snap)
+
+
+QUOTE = ('한지영 키움증권 연구원은 "외국인 수급이 돌아오면 5,300선 회복도 가능하다"며 '
+         '"다음 주 FOMC 결과에 따라 변동성이 커질 수 있다"고 말했다.')
+EXP = {"expert_views": [{"firm": "키움증권", "name": "한지영", "quote": QUOTE, "source": "한국경제"}]}
+
+
+def test_expert_line_matches_original():
+    ok = "🎙 전문가 시각\n• 키움증권 한지영: 외국인 수급이 돌아오면 5,300선 회복 가능, 다음 주 FOMC 결과에 따라 변동성 우려 (한국경제)"
+    assert validate.check_experts(ok, EXP) == []
+
+
+def test_expert_line_changed_meaning_fails():
+    f = validate.check_experts("• 키움증권 한지영: 5,400선 회복 전망 (한국경제)", EXP)
+    assert any("원문에 없는 숫자 5400" in x for x in f)
+    assert any("조건·가능성 표현이 빠짐" in x for x in f)
+    assert any("시간 표현(다음 주)이 빠짐" in x for x in f)        # '다음 주'만 지우는 처리 금지
+    f = validate.check_experts("• 키움증권 한지영: 코스피 하락 지속 가능성, 다음 주 FOMC 주목 (한국경제)", EXP)
+    assert any("방향이 원문과 다름" in x for x in f)
+    assert validate.check_experts("• 삼성증권 김예시: 관망 (매일경제)", EXP) == ["전문가 대조: 삼성증권 김예시 - 수집된 기사에 없는 사람"]
+
+
+def test_time_words_per_slot():
+    text = "🔔 마감시황\n출근길 무거운 마음 내려놓으세요.\n• 12/8(화) 🇺🇸 실적 (저녁, 미국 장 시작 전)"
+    assert validate.check_time_words(text, "closing") == ["시간대에 맞지 않는 표현: '출근길' (오후 16:00, 장 마감 후 발송분)"]
+    assert validate.check_time_words(text.replace("출근길 ", ""), "morning") == []    # • 일정 줄의 '저녁'은 제외

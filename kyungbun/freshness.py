@@ -3,7 +3,7 @@
 - 48시간보다 오래된 기사, 발행 시각을 알 수 없는 기사는 뺍니다.
 - '이번 주/다음 주/지난주/오늘/내일' 같은 상대 표현은 기사가 나온 날 기준이라,
   지금과 주(週)나 날짜가 다르면 뜻이 달라지므로 뺍니다.
-- 전문가 코멘트가 말하는 방향(상승/하락)이 실제 지수 움직임과 반대면 빼고 경고를 남깁니다.
+- 전문가 코멘트가 말하는 방향(상승/하락)이 실제 지수 움직임과 반대로 보이면 경고만 남깁니다 (자동 제외 안 함).
 """
 from __future__ import annotations
 
@@ -43,17 +43,18 @@ def direction(text: str) -> int:
     return 1 if up > down else -1 if down > up else 0
 
 
-def drop_contradicting(views: list[dict], market_pct: float | None, threshold: float = 0.5) -> tuple[list, list[str]]:
-    """지수가 threshold% 넘게 움직였는데 코멘트가 정반대 방향이면 빼고 경고."""
+def direction_warnings(views: list[dict], market_pct: float | None, threshold: float = 0.5) -> list[str]:
+    """지수가 threshold% 넘게 움직였는데 코멘트가 반대 방향 단어를 쓰면 '경고만' 남깁니다.
+
+    단어 매칭은 '상승 폭 축소'처럼 틀리기 쉬워서 자동으로 빼지 않고, 검수자가 보고 판단합니다.
+    """
     if market_pct is None or abs(market_pct) < threshold:
-        return views, []
+        return []
     actual = 1 if market_pct > 0 else -1
-    keep_, warnings = [], []
+    out = []
     for v in views:
-        said = direction(f"{v.get('headline', '')} {v.get('summary', '')}")
+        said = direction(v.get("quote") or f"{v.get('headline', '')} {v.get('summary', '')}")
         if said and said != actual:
-            warnings.append(f"전문가 코멘트 방향이 실제와 반대라 제외: {v.get('firm')} {v.get('name')} "
-                            f"('{'상승' if said > 0 else '하락'}' 언급, 실제 코스피 {market_pct:+.2f}%)")
-        else:
-            keep_.append(v)
-    return keep_, warnings
+            out.append(f"전문가 코멘트 방향 확인 필요: {v.get('firm')} {v.get('name')} "
+                       f"('{'상승' if said > 0 else '하락'}' 쪽 표현, 실제 코스피 {market_pct:+.2f}%)")
+    return out

@@ -41,13 +41,49 @@ def test_parse_items_and_press():
     assert experts.press_name("https://unknown-news.kr/a") == "unknown-news.kr"
 
 
-def test_collect_dedupes_and_limits(monkeypatch):
+PAGES = {  # 원문 페이지 (가짜): 발행 시각 + 본문
+    "https://n.news.naver.com/1": (
+        '<span class="_ARTICLE_DATE_TIME" data-date-time="2026-12-07 07:10:00">x</span>'
+        '<article id="dic_area">코스피가 상승 출발했다. 한지영 키움증권 연구원은 "메모리 업황 둔화 우려는 과도하다"고 말했다. '
+        '이어 "외국인 수급이 돌아오면 5,300선 회복도 가능하다"고 덧붙였다. 다른 문장이다.</article>'),
+    "https://www.mk.co.kr/news/2": (
+        '<meta property="article:published_time" content="2026-12-07T06:50:00+09:00">'
+        '<p>삼성증권 김예시 수석연구원은 FOMC 전까지 관망세가 이어질 것으로 봤다.</p>'),
+    "https://www.edaily.co.kr/3": '<p>한지영 키움증권 연구원은 이전 전망을 내놨다.</p>',   # 발행일 없음
+}
+
+
+def fake_fetch(url):
+    page = PAGES[url]
+    return experts._page_ts(page), experts._body(page)
+
+
+def test_collect_verifies_with_original(monkeypatch):
     monkeypatch.setattr(experts, "search", lambda q, i, s, display=30: SAMPLE)
-    rows, errors = experts.collect(["a", "b"], "id", "secret", NOW, max_age_hours=16, max_items=4)
-    assert [r["name"] for r in rows] == ["한지영", "김예시"] and errors == []   # 한 사람당 최신 1건
-    assert rows[0]["headline"].startswith("코스피, 美 반도체")
-    rows, _ = experts.collect(["a"], "id", "secret", NOW, max_age_hours=1, max_items=4)
-    assert [r["name"] for r in rows] == ["한지영", "김예시"]                    # 06:00 기사는 1시간 넘어 제외
+    rows, errors = experts.collect(["a", "b"], "id", "secret", NOW, max_age_hours=16, max_items=4, fetch=fake_fetch)
+    assert [r["name"] for r in rows] == ["한지영", "김예시"]                  # 한 사람당 최신 1건
+    assert rows[0]["verified_url"] == "https://n.news.naver.com/1"           # 네이버 원문 우선
+    assert "5,300선 회복도 가능하다" in rows[0]["quote"] and "다른 문장" not in rows[0]["quote"]
+    assert errors == []
+
+
+def test_article_without_date_is_dropped(monkeypatch):
+    only_old = {"items": [SAMPLE["items"][2]]}
+    monkeypatch.setattr(experts, "search", lambda q, i, s, display=30: only_old)
+    rows, errors = experts.collect(["a"], "id", "secret", NOW, fetch=fake_fetch)
+    assert rows == [] and "발행일을 확인할 수 없음" in errors[0]
+
+
+def test_republished_old_article_dropped_by_page_date(monkeypatch):
+    """검색 날짜는 오늘이지만 원문은 지난주(재송고) + '다음 주' 표현 → 제외."""
+    item = {"title": "증시 전망", "originallink": "https://x.kr/9", "link": "https://n.news.naver.com/9",
+            "description": "한지영 키움증권 연구원은 다음 주 FOMC에서 25bp 인상이 유력하다고 말했다.",
+            "pubDate": "Mon, 07 Dec 2026 07:00:00 +0900"}
+    PAGES["https://n.news.naver.com/9"] = ('<x data-date-time="2026-12-03 08:00:00"></x><article id="dic_area">'
+                                          '한지영 키움증권 연구원은 다음 주 FOMC에서 25bp 인상이 유력하다고 말했다.</article>')
+    monkeypatch.setattr(experts, "search", lambda q, i, s, display=30: {"items": [item]})
+    rows, errors = experts.collect(["a"], "id", "secret", NOW, max_age_hours=16, fetch=fake_fetch)
+    assert rows == [] and "원문 발행일 기준" in errors[0]
 
 
 def test_collect_reports_errors(monkeypatch):
