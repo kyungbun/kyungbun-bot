@@ -66,6 +66,7 @@ def test_yahoo_weekly_by_date_not_bars():
                    ("2026-12-01", 102), ("2026-12-02", 103), ("2026-12-03", 104), ("2026-12-04", 110)])
     r = yahoo.parse_weekly(data)
     assert r["week_ago_date"] == "2026-11-27" and r["week_ago"] == 100 and round(r["change_pct"], 2) == 10.0
+    assert r["week_high"] == 110 and r["week_low"] == 101          # 기준일(11/27) 다음 날부터의 종가 중
     with pytest.raises(ValueError):
         yahoo.parse_weekly(_chart([("2026-12-03", 1), ("2026-12-04", 2)]))
 
@@ -193,3 +194,20 @@ def test_us_last_session_collect(monkeypatch):
     assert us["session_date"] == "12/4(금)"                       # 뉴욕 시간 기준 금요일
     assert us["sectors"][0]["symbol"] == "XLRE"                  # 등락률 높은 순 정렬
     assert us["fear_greed"] is None and any("fear" in e for e in errors)  # 한 곳 실패해도 계속
+
+
+def test_sunday_scorecard_format():
+    s = weekly_snap()
+    s["basis"] = {**(s.get("basis") or {}), "last_week": "12/4(금) 종가, 1주 전 대비"}
+    s["last_week"] = [{"symbol": "^KS11", "name": "코스피", "price": 5241.55, "change_pct": 6.63, "date": "2026-12-04",
+                       "week_high": 5300.12, "week_low": 4950.33},
+                      {"symbol": "^GSPC", "name": "S&P500", "price": 7297.07, "change_pct": -0.01, "date": "2026-12-04",
+                       "week_high": 7400.0, "week_low": 7250.5}]
+    text = TemplateWriter().write(s, "up")
+    assert "📊 지난주 성적표 (12/4(금) 종가, 1주 전 대비)" in text
+    assert "• 코스피 5,241.55 🔺+6.63% (주간 고점 5,300.12, 저점 4,950.33)" in text
+    assert "• S&P500 7,297.07 🔽-0.01% (주간 고점 7,400.00, 저점 7,250.50)" in text
+    from kyungbun import validate
+    assert not [f for f in validate.check_numbers(text, s) if "코스피" in f or "S&P" in f]
+    p = build_user_prompt(s, "up")
+    assert "주간 고점" in p and "12/4(금) 종가, 1주 전 대비" in p

@@ -110,12 +110,11 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
         if snap.get("week_start"):
             snap["this_week_events"] = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()))
             todays = [d for d in snap["this_week_events"] if d["date"] == today.isoformat()]
-            # 0-1 지난주 성적표: 날짜 기준, 같은 스냅샷 시세, 그날 아침까지만
-            live = {r["symbol"]: r["price"] for r in snap.get("global_markets") or [] if r.get("price") is not None}
-            wk, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS, live=live, today=today, until=today - timedelta(days=1))
-            errors += errs
-            if wk:
-                snap["last_week"] = wk
+            # 지난주 성적표는 일요일 주간 브리핑으로 옮김 → 월요일 아침은 지난주 코스피 한 줄만
+            from .collect import _last_week_kospi
+            snap.pop("last_week", None)
+            snap.pop("last_week_live", None)
+            snap["last_week_kospi"] = _last_week_kospi(errors, today)
         else:
             todays = _calendar(settings, errors, today, today)
         snap["today_events"] = todays[0]["items"] if todays else []

@@ -172,15 +172,25 @@ def _split_weekly(snap: dict, rows: list[dict], now: datetime) -> None:
     snap["last_week"], snap["last_week_live"] = closes, lives
     dates = sorted({r["date"] for r in closes if r.get("date")})
     if len(dates) == 1:
-        snap["basis"]["last_week"] = f"{_day_label(date.fromisoformat(dates[0]))} 종가 기준, 1주 전 대비"
+        snap["basis"]["last_week"] = f"{_day_label(date.fromisoformat(dates[0]))} 종가, 1주 전 대비"
     elif dates:      # 휴장 등으로 시장마다 마지막 종가 날짜가 다르면 줄마다 날짜를 붙임
         for r in closes:
             r["name"] = f"{r['name']}({_day_label(date.fromisoformat(r['date']))})" if r.get("date") else r["name"]
-        snap["basis"]["last_week"] = "시장별 마지막 종가 기준(괄호 날짜), 1주 전 대비"
+        snap["basis"]["last_week"] = "시장별 마지막 종가(괄호 날짜), 1주 전 대비"
     if lives:
         snap["basis"]["last_week_live"] = (f"{_hm(now)} 실시간, 7일 전 대비"
                                            if all("실시간" in str(r.get("basis", "")) for r in lives)
                                            else "실시간 또는 괄호 날짜 기준, 7일 전 대비")
+
+
+def _last_week_kospi(errors, today: date) -> dict | None:
+    wk, errs = yahoo.weekly([("^KS11", "코스피")], until=today - timedelta(days=1))
+    errors += errs
+    if not wk:
+        return None
+    r = wk[0]
+    r["basis"] = f"{_day_label(date.fromisoformat(r['date']))} 종가, 1주 전 대비"
+    return r
 
 
 def _hm(now: datetime) -> str:
@@ -227,13 +237,11 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         prev.update({r["symbol"]: r["prev_close"] for r in rows if r["symbol"] == yahoo.FX_SYMBOL[0] and r.get("prev_close")})
         if prev:
             state.update(today, prev_close=prev)
-        # 월요일(또는 연휴 뒤 첫 개장일): 지난주 성적표 + 이번 주 일정
+        # 월요일(또는 연휴 뒤 첫 개장일): 지난주 코스피 한 줄 + 이번 주 일정
+        # (지난주 성적표 전체는 일요일 주간 브리핑에서)
         snap["week_start"] = today.weekday() == 0 or (today - kr_day).days >= 3
         if snap["week_start"]:
-            live = {r["symbol"]: r["price"] for r in rows if r.get("price") is not None}
-            wk, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS, live=live, today=today, until=today - timedelta(days=1))
-            errors += errs
-            _split_weekly(snap, wk, now)
+            snap["last_week_kospi"] = _last_week_kospi(errors, today)
             snap["this_week_events"] = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()))
             todays = [d for d in snap["this_week_events"] if d["date"] == today.isoformat()]
         else:

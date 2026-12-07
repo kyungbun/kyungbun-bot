@@ -45,8 +45,9 @@ def test_monday_morning_snapshot_and_template(monkeypatch, tmp_path):
     snap = collect.build_snapshot("morning", make_settings(), datetime(2026, 12, 7, 7, 40, tzinfo=KST))
     assert snap["us_session"] == {"date": "12/4(금)", "label": "지난 금요일(12/4)"}
     assert snap["kr_previous_session"]["label"] == "지난 금요일(12/4)"
-    assert snap["week_start"] and len(snap["last_week"]) + len(snap["last_week_live"]) == len(yahoo.WEEKLY_SYMBOLS)
-    assert all(r["symbol"] not in yahoo.ALWAYS_OPEN for r in snap["last_week"])
+    # 월요일 아침: 지난주 성적표는 빼고(일요일 주간 브리핑으로) 지난주 코스피 한 줄만
+    assert snap["week_start"] and "last_week" not in snap and "last_week_live" not in snap
+    assert snap["last_week_kospi"]["symbol"] == "^KS11" and snap["last_week_kospi"]["basis"] == "12/4(금) 종가, 1주 전 대비"
     assert snap["this_week_events"] == [{"date": "2026-12-10", "weekday": "목",
                                          "items": ["04:00 FOMC", "🇰🇷 국내 선물·옵션 동시만기일"]}]
 
@@ -57,7 +58,10 @@ def test_monday_morning_snapshot_and_template(monkeypatch, tmp_path):
     assert "(12/4)) " not in text and "(12/4(금))" not in text
     assert "🇺🇸 지난 금요일(12/4) 미국장 (12/4(금) 미국 종가 기준)" in text
     assert "🇰🇷 지난 금요일(12/4) 국내 지수 (12/4(금) 종가 기준)" in text
-    assert "📊 지난주 성적표 (12/4(금) 종가 기준, 1주 전 대비)" in text and "12/10(목) 04:00 FOMC" in text and "다음 주 일정" not in text
+    assert "📊 지난주 코스피 100.00 (🔺+2.00%)" in text and "지난주 성적표" not in text and "주간 환율" not in text
+    assert "12/10(목) 04:00 FOMC" in text and "다음 주 일정" not in text
+    from kyungbun import validate
+    assert validate.check_numbers(text, snap) == []                  # 지난주 한 줄은 주간 값과 비교
 
     p = build_user_prompt(snap, "down")
     assert "지난 금요일(12/4)" in p and "'간밤', '어젯밤', '전날 밤'이라는 말을 절대 쓰지 않는다" in p
@@ -91,5 +95,5 @@ def test_always_open_never_in_close_block():
             {"symbol": "BTC-USD", "name": "비트코인(달러)", "date": "2026-12-06", "basis": "종가, 1주 전 대비"}]
     collect._split_weekly(snap, rows, datetime(2026, 12, 7, 7, 40))
     assert [r["symbol"] for r in snap["last_week"]] == ["^KS11"]
-    assert snap["basis"]["last_week"].startswith("12/4(금) 종가 기준")
+    assert snap["basis"]["last_week"] == "12/4(금) 종가, 1주 전 대비"
     assert snap["last_week_live"][0]["name"] == "비트코인(달러)(12/6(일) 기준)"

@@ -48,9 +48,8 @@ FORMATS = {
 💱 환율·원자재 (DATA basis.live)
 • 원/달러, 유가, 금, 비트코인, 미국 지수 선물 중 의미 있는 것
 
-📊 지난주 성적표 (DATA basis.last_week) (week_start 가 true 이고 DATA last_week 가 있을 때만)
-• DATA last_week 의 항목만 주간 등락률로 (코스피, 코스닥, S&P500, 나스닥, 반도체)
-💱 주간 환율·비트코인 (DATA basis.last_week_live) (DATA last_week_live 가 있을 때만, 위 블록과 섞지 않는다)
+📊 지난주 코스피 (week_start 가 true 이고 DATA last_week_kospi 가 있을 때만, 딱 한 줄): '📊 지난주 코스피 5,241.55 (🔺+6.63%)'
+※ 월요일 아침에는 지난주 성적표(다른 지수·환율·비트코인 주간 등락)를 쓰지 않는다. 일요일 주간 브리핑에서 다룬다.
 
 🎙 전문가 시각 (DATA expert_views 가 비었으면 이 섹션 생략, 최대 4명)
 • 증권사 이름: 발언 요약 (언론사)
@@ -148,9 +147,11 @@ FORMATS = {
 🏢 빅테크
 • bigtech 8개를 한두 줄로 압축: '엔비디아 +1.2% · 애플 -0.3% · ...'
 
-📊 지난주 성적표 (DATA basis.last_week)
-• DATA last_week 의 항목만 주간 등락률로 (코스피, 코스닥, S&P500, 나스닥, 필라델피아 반도체)
-💱 주간 환율·비트코인 (DATA basis.last_week_live) (DATA last_week_live 가 있을 때만, 위 블록과 섞지 않는다)
+📊 지난주 성적표 (DATA basis.last_week)  ← 괄호 안 기준 표시는 basis.last_week 그대로 (예: '12/4(금) 종가, 1주 전 대비')
+• DATA last_week 의 항목만, 한 줄에 한 지수: 지수 수준 + 주간 등락률 + (주간 고점·저점, 종가 기준)
+  예: '• 코스피 5,241.55 🔺+6.63% (주간 고점 5,300.12, 저점 4,950.33)'  week_high/week_low 가 없으면 괄호 생략
+• 순서: 코스피, 코스닥, S&P500, 나스닥, 필라델피아 반도체
+💱 주간 환율·비트코인 (DATA basis.last_week_live) (DATA last_week_live 가 있을 때만, 위 블록과 섞지 않는다. 고점·저점 없이 수준+등락률)
 
 📅 다음 주 주요 일정 (next_week_range)
 • next_week_events 를 요일별로 정리한다. 시각은 모두 한국 시간이다: '12/11(목) 22:30 🇺🇸 미국 CPI (예상 3.7%, 이전 3.7%)'
@@ -345,6 +346,13 @@ def _fmt_num(v, digits=2):
     return "-" if v is None else f"{v:,.{digits}f}"
 
 
+def _week_range(r: dict) -> str:
+    """주간 고점·저점(종가 기준) 괄호. 값이 없으면 빈 문자열."""
+    if r.get("week_high") is None or r.get("week_low") is None:
+        return ""
+    return f" (주간 고점 {_fmt_num(r['week_high'])}, 저점 {_fmt_num(r['week_low'])})"
+
+
 def _fmt_pct(v):
     if v is None:
         return ""
@@ -419,12 +427,9 @@ class TemplateWriter:
             lines.append("\n🎙 전문가 시각 (관련 기사)")
             lines += [f"• {x['firm']} {x['name']}: {x.get('quote') or x['headline']} ({x['source']})" for x in snap["expert_views"][:4]]
         if snap.get("week_start"):
-            if snap.get("last_week"):
-                lines.append("\n📊 지난주 성적표" + (f" ({basis['last_week']})" if basis.get("last_week") else ""))
-                lines += [f"• {r['name']} {_fmt_row(r)}" for r in snap["last_week"]]
-            if snap.get("last_week_live"):
-                lines.append("\n💱 주간 환율·비트코인" + (f" ({basis['last_week_live']})" if basis.get("last_week_live") else ""))
-                lines += [f"• {r['name']} {_fmt_row(r)}" for r in snap["last_week_live"]]
+            k = snap.get("last_week_kospi")
+            if k and k.get("price") is not None:
+                lines.append(f"\n📊 지난주 코스피 {_fmt_num(k['price'])} ({_fmt_pct(k.get('change_pct'))})")
             if snap.get("this_week_events"):
                 lines.append("\n📅 이번 주 주요 일정")
                 for day in snap["this_week_events"]:
@@ -466,7 +471,7 @@ class TemplateWriter:
             lines += ["• " + " · ".join(items[i:i + 4]) for i in range(0, len(items), 4)]
         if snap.get("last_week"):
             lines.append("\n📊 지난주 성적표" + (f" ({basis['last_week']})" if basis.get("last_week") else ""))
-            lines += [f"• {r['name']} {_fmt_row(r)}" for r in snap["last_week"]]
+            lines += [f"• {r['name']} {_fmt_row(r)}{_week_range(r)}" for r in snap["last_week"]]
         if snap.get("last_week_live"):
             lines.append("\n💱 주간 환율·비트코인" + (f" ({basis['last_week_live']})" if basis.get("last_week_live") else ""))
             lines += [f"• {r['name']} {_fmt_row(r)}" for r in snap["last_week_live"]]

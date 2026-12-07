@@ -38,7 +38,7 @@ def _registry(snap: dict) -> dict[str, dict[str, dict]]:
     us = snap.get("us_last_session") or {}
     groups = {"daily": [snap.get(k) or [] for k in ("global_markets", "kr_previous_close", "kr_indexes", "fx")]
                        + [us.get("indexes") or [], us.get("sectors") or []],
-              "weekly": [snap.get("last_week") or []],
+              "weekly": [snap.get("last_week") or [], [snap["last_week_kospi"]] if snap.get("last_week_kospi") else []],
               "stock": [us.get("bigtech") or []] + list((snap.get("rankings") or {}).values())}
     for g, lists in groups.items():
         for rows in lists:
@@ -100,7 +100,8 @@ def check_numbers(text: str, snap: dict) -> list[str]:
             elif has_stock:
                 continue                                    # 종목 줄의 지수 언급은 비교 안 함
             else:
-                grp = "weekly" if section == "weekly" else "daily"
+                # 섹션이 주간이거나, 줄 자체가 '지난주 코스피 …' 같은 주간 한 줄이면 주간 값과 비교
+                grp = "weekly" if section == "weekly" or WEEK_HEAD.search(stripped) else "daily"
                 row = reg[grp].get(n)
                 label = f"{n}({'주간' if grp == 'weekly' else '일간'})"
                 if row is None:
@@ -126,7 +127,7 @@ def check_numbers(text: str, snap: dict) -> list[str]:
     return sorted(set(fails))
 
 
-CLOSE_HEAD = re.compile(r"종가 기준")
+CLOSE_HEAD = re.compile(r"종가(?: 기준|,)")
 
 
 def _live_names(snap: dict) -> set[str]:

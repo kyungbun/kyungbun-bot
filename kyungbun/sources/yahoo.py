@@ -108,8 +108,13 @@ def parse_weekly(data: dict, days: int = 7, price: float | None = None, today=No
     if not base:
         raise ValueError("주간 비교에 필요한 일봉이 부족합니다")
     base_date, base_close = base[-1]
+    # 주간 고점·저점: 1주 전 기준일 다음 날부터 마지막 날까지의 '종가' 중 최고·최저
+    week = [c for d, c in daily if base_date < d <= last_date]
+    if price is not None:
+        week.append(price)
     return {"price": last, "date": last_date.isoformat(), "week_ago": base_close, "week_ago_date": base_date.isoformat(),
-            "change": last - base_close, "change_pct": (last - base_close) / base_close * 100}
+            "change": last - base_close, "change_pct": (last - base_close) / base_close * 100,
+            "week_high": max(week) if week else None, "week_low": min(week) if week else None}
 
 
 def weekly(symbols: list[tuple[str, str]], live: dict[str, float] | None = None,
