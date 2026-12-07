@@ -8,6 +8,7 @@ from urllib.parse import quote_plus
 import feedparser
 import requests
 
+from .. import freshness
 from . import TIMEOUT, UA
 
 URL = "https://news.google.com/rss/search?q={q}+when:1d&hl=ko&gl=KR&ceid=KR:ko"
@@ -25,9 +26,10 @@ def parse_feed(content: bytes, max_age_hours: float = 18) -> list[dict]:
         source = source.removeprefix("www.")
         published = e.get("published_parsed")
         ts = calendar.timegm(published) if published else None
-        if ts and now - ts > max_age_hours * 3600:
+        item = {"title": title, "source": source, "link": e.get("link", ""), "published_ts": ts}
+        if not freshness.keep(item, now, max_age_hours):
             continue
-        rows.append({"title": title, "source": source, "link": e.get("link", ""), "published_ts": ts})
+        rows.append(item)
     return rows
 
 

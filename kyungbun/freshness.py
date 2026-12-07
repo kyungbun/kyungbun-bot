@@ -1,0 +1,59 @@
+"""뉴스·전문가 코멘트 신선도/정합성 필터 (개선요청 0-5).
+
+- 48시간보다 오래된 기사, 발행 시각을 알 수 없는 기사는 뺍니다.
+- '이번 주/다음 주/지난주/오늘/내일' 같은 상대 표현은 기사가 나온 날 기준이라,
+  지금과 주(週)나 날짜가 다르면 뜻이 달라지므로 뺍니다.
+- 전문가 코멘트가 말하는 방향(상승/하락)이 실제 지수 움직임과 반대면 빼고 경고를 남깁니다.
+"""
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+KST = ZoneInfo("Asia/Seoul")
+MAX_AGE_HOURS = 48
+WEEK_WORDS = re.compile(r"이번\s?주|금주|다음\s?주|내주|지난\s?주|전주")
+DAY_WORDS = re.compile(r"오늘|금일|내일|명일|어제|전일")
+UP = re.compile(r"상승|반등|강세|오름|오를|올라|회복|랠리|상승\s?출발")
+DOWN = re.compile(r"하락|약세|내림|내릴|떨어|조정|급락|하락\s?출발|밀릴")
+
+
+def too_old(ts: float | None, now_ts: float, max_age_hours: float = MAX_AGE_HOURS) -> bool:
+    return ts is None or now_ts - ts > min(max_age_hours, MAX_AGE_HOURS) * 3600
+
+
+def relative_mismatch(text: str, ts: float | None, now_ts: float) -> bool:
+    if ts is None:
+        return False
+    pub, now = datetime.fromtimestamp(ts, KST), datetime.fromtimestamp(now_ts, KST)
+    if WEEK_WORDS.search(text) and pub.isocalendar()[:2] != now.isocalendar()[:2]:
+        return True
+    return bool(DAY_WORDS.search(text) and pub.date() != now.date())
+
+
+def keep(item: dict, now_ts: float, max_age_hours: float = MAX_AGE_HOURS) -> bool:
+    text = " ".join(str(item.get(k) or "") for k in ("title", "headline", "summary"))
+    ts = item.get("published_ts")
+    return not too_old(ts, now_ts, max_age_hours) and not relative_mismatch(text, ts, now_ts)
+
+
+def direction(text: str) -> int:
+    up, down = len(UP.findall(text)), len(DOWN.findall(text))
+    return 1 if up > down else -1 if down > up else 0
+
+
+def drop_contradicting(views: list[dict], market_pct: float | None, threshold: float = 0.5) -> tuple[list, list[str]]:
+    """지수가 threshold% 넘게 움직였는데 코멘트가 정반대 방향이면 빼고 경고."""
+    if market_pct is None or abs(market_pct) < threshold:
+        return views, []
+    actual = 1 if market_pct > 0 else -1
+    keep_, warnings = [], []
+    for v in views:
+        said = direction(f"{v.get('headline', '')} {v.get('summary', '')}")
+        if said and said != actual:
+            warnings.append(f"전문가 코멘트 방향이 실제와 반대라 제외: {v.get('firm')} {v.get('name')} "
+                            f"('{'상승' if said > 0 else '하락'}' 언급, 실제 코스피 {market_pct:+.2f}%)")
+        else:
+            keep_.append(v)
+    return keep_, warnings

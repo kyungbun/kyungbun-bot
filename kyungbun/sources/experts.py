@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from .. import freshness
 from . import TIMEOUT
 
 URL = "https://naverapihub.apigw.ntruss.com/search/v1/news"
@@ -107,7 +108,7 @@ def collect(queries: list[str], client_id: str, client_secret: str, now_ts: floa
             rows += parse_items(search(q, client_id, client_secret))
         except Exception as e:  # noqa: BLE001
             errors.append(f"experts '{q}': {type(e).__name__}: {e}")
-    rows = [r for r in rows if r["published_ts"] and now_ts - r["published_ts"] <= max_age_hours * 3600]
+    rows = [r for r in rows if freshness.keep(r, now_ts, max_age_hours)]
     rows.sort(key=lambda r: r["published_ts"], reverse=True)
     out, seen = [], set()
     for r in rows:

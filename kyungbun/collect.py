@@ -13,7 +13,7 @@ from .config import DATA_DIR, Settings
 from .market_calendar import is_trading_day, previous_trading_day
 from zoneinfo import ZoneInfo
 
-from . import state
+from . import freshness, state
 from .sources import cnn, dart, econcal, experts, fed, naver, news, yahoo
 
 KR_INDEXES = ["KOSPI", "KOSDAQ"]
@@ -202,7 +202,10 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=3 if kind == "early" else 5)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
-        snap["expert_views"] = _experts(settings, kind, errors, now, max_age_hours=6)
+        views = _experts(settings, kind, errors, now, max_age_hours=6)
+        kospi = next((r.get("change_pct") for r in snap["kr_indexes"] if r.get("code") == "KOSPI"), None)
+        snap["expert_views"], warns = freshness.drop_contradicting(views, kospi)
+        snap["warnings"] += warns
     elif kind == "closing":
         snap["basis"] = {"kr_close": f"{now.month}/{now.day} 종가 기준", "live": _hm(now)}
         snap["kr_indexes"] = _kr_indexes(errors)

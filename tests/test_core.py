@@ -1,3 +1,4 @@
+from email.utils import formatdate
 import json
 from datetime import date
 from pathlib import Path
@@ -132,10 +133,10 @@ def test_dart_filter():
 
 
 def test_news_parse_strips_source():
-    rss = b"""<?xml version="1.0"?><rss><channel><item>
+    rss = ("""<?xml version="1.0"?><rss><channel><item>
       <title>\xec\xbd\x94\xec\x8a\xa4\xed\x94\xbc \xec\x83\x81\xec\x8a\xb9 - \xed\x95\x9c\xea\xb5\xad\xea\xb2\xbd\xec\xa0\x9c</title>
-      <link>https://example.com/a</link><source url="https://hankyung.com">\xed\x95\x9c\xea\xb5\xad\xea\xb2\xbd\xec\xa0\x9c</source>
-    </item></channel></rss>"""
+      <pubDate>{pub}</pubDate><link>https://example.com/a</link><source url="https://hankyung.com">\xed\x95\x9c\xea\xb5\xad\xea\xb2\xbd\xec\xa0\x9c</source>
+    </item></channel></rss>""").format(pub=formatdate()).encode()
     rows = news.parse_feed(rss)
     assert rows[0]["title"] == "코스피 상승" and rows[0]["source"] == "한국경제"
 
