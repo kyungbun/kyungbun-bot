@@ -132,10 +132,11 @@ def morning_followup(day: date, settings: Settings, errors, drafts_file: Path | 
     if sox and sox.get("change_pct") is not None and abs(sox["change_pct"]) >= SEMI_MOVE:
         for n in SEMI_STOCKS:
             add(n, "간밤 필라델피아 반도체")
-        got = [n for n in SEMI_STOCKS if n in watch]
-        if got:
-            out["semis"] = {"sox_change_pct": round(sox["change_pct"], 2), "stocks": got,
-                            "basis": (m.get("basis") or {}).get("us_close", "")}
+        # stocks: 시세를 정상으로 받은 종목(글에 꼭 있어야 함) / failed: 시세 수집 실패(차단하지 않고 경고만)
+        out["semis"] = {"sox_change_pct": round(sox["change_pct"], 2),
+                        "stocks": [n for n in SEMI_STOCKS if n in watch],
+                        "failed": [n for n in SEMI_STOCKS if n not in watch],
+                        "basis": (m.get("basis") or {}).get("us_close", "")}
     text = morning_text_today(day, drafts_file)
     cps = repeat.checkpoint_lines(text) if text else []
     if cps:

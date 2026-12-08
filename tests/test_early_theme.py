@@ -125,3 +125,28 @@ def test_same_slot_yesterday_and_today_previous(tmp_path):
     warns = repeat.check(_early_text("외국인 매도에 코스피가 밀렸습니다. " + REAL), snap)
     assert any("전날 같은 시간대 발송본" in w and "글자 그대로" in w for w in warns)
     assert repeat.check(_early_text("외국인 매도에 코스피가 밀리며 출발했습니다."), snap) == []
+
+
+def test_quote_failure_is_warning_not_block(tmp_path, monkeypatch):
+    """삼성전자·SK하이닉스 시세 수집 실패 → 검증 실패 아님, 경고만 (2026-12-08 요청)."""
+    monkeypatch.setattr(regen, "find_snapshot", lambda *a, **k: _morning_snap(tmp_path, 2.4))     # [임의]
+
+    def broken(code):
+        if code == "000660":
+            raise TimeoutError("naver")
+        return _quote(code)
+    errors = []
+    out = collect.morning_followup(DAY, None, errors, drafts_file=tmp_path / "none.json", quote=broken)
+    assert out["semis"]["stocks"] == ["삼성전자"] and out["semis"]["failed"] == ["SK하이닉스"]
+    snap = {"kind": "early", "morning_followup": out, "watch_stocks": out["watch"]}
+    text = "⏰ 제목\n📊 지수\n• 삼성전자 🔽-1.10% (간밤 필라델피아 반도체 🔺+2.40%)\n"
+    assert validate.check_core_theme(text, snap) == []                          # 받은 종목은 들어 있음
+    assert any("SK하이닉스 시세 수집 실패" in w for w in validate.warnings(text, snap))
+    # 둘 다 실패: 차단 없음, 경고만
+    out2 = collect.morning_followup(DAY, None, [], drafts_file=tmp_path / "none.json",
+                                    quote=lambda c: (_ for _ in ()).throw(TimeoutError("naver")))
+    snap2 = {"kind": "early", "morning_followup": out2}
+    assert validate.check_core_theme("⏰ 제목\n", snap2) == []
+    assert any("삼성전자, SK하이닉스 시세 수집 실패" in w for w in validate.warnings("⏰ 제목\n", snap2))
+    # 받은 종목이 글에서 빠지면 여전히 실패
+    assert validate.check_core_theme("⏰ 제목\n", snap)

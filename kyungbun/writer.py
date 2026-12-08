@@ -79,7 +79,7 @@ FORMATS = {
 • 코스피, 코스닥 (10:00 현재가, 등락률)
 • 원/달러 (DATA fx 의 vs 를 줄 끝 괄호로: '(전일 서울 종가 대비)')
 • 장중 수급: 개인/외국인/기관 (DATA investor_flows_intraday 가 있을 때만, '장중 잠정'이라고 밝힌다)
-• 반도체 대형주 (DATA morning_followup.semis 가 있으면 반드시, 한 줄): semis.stocks 종목의 현재 등락률(DATA watch_stocks)과 간밤 필라델피아 반도체 등락률(semis.sox_change_pct). 예 형식: '• 삼성전자 🔽-1.10% · SK하이닉스 🔽-2.30% (간밤 필라델피아 반도체 🔽-2.65%)'
+• 반도체 대형주 (DATA morning_followup.semis.stocks 가 비어 있지 않으면 반드시, 한 줄): semis.stocks 종목만 (semis.failed 는 시세가 없으니 쓰지 않는다), 그 종목의 현재 등락률(DATA watch_stocks)과 간밤 필라델피아 반도체 등락률(semis.sox_change_pct). 예 형식: '• 삼성전자 🔽-1.10% · SK하이닉스 🔽-2.30% (간밤 필라델피아 반도체 🔽-2.65%)'
 • 아침 체크포인트 결과 (DATA morning_followup.checkpoints 가 있을 때만, 한 줄): 아침에 짚은 업종·종목이 지금 어떻게 움직이는지. 숫자는 DATA watch_stocks·rankings·kr_indexes 값만 쓰고, 결과를 보여줄 근거가 없는 체크포인트는 쓰지 않는다
 
 🔥 특징주 (상승·하락 합쳐 2~3개, 뉴스·공시로 이유가 확인되는 종목만)
@@ -476,7 +476,7 @@ class TemplateWriter:
             lines += [f"💱 {r['name']} {_fmt_row(r)}{when}" for r in snap["fx"]] + [""]
         mf = snap.get("morning_followup") or {}
         watch = {r["name"]: r for r in snap.get("watch_stocks") or []}
-        if mf.get("semis") and watch:
+        if (mf.get("semis") or {}).get("stocks") and watch:
             # 10:00 핵심 테마: 간밤 필라델피아 반도체 ±2% → 반도체 대형주 한 줄 (지수 블록 안)
             if lines and lines[-1] == "":
                 lines.pop()

@@ -347,8 +347,20 @@ def check_role(text: str, kind: str | None) -> list[str]:
     return [f"{label}에 넣지 않는 섹션: {name}" for name in sorted(found)]
 
 
+def core_theme_warnings(snap: dict) -> list[str]:
+    """10:00: 반도체 대형주 시세 수집 실패 → 차단하지 않고 경고만."""
+    if snap.get("kind") != "early":
+        return []
+    semis = (snap.get("morning_followup") or {}).get("semis") or {}
+    if not semis.get("failed"):
+        return []
+    return [f"10:00 핵심 테마: 간밤 필라델피아 반도체 {semis.get('sox_change_pct', 0):+.2f}%인데 "
+            f"{', '.join(semis['failed'])} 시세 수집 실패 → 그 종목 등락률 없이 작성됨 (확인 필요)"]
+
+
 def check_core_theme(text: str, snap: dict) -> list[str]:
-    """10:00: 간밤 필라델피아 반도체가 ±2% 넘게 움직였으면 반도체 대형주 등락률 한 줄이 꼭 있어야 함."""
+    """10:00: 간밤 필라델피아 반도체가 ±2% 넘게 움직였으면 반도체 대형주 등락률 한 줄이 꼭 있어야 함.
+    시세를 정상으로 받은 종목(semis.stocks)이 글에서 빠졌을 때만 실패. 수집 실패(semis.failed)는 경고(core_theme_warnings)."""
     if snap.get("kind") != "early":
         return []
     semis = (snap.get("morning_followup") or {}).get("semis") or {}
@@ -395,6 +407,7 @@ def warnings(text: str, snap: dict | None) -> list[str]:
         return []
     from . import repeat, sentlog
     out = repeat.check(text, snap) + repeat.self_check(text, snap) + sentlog.check(text, snap)[1]
+    out += core_theme_warnings(snap)
     limit = ROLE_MAX_CHARS.get(snap.get("kind", ""))
     body = len(text.replace("⚠️ 정보 제공 목적이며 투자 권유가 아닙니다.", "").strip()) if limit else 0
     if limit and body > limit:
