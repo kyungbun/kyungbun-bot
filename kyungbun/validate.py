@@ -455,6 +455,52 @@ def check_flow_lead(text: str, snap: dict) -> list[str]:
     return fails
 
 
+def _sections(text: str) -> dict[str, list[str]]:
+    """제목 줄(• 로 시작하지 않는 줄) → 그 아래 • 줄들."""
+    out, head = {}, ""
+    for line in text.splitlines():
+        st = line.strip()
+        if not st:
+            continue
+        if st.startswith(("•", "-", "·")):
+            out.setdefault(head, []).append(st)
+        else:
+            head = st
+            out.setdefault(head, [])
+    return out
+
+
+def check_theme_outcome(text: str, snap: dict) -> list[str]:
+    """마감시황: 테마의 결말 첫 줄(변화 폭 1위) 종목이 빠지면 실패, 테마의 결말 종목이 대형주 섹션에 또 나오면 실패."""
+    to = snap.get("theme_outcome") or {}
+    if snap.get("kind") != "closing" or not to.get("lines"):
+        return []
+    secs = _sections(text)
+    theme_body = "\n".join(sum((b + [h] for h, b in secs.items() if "테마의 결말" in h), []))
+    big_body = "\n".join(sum((b for h, b in secs.items() if "대형주" in h), []))
+    fails = []
+    top = to["lines"][0]
+    top_names = [n for n in to.get("names") or [] if n in top]
+    if top_names and top_names[0] not in theme_body:
+        fails.append(f"테마의 결말 누락: 변화 폭 1위 '{top}' 이 빠짐")
+    dup = [n for n in to.get("names") or [] if n in theme_body and n in big_body]
+    if dup:
+        fails.append(f"테마의 결말과 대형주 흐름 중복: {', '.join(dup)} (대형주 섹션에서 빼기)")
+    return fails
+
+
+REPRO_MARK = "재현에 쓸 그날 값이 없는 항목"
+
+
+def check_repro_block(text: str, snap: dict) -> list[str]:
+    """'⚠️ 재현에 쓸 그날 값이 없는 항목'·'[실제 값 없음]'은 regen·테스트 재현 전용 → 실제 발송 초안에 있으면 실패."""
+    if snap.get("reproduction") or snap.get("replay_of"):
+        return []
+    if REPRO_MARK in text or "[실제 값 없음]" in text:
+        return ["재현 전용 블록('[실제 값 없음]')이 실제 발송 초안에 들어 있음"]
+    return []
+
+
 FACT_HEAD = re.compile(r"장중 흐름|테마의 결말|아침 신호|속보 결말|대형주")
 SOURCE_ONLY = re.compile(r"\(([^()\d%]*[가-힣A-Za-z][^()\d%]*)\)\s*$")
 
@@ -477,6 +523,22 @@ def check_fact_sources(text: str) -> list[str]:
     return fails
 
 
+FORECAST_PREV = re.compile(r"예상\s*([^,()\n]+?)\s*,\s*이전\s*([^,()\n]+?)\s*\)")
+
+
+def forecast_previous_warnings(text: str, snap: dict) -> list[str]:
+    """일정의 예상치와 이전치가 완전히 같으면 경고 (예: '예상 1.0%·3.4%, 이전 1.0%·3.4%' - 수집 칸이 섞였을 수 있음)."""
+    out = list(snap.get("calendar_warnings") or [])
+    for line in text.splitlines():
+        for m in FORECAST_PREV.finditer(line):
+            a, b = (sorted(x.strip() for x in g.split("·")) for g in m.groups())
+            if a == b:
+                w = f"일정 예상치와 이전치가 같음: {line.strip()[:60]}"
+                if not any(m.group(0) in o for o in out):
+                    out.append(w)
+    return out
+
+
 def warnings(text: str, snap: dict | None) -> list[str]:
     """발송을 막지 않는 경고 (검수 요청에 ⚠️ 로만 표시)."""
     if not snap:
@@ -484,6 +546,7 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     from . import repeat, sentlog
     out = repeat.check(text, snap) + repeat.self_check(text, snap) + sentlog.check(text, snap)[1]
     out += core_theme_warnings(snap)
+    out += forecast_previous_warnings(text, snap)
     limit = ROLE_MAX_CHARS.get(snap.get("kind", ""))
     body = len(text.replace("⚠️ 정보 제공 목적이며 투자 권유가 아닙니다.", "").strip()) if limit else 0
     if limit and body > limit:
@@ -503,6 +566,8 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_stock_reasons(text)
     fails += check_driver_lines(text)
     fails += check_flow_lead(text, snap)
+    fails += check_theme_outcome(text, snap)
+    fails += check_repro_block(text, snap)
     fails += check_fact_sources(text)
     fails += check_us_intraday(text, snap)
     fails += [f"기준가/수급 경고: {w}" for w in snap.get("warnings") or []]      # [2][4]

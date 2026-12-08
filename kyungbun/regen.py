@@ -138,6 +138,7 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
     if snap["kind"] == "morning":
         _upgrade_morning_basis(snap, settings.tz)
     # 일정은 다시 받지 않고 그날 스냅샷 값만 씀 (새로 받으면 발표 시각·예상치가 바뀐 값이 섞임). 없으면 [실제 값 없음]
+    snap["reproduction"] = True          # 재현 전용 표시('[실제 값 없음]' 블록) 허용 - 실제 발송 경로에는 없음
     missing = snap.setdefault("missing_values", [])
     if snap["kind"] == "morning":
         if "today_events" not in snap and "tomorrow_events" not in snap:

@@ -158,24 +158,45 @@ def _theme_of(name: str) -> str | None:
     return next((t for t, names in THEMES.items() if name in names), None)
 
 
-def theme_outcome(mentions: dict[str, dict], closes: dict[str, float]) -> dict:
+THEME_MAX_LINES = 3
+
+
+def _move(i: dict) -> float:
+    """처음 소개 → 마감 사이 변화 폭 (처음 값이 없으면 마감 등락률 크기)."""
+    return abs(i["close"] - i["pct"]) if i.get("pct") is not None else abs(i["close"])
+
+
+def theme_outcome(mentions: dict[str, dict], closes: dict[str, float], peers: dict[str, float] | None = None) -> dict:
     """mentions: {종목: {"pct": 처음 소개한 등락률, "slot": '10:00'}} / closes: {종목: 마감 등락률}
-    → {"items": [...], "themes": [{"theme", "stocks"}], "lines": [...]} (마감 값이 있는 종목만)"""
+    peers: 그날 다룬 종목과 같은 테마의 다른 종목 마감 등락률 (예: LG에너지솔루션을 다뤘으면 삼성SDI)
+    → {"items", "themes", "lines", "names"} 줄 순서 = 변화 폭이 큰 순 (같은 테마는 한 줄, 최대 3줄)"""
     items = [{"name": n, "slot": m.get("slot", ""), "pct": m.get("pct"), "close": closes[n], "theme": _theme_of(n)}
              for n, m in mentions.items() if closes.get(n) is not None]
+    mentioned_themes = {i["theme"] for i in items if i["theme"]}
+    for n, c in (peers or {}).items():
+        if c is not None and n not in mentions and _theme_of(n) in mentioned_themes:
+            items.append({"name": n, "slot": "", "pct": None, "close": c, "theme": _theme_of(n), "peer": True})
     groups: dict[str, list] = {}
     for it in items:
         if it["theme"]:
             groups.setdefault(it["theme"], []).append(it)
-    themes = [{"theme": t, "stocks": [i["name"] for i in g]} for t, g in groups.items() if len(g) >= 2]
-    grouped = {n for th in themes for n in th["stocks"]}
+    groups = {t: g for t, g in groups.items() if len(g) >= 2}
 
     def one(i):
         first = f"{i['slot']} {i['pct']:+.2f}% → " if i.get("pct") is not None and i.get("slot") else ""
         return f"{i['name']} {first}마감 {i['close']:+.2f}%"
-    lines = [f"{th['theme']}: " + " · ".join(one(i) for i in items if i["name"] in th["stocks"]) for th in themes]
-    lines += [one(i) for i in items if i["name"] not in grouped]
-    return {"items": items, "themes": themes, "lines": lines}
+    units = []          # (점수, 줄, 종목들)
+    for t, g in groups.items():
+        g = sorted(g, key=lambda i: (i.get("peer", False), -_move(i)))      # 다룬 종목 먼저, 변화 큰 순
+        score = max(_move(i) for i in g if not i.get("peer")) + 0.5        # 같은 테마로 묶이면 우선
+        units.append((score, f"{t}: " + " · ".join(one(i) for i in g), [i["name"] for i in g]))
+    grouped = {n for _, _, ns in units for n in ns}
+    units += [(_move(i), one(i), [i["name"]]) for i in items if i["name"] not in grouped and not i.get("peer")]
+    units.sort(key=lambda u: -u[0])
+    units = units[:THEME_MAX_LINES]
+    themes = [{"theme": t, "stocks": [i["name"] for i in g]} for t, g in groups.items()]
+    return {"items": items, "themes": themes, "lines": [u[1] for u in units],
+            "names": [n for u in units for n in u[2]]}
 
 
 def morning_vs_close(morning_rows: list[dict], kr_indexes: list[dict], semis_close: dict[str, float]) -> dict | None:
@@ -263,7 +284,9 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
     mentions = mentions_today(day, hist)
     for n in mentions:
         closes[n] = close_of(n)
-    out["theme_outcome"] = theme_outcome(mentions, closes)
+    themes = {_theme_of(n) for n in mentions} - {None}
+    peers = {n: close_of(n) for t in themes for n in THEMES[t] if n not in mentions}
+    out["theme_outcome"] = theme_outcome(mentions, closes, peers)
     from . import regen
     sp = regen.find_snapshot(day, "morning", None, folder=snap_dir, settings=settings)
     morning_rows = []

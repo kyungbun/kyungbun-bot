@@ -34,13 +34,20 @@ def stocks_in(text: str, snap: dict) -> dict[str, float]:
                    key=len, reverse=True)
     out: dict[str, float] = {}
     for line in text.splitlines():
-        m = PCT.search(line)
-        if not m or not line.strip().startswith("•"):
+        if not PCT.search(line) or not line.strip().startswith("•"):
             continue
+        # 한 줄에 종목이 여럿이면('삼성전자 +1.2% · LG에너지솔루션 +4.47%') 종목마다 바로 뒤 등락률
+        spans = []
         for n in names:
-            if n in line:
+            for mm in re.finditer(re.escape(n), line):
+                if not any(mm.start() < e and s0 < mm.end() for s0, e, _ in spans):
+                    spans.append((mm.start(), mm.end(), n))
+        spans.sort()
+        for i, (_, e, n) in enumerate(spans):
+            seg = line[e: spans[i + 1][0] if i + 1 < len(spans) else len(line)]
+            m = PCT.search(seg)
+            if m:
                 out.setdefault(n, float(m[0].rstrip("%")))
-                break
     return out
 
 

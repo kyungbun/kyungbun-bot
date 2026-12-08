@@ -340,6 +340,8 @@ class BriefingBot:
             raise RuntimeError("테스트 모드 초안은 채널로 보낼 수 없습니다")
         if not self.s.channel_kr:
             raise RuntimeError("CHANNEL_KR 이 .env 에 없습니다")
+        if validate.REPRO_MARK in d.text or "[실제 값 없음]" in d.text:
+            raise RuntimeError("재현 전용 블록('[실제 값 없음]')이 든 초안은 채널로 보낼 수 없습니다")
         for ext in ("png", "jpg", "jpeg", "webp"):
             img = ASSETS_DIR / f"mood_{d.mood}.{ext}"
             if img.exists():

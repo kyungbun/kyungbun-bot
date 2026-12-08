@@ -80,10 +80,29 @@ def price_mismatches(text: str, snap: dict) -> list[tuple[str, str]]:
         vals = _values(snap, name)
         if not vals:
             continue
-        for m in re.finditer(rf"(\d{{1,3}}(?:,\d{{3}})+(?:\.\d+)?|\d{{3,}}(?:\.\d+)?)\s?{unit}", text):
-            if not _matches(float(m.group(1).replace(",", "")), vals):
+        num = r"(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{3,}(?:\.\d+)?)"
+        # 정확한 값('1,314.4원') 또는 구간 표현('1,319원대', '5,300선', '5,300포인트대')
+        for m in re.finditer(rf"{num}(\s?{unit})?(대(?!비)|선(?!물|행|거|발|택|두|수|박))?", text):
+            if not m.group(2) and not m.group(3):
+                continue
+            v = float(m.group(1).replace(",", ""))
+            if m.group(3):
+                if not _in_range(m.group(1), m.group(3), vals):
+                    out.append((name, m.group(0)))
+            elif not _matches(v, vals):
                 out.append((name, m.group(0)))
     return out
+
+
+def _in_range(raw: str, suffix: str, vals: list[float]) -> bool:
+    """'1,319원대' → 1,319 이상 1,320 미만, '1,310원대' → 1,310 이상 1,320 미만, '5,300선'·'5,300대' → 5,300 이상 5,400 미만
+    (끝자리 0 개수로 구간 폭)."""
+    if "." in raw:
+        return _matches(float(raw.replace(",", "")), vals)
+    digits = raw.replace(",", "")
+    v = int(digits)
+    width = 10 ** (len(digits) - len(digits.rstrip("0")))
+    return any(v <= x < v + width for x in vals)
 
 
 def scrub_prices(rows: list[dict], snap: dict) -> tuple[list[dict], list[str]]:

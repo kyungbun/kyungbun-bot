@@ -319,7 +319,12 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool, ne
         upcoming.append(f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]}) {i['text']} (D-{dday(i)})")
     return {"today_events": by_day.get(today.isoformat(), []), "tomorrow_events": by_day.get(tomorrow.isoformat(), []),
             "tomorrow_label": f"{tomorrow.month}/{tomorrow.day}({WEEKDAYS[tomorrow.weekday()]})",
-            "upcoming_key": upcoming}
+            "upcoming_key": upcoming,
+            # 수집 원본(예상·이전 칸 그대로)과 예상=이전 경고 → 파싱·출처 문제를 나중에 스냅샷으로 대조
+            "calendar_rows": [{"text": i["text"], "rows": i.get("rows", [])} for i in near + far[:UPCOMING_MAX]
+                              if i.get("rows")],
+            "calendar_warnings": [f"일정 예상치와 이전치가 같음: {i['text']}" for i in near + far[:UPCOMING_MAX]
+                                  if i.get("same_forecast_previous")]}
 
 
 def _us_last_session(errors) -> dict:
@@ -562,7 +567,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         # 내일 체크포인트: 아침과 같은 일정 데이터 (다음 거래일 일정 + 다가오는 주요 일정 D-N)
         nxt = next_trading_day(now.date(), settings.extra_holidays)
         ev = morning_events(settings, errors, now.date(), week_start=False, next_day=nxt)
-        snap.update({k: ev.get(k) for k in ("tomorrow_events", "tomorrow_label", "upcoming_key")})
+        snap.update({k: ev.get(k) for k in ("tomorrow_events", "tomorrow_label", "upcoming_key",
+                                            "calendar_rows", "calendar_warnings")})
         snap["tomorrow_title"] = f"다음 거래일({ev.get('tomorrow_label', '')}) 일정"
     elif kind == "weekly":
         snap["us_last_session"] = _us_last_session(errors)

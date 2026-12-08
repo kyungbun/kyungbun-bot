@@ -163,6 +163,8 @@ def parse_econ(rows: list[dict], query_day: date) -> list[dict]:
             v = _clean(r.get(field))
             if v and v not in item[field]:
                 item[field].append(v)
+        item.setdefault("rows", []).append({"event": event, "consensus": _clean(r.get("consensus")),
+                                            "previous": _clean(r.get("previous"))})     # 수집 원본 (나중에 대조용)
     return [_econ_item(it) for it in picked.values()]
 
 
@@ -175,8 +177,10 @@ def _econ_item(it: dict) -> dict:
     when = it["kst"].strftime("%H:%M ") if it["kst"] else ""
     text = f"{when}{it['flag']} {it['name']}" + (f" ({', '.join(extra)})" if extra else "")
     pri = 1 if any(k in it["name"] for k in TOP_EVENTS) else 2
+    same = bool(it.get("consensus")) and sorted(it["consensus"]) == sorted(it.get("previous") or [])
     return {"kst": it["kst"], "kst_date": it["kst_date"], "et_date": it["et_date"], "name": it["name"],
-            "text": text.strip(), "local": it.get("local", ""), "priority": pri}
+            "text": text.strip(), "local": it.get("local", ""), "priority": pri, "rows": it.get("rows", []),
+            "same_forecast_previous": same}
 
 
 FOMC_NAMES = {"미국 FOMC 금리 결정": (14, 0), "파월 의장 기자회견": (14, 30)}

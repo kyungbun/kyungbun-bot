@@ -133,7 +133,7 @@ FORMATS = {
 • intraday_path 의 points 와 장중 저점·고점을 시간 순서로 이어서. 예 형식: '코스닥: 장 초반 -2%대 → 12:30 +0.4% → 마감 +3.15%'. 저점·고점 시각은 DATA 에 있을 때만 쓴다
 
 🧩 오늘 테마의 결말 (DATA theme_outcome.lines 가 있을 때만, 3줄 이내)
-• 그날 10:00·12:30·속보에서 다룬 종목의 마감 등락률. theme_outcome.themes 로 묶인 종목은 한 줄로. 예 형식: '2차전지: LG에너지솔루션 10:00 +4.47% → 마감 +7.95% · 삼성SDI 마감 +5.10%'
+• DATA theme_outcome.lines 를 순서 그대로 전부 쓴다 (변화 폭이 큰 순으로 이미 골라 둠: 빼거나 다른 종목으로 바꾸지 않는다). 같은 테마 종목은 한 줄로 묶여 있다. 예 형식: '2차전지: LG에너지솔루션 10:00 +4.47% → 마감 +7.95% · 삼성SDI 마감 +7.47%'
 
 🌅 아침 신호 대비 (DATA morning_vs_close 가 있을 때만, 한 줄): 아침 EWY·필라델피아 반도체와 실제 코스피·반도체 대형주 마감을 비교해 한 줄로 해석
 🚨 속보 결말 (DATA alert_outcome 이 있을 때만, 지수마다 한 줄): alert_outcome 의 text 그대로
@@ -142,7 +142,7 @@ FORMATS = {
 • 종목명 등락률 - 이유 (언론사)
 
 🏢 대형주 흐름
-• 시가총액 상위 종목 움직임 1~2줄
+• 시가총액 상위 종목 움직임 1~2줄. 테마의 결말에 쓴 종목(DATA theme_outcome.names)은 여기서 빼고, 남은 종목이 없으면 이 섹션을 생략한다 (테마의 결말이 우선)
 
 📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
 
@@ -552,7 +552,7 @@ class TemplateWriter:
             if snap.get("upcoming_key"):
                 lines.append("\n⏳ 다가오는 주요 일정")
                 lines += [f"• {e}" for e in snap["upcoming_key"]]
-        if snap.get("missing_values"):
+        if snap.get("missing_values") and (snap.get("reproduction") or snap.get("replay_of")):
             lines.append("\n⚠️ 재현에 쓸 그날 값이 없는 항목")
             lines += [f"• {m}: [실제 값 없음]" for m in snap["missing_values"]]
         if snap["kind"] == "weekly":
