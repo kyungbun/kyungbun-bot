@@ -80,3 +80,24 @@ def test_validate_check_includes_moves():
     q = {"테슬라": {"change_pct": 1.2}, "엔비디아": {"change_pct": 2.0}}                     # [임의]
     fails = validate.check(TEXT, {"kind": "morning", "as_of": "2026-12-09 07:45 KST", "us_stock_quotes": q})
     assert any("미국 종목 등락률 불일치" in f for f in fails)
+
+
+# [실제: 텔레그램 12/8 #94a1bc70 승인본] / [실제: 텔레그램 12/9 07:45 초안]
+A_1208 = "• 테슬라는 스페이스X와의 합병 논의 무산 소식에 10.36% 급락했고, 엔비디아도 5.72% 내렸습니다 (CBC뉴스)"
+B_1209 = "• 테슬라는 합병 무산 소식에 10% 급락했고, 엔비디아도 6% 하락했습니다 (머니투데이)"
+
+
+def test_real_a_b_same_story():
+    assert usnews.same_story(B_1209, A_1208)
+    prev = "☀️ 12/8(화) 경분이 아침 브리핑\n🇺🇸 간밤 미국장\n" + A_1208
+    today = "☀️ 12/9(수) 경분이 아침 브리핑\n🇺🇸 간밤 미국장\n" + B_1209
+    fails = usnews.check_prev_morning(today, prev)
+    assert len(fails) == 1 and "같은 기업·같은 사건" in fails[0]
+
+
+def test_not_same_story():
+    # 아래 문장들은 [임의]
+    assert not usnews.same_story("• 엔비디아는 실적 기대에 3% 올랐습니다 (이투데이)", A_1208)        # 기업 조합 다름
+    assert not usnews.same_story("• 테슬라와 엔비디아가 기술주 반등에 2% 안팎 올랐습니다 (이투데이)", A_1208)  # 사건 다름
+    assert not usnews.same_story("• 테슬라와 엔비디아가 나란히 급락했습니다 (이투데이)", A_1208)       # 방향 단어만 겹침
+    assert not usnews.same_story("• 뉴욕증시는 FOMC를 앞두고 상승했습니다 (이투데이)", A_1208)          # 기업 없음

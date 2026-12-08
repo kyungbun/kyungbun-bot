@@ -146,11 +146,44 @@ def _norm(s: str) -> str:
     return re.sub(r"[\s,.·'\"“”‘’…]", "", s)
 
 
+# 사건 단어 (어간으로 묶음). 방향 단어(상승·하락)만 겹치는 건 같은 사건으로 보지 않음
+EVENT_WORDS = {
+    "합병": r"합병", "무산": r"무산|결렬|논의\s?종료|철회|불발", "인수": r"인수", "분사": r"분사|분할",
+    "실적": r"실적|어닝|매출|영업이익", "가이던스": r"가이던스|전망치", "소송": r"소송|제소|판결",
+    "리콜": r"리콜", "규제": r"규제|제재|수출\s?통제", "관세": r"관세", "수주": r"수주|공급\s?계약",
+    "감원": r"감원|해고|구조조정", "보고서": r"보고서", "지연": r"지연|연기", "승인": r"승인|허가",
+    "급락": r"급락|폭락|곤두박질", "급등": r"급등|폭등|치솟",
+}
+DIRECTION_ONLY = {"급락", "급등"}
+
+
+def _companies(line: str) -> frozenset[str]:
+    from .collect import KR_STOCK_CODES
+    names = list(us_names()) + list(KR_STOCK_CODES)
+    return frozenset(n for n in names if n in line)
+
+
+def _events(line: str) -> set[str]:
+    return {k for k, rx in EVENT_WORDS.items() if re.search(rx, line)}
+
+
+def same_story(a: str, b: str) -> bool:
+    """같은 기업 조합 + 같은 사건 (숫자 반올림·출처·조사·어미 차이는 무시).
+    예) '테슬라는 스페이스X와의 합병 논의 무산 소식에 10.36% 급락했고, 엔비디아도 5.72% 내렸습니다 (CBC뉴스)'
+        ≈ '테슬라는 합병 무산 소식에 10% 급락했고, 엔비디아도 6% 하락했습니다 (머니투데이)'"""
+    ca, cb = _companies(a), _companies(b)
+    if not ca or ca != cb:
+        return False
+    common = _events(a) & _events(b)
+    return len(common) >= 2 and bool(common - DIRECTION_ONLY)
+
+
 def check_prev_morning(text: str, prev_text: str | None) -> list[str]:
     """전날 아침 발송본의 뉴스 문장(• 줄)과 같은 문장이 오늘 아침에 또 나오면 실패."""
     if not prev_text:
         return []
-    prev = [_norm(l) for l in _news_lines(prev_text)]
+    prev_lines = _news_lines(prev_text)
+    prev = [_norm(l) for l in prev_lines]
     prev = [p for p in prev if len(p) >= MIN_SAME_RUN]
     fails = []
     for line in _news_lines(text):
@@ -161,6 +194,11 @@ def check_prev_morning(text: str, prev_text: str | None) -> list[str]:
             if cur == p or _common_run(cur, p) >= max(MIN_SAME_RUN, int(min(len(cur), len(p)) * 0.6)):
                 fails.append(f"전날 아침 브리핑과 같은 뉴스 문장: '{line[:50]}'")
                 break
+        else:
+            for pl in prev_lines:
+                if same_story(line, pl):
+                    fails.append(f"전날 아침 브리핑과 같은 기사 내용(같은 기업·같은 사건): '{line[:50]}' ≈ '{pl[:40]}'")
+                    break
     return sorted(set(fails))
 
 
