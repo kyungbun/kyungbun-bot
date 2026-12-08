@@ -496,7 +496,10 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["week_start"] = today.weekday() == 0 or (today - kr_day).days >= 3
         if snap["week_start"]:
             snap["last_week_kr"] = _last_week_kr(errors, today)
-        snap.update(morning_events(settings, errors, today, snap["week_start"]))
+        nxt = next_trading_day(today, settings.extra_holidays)       # 금요일 아침 → 월요일 일정
+        snap.update(morning_events(settings, errors, today, snap["week_start"], next_day=nxt))
+        snap["tomorrow_title"] = (f"내일 일정 ({snap['tomorrow_label']})" if nxt == today + timedelta(days=1)
+                                  else f"다음 거래일({snap['tomorrow_label']}) 일정") if snap.get("tomorrow_label") else ""
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=16)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, (now - timedelta(days=1)).date(), now.date())

@@ -29,6 +29,9 @@ class Draft:
     warnings: list[str] = field(default_factory=list)   # 발송을 막지 않는 경고 (예: 직전 발송본과 표현 반복)
     test: bool = False      # 정해진 시간대 밖에서 /run 으로 만든 초안: 채널 발송 불가   # 발송 전 검증 실패 항목 (있으면 자동 발송 안 함)
     revising: str = ""      # 진행 중인 AI 수정 요청 (끝나면 비움). 재시작 뒤 남아 있으면 중단된 것 → 관리자에게 알림
+    failed_revise: str = ""  # 실패·중단된 AI 수정 요청 ('같은 요청으로 다시 수정' 버튼용)
+    version: int = 0        # 미리보기를 보낼 때마다 +1. 승인 버튼은 최신 버전에만 유효
+    preview_message_id: int | None = None   # 최신 미리보기(버튼 달린 본문) 메시지
 
 
 class DraftStore:

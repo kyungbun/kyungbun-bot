@@ -38,6 +38,7 @@ HELP = """🐱 경분이 비서 사용법
 /deploy       — GitHub 최신 코드 지금 배포 (원래는 2분마다 자동)
 /regen [날짜] — 그날 브리핑을 새 코드로 다시 만들어 비교 보고서 받기 (날짜 생략 시 오늘, 예: /regen 2026-12-07)
 /replaycheck [날짜] [종류] — 스냅샷 원본 값과 재현 값 나란히 (AI·외부 요청 없음, 기본 아침. 예: /replaycheck 2026-12-07)
+/log [분] — 최근 N분(기본 30분) 봇 로그 중 시작·중지·수정·오류 줄 (키·토큰은 가림)
 /alertlog [날짜] [시작] [끝] — 장중 속보 점검 기록 (시각·지수 등락률·점검 간격·속보 감지 시간. 예: /alertlog 12/9 15:00 15:25)
 /pause        — 자동 일정 잠시 멈춤 (휴가 등)
 /resume       — 자동 일정 다시 시작
@@ -169,13 +170,21 @@ class BriefingBot:
 
     @staticmethod
     def _keyboard(d: Draft) -> InlineKeyboardMarkup:
+        """버튼에 초안 버전을 넣음: 승인·다시 쓰기는 가장 최근 미리보기 버튼만 유효."""
         first = (InlineKeyboardButton("🧪 테스트(발송 불가)", callback_data=f"test:{d.id}") if d.test
-                 else InlineKeyboardButton("✅ 승인·발송", callback_data=f"ok:{d.id}"))
+                 else InlineKeyboardButton("✅ 승인·발송", callback_data=f"ok:{d.id}:{d.version}"))
         return InlineKeyboardMarkup([[
             first,
-            InlineKeyboardButton("🔄 다시 쓰기", callback_data=f"re:{d.id}"),
+            InlineKeyboardButton("🔄 다시 쓰기", callback_data=f"re:{d.id}:{d.version}"),
             InlineKeyboardButton("❌ 취소", callback_data=f"no:{d.id}"),
         ]])
+
+    @staticmethod
+    def _revise_failed_keyboard(d: Draft) -> InlineKeyboardMarkup:
+        row = [] if d.test else [InlineKeyboardButton("✅ 원본으로 승인", callback_data=f"ok:{d.id}:{d.version}")]
+        row += [InlineKeyboardButton("✏️ 같은 요청으로 다시 수정", callback_data=f"rv:{d.id}"),
+                InlineKeyboardButton("❌ 취소", callback_data=f"no:{d.id}")]
+        return InlineKeyboardMarkup([row])
 
     async def _send_preview(self, bot, d: Draft, errors: list[str] | None = None, meter: usage.Meter | None = None):
         """meter: 이 초안을 만들 때 쓴 Claude 호출 합계 (검증용 판정 호출도 여기에 더해짐)."""
@@ -227,10 +236,17 @@ class BriefingBot:
             info.append(f"• 데이터 수집 실패 {len(errors)}건 (해당 정보는 빠짐): " + "; ".join(errors)[:600])
         info.append("• 고치려면 아래 초안에 답장하세요 (! 로 시작하면 AI 수정)")
         info.append(meter.line())
+        old_preview = d.preview_message_id
+        d.version += 1                    # 새 미리보기 = 새 버전 (이전 버전 버튼은 무효)
         m1 = await self._tell_admin(bot, "\n".join(info))
         m2 = await self._tell_admin(bot, d.text, reply_markup=self._keyboard(d))
         d.admin_message_ids += [m.message_id for m in (m1, m2) if m]
+        if m2:
+            d.preview_message_id = m2.message_id
         self.store.update(d)
+        if old_preview and old_preview != d.preview_message_id and self.s.admin_chat_id:
+            with contextlib.suppress(Exception):            # 이전 버전 버튼 지우기 (실패해도 버전 검사로 막힘)
+                await bot.edit_message_reply_markup(chat_id=self.s.admin_chat_id, message_id=old_preview, reply_markup=None)
 
     def _load_snapshot(self, d: Draft) -> dict | None:
         try:
@@ -342,7 +358,7 @@ class BriefingBot:
         d = self.store.get(context.job.data)
         if not d or d.status != PENDING:
             return
-        if self.s.briefings[d.kind].auto_publish_on_timeout and not d.checks and not d.test:
+        if self.s.briefings[d.kind].auto_publish_on_timeout and not d.checks and not d.test and not d.revising:
             await self.publish(context.bot, d)
             await self._tell_admin(context.bot, f"⏰ 승인 마감이 지나 #{d.id} {KIND_LABEL[d.kind]}을(를) 자동 발송했다옹.")
         else:
@@ -357,12 +373,22 @@ class BriefingBot:
         if not self._is_admin(update):
             await q.answer("권한이 없습니다.")
             return
-        action, _, draft_id = (q.data or "").partition(":")
+        parts = (q.data or "").split(":")
+        action, draft_id = parts[0], (parts[1] if len(parts) > 1 else "")
         if action == "regen":
             await q.answer()
-            await self._regen(context.bot, draft_id)
+            await self._regen(context.bot, (q.data or "").partition(":")[2])
             return
+        ver = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else None
         d = self.store.get(draft_id)
+        if d and d.status == PENDING and d.revising and action in ("ok", "re", "rv"):
+            await q.answer("✏️ 수정 중이라 승인할 수 없다옹. 수정본이 오면 그걸로 승인해 주세요", show_alert=True)
+            return
+        if d and d.status == PENDING and action in ("ok", "re") and ver != d.version and (ver is not None or d.version > 1):
+            await q.answer("이전 버전 초안이다옹. 가장 최근 수정본의 버튼으로 승인해 주세요.", show_alert=True)
+            with contextlib.suppress(Exception):
+                await q.edit_message_reply_markup(None)
+            return
         if d and d.test and action in ("ok", "test"):
             await q.answer("테스트 모드 초안은 채널로 보낼 수 없습니다. 정해진 시간에 다시 만들어 주세요.", show_alert=True)
             return
@@ -397,6 +423,11 @@ class BriefingBot:
                 await q.message.reply_text(f"다시 쓰기 실패: {e}", reply_markup=self._keyboard(d))
                 return
             await self._send_preview(context.bot, d, meter=meter)
+        elif action == "rv":
+            if not d.failed_revise:
+                await q.message.reply_text("다시 할 수정 요청이 없다옹. 초안에 '!'로 답장해 주세요.")
+                return
+            await self._start_revise(context, d, d.failed_revise, q.message.reply_text)
 
     async def on_reply(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not self._is_admin(update):
@@ -411,24 +442,48 @@ class BriefingBot:
             return
         text = msg.text.strip()
         meter = usage.Meter()
+        if d.revising:
+            await msg.reply_text("✏️ 아직 AI 수정 중이다옹. 수정본이 온 뒤에 다시 보내 주세요.")
+            return
         if text.startswith("!"):
-            await msg.reply_text("✏️ AI가 고치는 중이다옹…")
-            # 수정 중에는 자동 배포가 재시작을 미루게 하고, 그래도 중단되면 재시작 뒤 알 수 있게 요청을 저장
-            d.revising = text[1:].strip()
-            self.store.update(d)
-            try:
-                async with _async_producing("revise"):
-                    with usage.metering(meter):
-                        d.text = await asyncio.to_thread(self.writer.revise, d.text, d.revising, self._load_snapshot(d))
-            except Exception as e:  # noqa: BLE001
-                d.revising = ""
-                self.store.update(d)
-                await msg.reply_text(f"AI 수정 실패: {e}")
-                return
-            d.revising = ""
-        else:
-            d.text = finalize(text)
+            await self._start_revise(context, d, text[1:].strip(), msg.reply_text)
+            return
+        d.text = finalize(text)
         await self._send_preview(context.bot, d, meter=meter)
+
+    async def _start_revise(self, context, d: Draft, instruction: str, reply):
+        """AI 수정 시작: 요청을 먼저 저장(revising) → 수정 중에는 승인 버튼이 막힘.
+        봇 프로그램에서는 백그라운드로 돌려, 수정 중 누른 버튼에 바로 '수정 중' 답을 줌."""
+        if d.revising:
+            await reply("✏️ 이미 수정 중이다옹. 끝나면 다시 요청해 주세요.")
+            return
+        d.revising, d.failed_revise = instruction, ""
+        self.store.update(d)
+        await reply("✏️ AI가 고치는 중이다옹… (끝날 때까지 승인 버튼은 막혀요)")
+        log.info("revise start #%s v%s", d.id, d.version)
+        app = getattr(context, "application", None)
+        if app is not None and hasattr(app, "create_task"):
+            app.create_task(self._revise(context.bot, d, instruction, reply))
+        else:
+            await self._revise(context.bot, d, instruction, reply)
+
+    async def _revise(self, bot, d: Draft, instruction: str, reply):
+        meter = usage.Meter()
+        try:
+            async with _async_producing("revise"):    # 수정 중에는 자동 배포가 재시작을 미룸
+                with usage.metering(meter):
+                    new_text = await asyncio.to_thread(self.writer.revise, d.text, instruction, self._load_snapshot(d))
+        except Exception as e:  # noqa: BLE001
+            log.warning("revise failed #%s: %s", d.id, e)
+            d.revising, d.failed_revise = "", instruction
+            self.store.update(d)
+            await self._tell_admin(bot, f"⚠️ #{d.id} AI 수정 실패: {type(e).__name__}: {str(e)[:200]}\n"
+                                        f"초안은 수정 전 그대로예요. 원본으로 승인할지, 같은 요청으로 다시 수정할지 골라 주세요.",
+                                   reply_markup=self._revise_failed_keyboard(d))
+            return
+        d.text, d.revising = new_text, ""
+        log.info("revise done #%s", d.id)
+        await self._send_preview(bot, d, meter=meter)
 
     # ---------- 실시간 속보 ----------
     async def job_alerts(self, context: ContextTypes.DEFAULT_TYPE):
@@ -602,6 +657,24 @@ class BriefingBot:
             for chunk in _chunks("📄 재현 초안 (숫자만 템플릿, AI 미사용, 발송 안 함)\n\n" + r["draft"]):
                 await self._tell_admin(context.bot, chunk)
 
+    async def cmd_log(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """관리자만: 최근 N분(기본 30분) 봇 로그 중 시작·중지·수정·오류 줄. 키·토큰은 가림. 임의 명령 실행 없음."""
+        if not self._is_admin(update):
+            return
+        args = list(context.args or [])
+        if len(args) > 1 or (args and not args[0].isdigit()):
+            await self._tell_admin(context.bot, "사용법: /log [분]  예: /log 60 (기본 30분, 최대 1440분)")
+            return
+        from . import botlog
+        minutes = max(1, min(int(args[0]) if args else 30, botlog.MAX_MINUTES))
+        lines = botlog.recent(minutes, datetime.now())
+        head = f"🧾 최근 {minutes}분 봇 로그 (시작·중지·수정·오류만, {len(lines)}줄)"
+        if not lines:
+            await self._tell_admin(context.bot, head + "\n해당 줄 없음 (로그 파일은 이 기능 배포 뒤부터 쌓입니다)")
+            return
+        for chunk in _chunks(head + "\n" + "\n".join(lines[-150:])):
+            await self._tell_admin(context.bot, chunk)
+
     async def cmd_alertlog(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """관리자만: 그날 속보 점검 기록 (시각·코스피·코스닥 등락률·환율, 간격 벌어짐, 속보 감지 시간)."""
         if not self._is_admin(update):
@@ -691,18 +764,23 @@ class BriefingBot:
 
     # ---------- 시작 ----------
     async def _post_init(self, app: Application):
+        log.info("bot start (pid %s)", os.getpid())
         now = self._now()
         for d in self.store.pending():  # 재시작 전 대기 중이던 초안의 마감 다시 걸기
             if d.kind not in KINDS:      # 없어진 브리핑 종류(예: 예전 opening)의 초안은 정리
                 d.status = EXPIRED
                 self.store.update(d)
                 continue
-            if d.revising and self.s.admin_chat_id:   # 재시작 때문에 끝나지 못한 AI 수정
-                await app.bot.send_message(self.s.admin_chat_id,
-                                           f"⚠️ #{d.id} 초안의 AI 수정 요청이 봇 재시작으로 중단됐다옹. 초안은 수정 전 그대로예요. "
-                                           f"필요하면 초안에 다시 답장해 주세요.\n요청: {d.revising[:200]}")
-                d.revising = ""
+            if d.revising:                             # 재시작 때문에 끝나지 못한 AI 수정
+                d.failed_revise, d.revising = d.revising, ""
                 self.store.update(d)
+                log.warning("revise interrupted by restart #%s", d.id)
+                if self.s.admin_chat_id:
+                    await app.bot.send_message(
+                        self.s.admin_chat_id,
+                        f"⚠️ #{d.id} 초안의 AI 수정 요청이 봇 재시작으로 중단됐다옹. 초안은 수정 전 그대로예요. "
+                        f"원본으로 승인할지, 같은 요청으로 다시 수정할지 골라 주세요.\n요청: {d.failed_revise[:200]}",
+                        reply_markup=self._revise_failed_keyboard(d))
             deadline = datetime.fromisoformat(d.deadline)
             if deadline <= now:
                 d.status = EXPIRED
@@ -712,10 +790,14 @@ class BriefingBot:
         if self.s.admin_chat_id:
             await app.bot.send_message(self.s.admin_chat_id, "🐱 경분이 비서가 출근했다옹! /help 로 사용법 확인")
 
+    async def _post_shutdown(self, app: Application):
+        log.warning("bot stop (pid %s, 작성 중: %s)", os.getpid(), ",".join(_busy) or "없음")
+
     def build(self) -> Application:
         if not self.s.telegram_token:
             raise SystemExit("TELEGRAM_BOT_TOKEN 이 .env 에 없습니다.")
-        app = ApplicationBuilder().token(self.s.telegram_token).post_init(self._post_init).build()
+        app = (ApplicationBuilder().token(self.s.telegram_token).post_init(self._post_init)
+               .post_shutdown(self._post_shutdown).build())
         app.add_handler(CommandHandler(["start", "help"], self.cmd_start))
         app.add_handler(CommandHandler("id", self.cmd_id))
         app.add_handler(CommandHandler("run", self.cmd_run))
@@ -723,6 +805,7 @@ class BriefingBot:
         app.add_handler(CommandHandler("regen", self.cmd_regen))
         app.add_handler(CommandHandler("replaycheck", self.cmd_replaycheck))
         app.add_handler(CommandHandler("alertlog", self.cmd_alertlog))
+        app.add_handler(CommandHandler("log", self.cmd_log))
         app.add_handler(CommandHandler("deploy", self.cmd_deploy))
         app.add_handler(CommandHandler("pause", self.cmd_pause))
         app.add_handler(CommandHandler("resume", self.cmd_resume))

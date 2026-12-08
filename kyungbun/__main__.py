@@ -142,6 +142,8 @@ def main(argv=None):
 
     if args.cmd == "run":
         from .bot import run
+        from .botlog import setup_file_log
+        setup_file_log()                    # /log 명령이 읽는 파일 (data/logs/bot.log)
         run(settings)
     elif args.cmd == "check":
         sys.exit(cmd_check(settings))

@@ -10,7 +10,7 @@ import pytest
 
 from kyungbun import bot as botmod
 from kyungbun.config import BriefingSchedule, Settings
-from kyungbun.review import CANCELLED, PUBLISHED, DraftStore
+from kyungbun.review import CANCELLED, PENDING, PUBLISHED, DraftStore
 from kyungbun.writer import DISCLAIMER, TemplateWriter
 
 FIX = Path(__file__).parent / "fixtures"
@@ -87,13 +87,20 @@ def test_full_review_flow(setup):
     # 2) 남이 버튼을 누르면 무시
     answers = []
 
-    async def answer(text=None):
+    async def answer(text=None, show_alert=False):
         answers.append(text)
 
     async def noop(*a, **k):
         return None
 
-    q = SimpleNamespace(data=f"ok:{d.id}", answer=answer, edit_message_reply_markup=noop,
+    # 예전 버튼(버전 1)은 수정 뒤 무효
+    q_old = SimpleNamespace(data=f"ok:{d.id}:1", answer=answer, edit_message_reply_markup=noop,
+                            message=SimpleNamespace(reply_text=lambda t, **k: fbot.send_message(ADMIN, t, **k)))
+    asyncio.run(b.on_button(update_for(ADMIN, callback_query=q_old), SimpleNamespace(bot=fbot)))
+    assert answers.pop() == "이전 버전 초안이다옹. 가장 최근 수정본의 버튼으로 승인해 주세요."
+    assert b.store.get(d.id).status != PUBLISHED and d.version == 2
+
+    q = SimpleNamespace(data=f"ok:{d.id}:{d.version}", answer=answer, edit_message_reply_markup=noop,
                         message=SimpleNamespace(reply_text=lambda t, **k: fbot.send_message(ADMIN, t, **k)))
     asyncio.run(b.on_button(update_for(999, callback_query=q), SimpleNamespace(bot=fbot)))
     assert answers == ["권한이 없습니다."] and b.store.get(d.id).status != PUBLISHED
@@ -540,12 +547,12 @@ def test_pending_draft_survives_restart(setup, tmp_path):
     assert b2.store.get(d.id).text.startswith("재시작 뒤 고친 마감시황")
 
     # 재시작 전 승인 버튼(callback ok:<id>) → 발송
-    async def answer(text=None):
+    async def answer(text=None, show_alert=False):
         return None
 
     async def noop(*a, **k):
         return None
-    q = SimpleNamespace(data=f"ok:{d.id}", answer=answer, edit_message_reply_markup=noop,
+    q = SimpleNamespace(data=f"ok:{d.id}:{b2.store.get(d.id).version}", answer=answer, edit_message_reply_markup=noop,
                         message=SimpleNamespace(reply_text=lambda t, **k: fbot.send_message(ADMIN, t, **k)))
     asyncio.run(b2.on_button(update_for(ADMIN, callback_query=q), SimpleNamespace(bot=fbot)))
     assert b2.store.get(d.id).status == PUBLISHED
@@ -620,3 +627,65 @@ def test_ai_revise_marks_busy_and_reports_interrupt(setup, monkeypatch):
     assert any("AI 수정 요청이 봇 재시작으로 중단" in m.text and "두 번째 수정 요청" in m.text
                for m in fbot.sent if m.chat_id == ADMIN)
     assert b2.store.get(d.id).revising == "" and b2.store.get(d.id).text.startswith("고친 마감시황 본문")
+
+
+def test_approve_blocked_while_revising_and_failure_choices(setup):
+    """수정 중 승인 차단 → 실패 시 '원본으로 승인 / 같은 요청으로 다시 수정' 버튼 → 다시 수정 성공 → 최신 버전만 승인.
+    문장은 [임의]."""
+    b, fbot, jq = setup
+    b._now = lambda: datetime(2026, 12, 8, 16, 1, tzinfo=ZoneInfo("Asia/Seoul"))
+    b.s.briefings["closing"] = BriefingSchedule(time(16, 0), time(17, 30), False)
+    asyncio.run(b.produce("closing", fbot, jq))
+    d = b.store.pending()[0]
+    v1 = d.version
+    answers = []
+
+    async def answer(text=None, show_alert=False):
+        answers.append(text)
+
+    async def noop(*a, **k):
+        return None
+
+    def press(data):
+        q = SimpleNamespace(data=data, answer=answer, edit_message_reply_markup=noop,
+                            message=SimpleNamespace(reply_text=lambda t, **k: fbot.send_message(ADMIN, t, **k)))
+        asyncio.run(b.on_button(update_for(ADMIN, callback_query=q), SimpleNamespace(bot=fbot)))
+
+    # 수정 중(revising 표시)인 초안: 승인 버튼은 막힘
+    d.revising = "첫 문장 고치기"
+    b.store.update(d)
+    press(f"ok:{d.id}:{v1}")
+    assert answers[-1] == "✏️ 수정 중이라 승인할 수 없다옹. 수정본이 오면 그걸로 승인해 주세요"
+    assert b.store.get(d.id).status == PENDING
+    d.revising = ""
+    b.store.update(d)
+
+    # AI 수정 실패 → 알림 + 원본 승인/다시 수정 버튼
+    calls = []
+
+    def revise(text, instruction, snap):
+        calls.append(instruction)
+        if len(calls) == 1:
+            raise TimeoutError("API 시간 초과")
+        return "다시 고친 마감시황"
+    b.writer.revise = revise
+    reply = SimpleNamespace(text="! 첫 문장 고치기", reply_to_message=SimpleNamespace(message_id=d.preview_message_id),
+                            reply_text=lambda t, **k: fbot.send_message(ADMIN, t))
+    asyncio.run(b.on_reply(update_for(ADMIN, message=reply, effective_chat=SimpleNamespace(id=ADMIN)), SimpleNamespace(bot=fbot)))
+    fail_msg = fbot.sent[-1]
+    assert "AI 수정 실패" in fail_msg.text
+    kb = [x.callback_data for x in fail_msg.kw["reply_markup"].inline_keyboard[0]]
+    assert kb == [f"ok:{d.id}:{v1}", f"rv:{d.id}", f"no:{d.id}"]
+    assert b.store.get(d.id).failed_revise == "첫 문장 고치기" and b.store.get(d.id).revising == ""
+
+    # 같은 요청으로 다시 수정 → 성공 → 새 버전 미리보기
+    press(f"rv:{d.id}")
+    d = b.store.get(d.id)
+    assert calls == ["첫 문장 고치기", "첫 문장 고치기"] and d.text.startswith("다시 고친 마감시황")
+    assert d.version == v1 + 1
+    # 원본(이전 버전) 승인 버튼은 무효, 최신 버전 버튼으로 승인
+    press(f"ok:{d.id}:{v1}")
+    assert answers[-1].startswith("이전 버전 초안") and b.store.get(d.id).status == PENDING
+    press(f"ok:{d.id}:{d.version}")
+    assert b.store.get(d.id).status == PUBLISHED
+    assert [m.text for m in fbot.sent if m.chat_id == CHANNEL][-1].startswith("다시 고친 마감시황")
