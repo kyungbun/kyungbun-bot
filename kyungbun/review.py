@@ -28,6 +28,7 @@ class Draft:
     checks: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)   # 발송을 막지 않는 경고 (예: 직전 발송본과 표현 반복)
     test: bool = False      # 정해진 시간대 밖에서 /run 으로 만든 초안: 채널 발송 불가   # 발송 전 검증 실패 항목 (있으면 자동 발송 안 함)
+    revising: str = ""      # 진행 중인 AI 수정 요청 (끝나면 비움). 재시작 뒤 남아 있으면 중단된 것 → 관리자에게 알림
 
 
 class DraftStore:

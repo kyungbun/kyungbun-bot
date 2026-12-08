@@ -144,7 +144,7 @@ FORMATS = {
 📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
 
 👀 내일 체크포인트 (3개 이내)
-• DATA tomorrow_events 가 있으면 '내일(tomorrow_label) …' 주요 일정, DATA upcoming_key 가 있으면 그 항목 그대로(D-N 유지)
+• DATA tomorrow_events 가 있으면 DATA tomorrow_title(예: '다음 거래일(12/14(월)) 일정')을 앞에 붙여 그 일정, DATA upcoming_key 가 있으면 그 항목 그대로(D-N 유지). 달력상 '내일'이라는 말 대신 tomorrow_title 을 쓴다(금요일 마감 → 월요일 일정)
 • 그 밖에는 DATA 뉴스 근거 있는 관전 포인트만
 
 🐱 경분이 한마디: (1~2문장, 규칙 9)
@@ -541,7 +541,8 @@ class TemplateWriter:
                 lines.append("\n📅 오늘 일정")
                 lines += [f"• {e}" for e in snap["today_events"]]
             if snap.get("tomorrow_events"):
-                lines.append(f"\n📅 내일 일정 ({snap.get('tomorrow_label', '')})".replace(" ()", ""))
+                lines.append("\n📅 " + (snap.get("tomorrow_title")
+                                         or f"내일 일정 ({snap.get('tomorrow_label', '')})".replace(" ()", "")))
                 lines += [f"• {e}" for e in snap["tomorrow_events"]]
             if snap.get("upcoming_key"):
                 lines.append("\n⏳ 다가오는 주요 일정")

@@ -447,8 +447,9 @@ def check_flow_lead(text: str, snap: dict) -> list[str]:
     for actor in ("기관", "외국인", "개인"):
         if actor == lead["lead"] or actor not in first:
             continue
+        near = re.compile(rf"{actor}[^,.·]{{0,8}}?(?:{BUY_WORDS.pattern})")   # 주체 바로 뒤의 매수·받침 표현만
         for sent in repeat.split_sentences(first):
-            if actor in sent and BUY_WORDS.search(sent) and lead["lead"] not in sent:
+            if near.search(sent) and lead["lead"] not in sent:
                 fails.append(f"수급 해석 오류: 첫 문장이 '{actor}' 중심인데 순매수 1위는 {lead['text']}")
                 break
     return fails

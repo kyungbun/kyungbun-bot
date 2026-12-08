@@ -83,3 +83,16 @@ def test_no_press_source_on_market_facts():
             "🔥 오늘의 특징주\n• 에코프로 🔺+4.00% - 유럽 수주 (머니투데이)\n")                       # [임의] 제외 표시 값
     fails = validate.check_fact_sources(text)
     assert len(fails) == 2 and "SK하이닉스" in fails[0] and "아침 신호" in fails[1]
+
+
+REAL_OPENING = ("🔔 12/8(화) 경분이 마감시황\n😺📈 코스피가 장 초반 약세를 딛고 2% 올라 5,300선을 되찾았고, 코스닥은 3%대 상승했습니다. "
+                "외국인이 대규모로 팔았지만 기관 매수가 지수를 받친 하루였습니다.\n")   # [실제: 12/8 16:00 마감시황 발송본]
+REAL_FLOWS = {"KOSPI": {"개인(억원)": -2168.0, "외국인(억원)": -10048.0, "기관(억원)": 3073.0}}  # [실제: 같은 발송본]
+
+
+def test_real_closing_opening_flagged_once():
+    snap = {"kind": "closing", "flow_lead": cc.flow_lead(REAL_FLOWS)}
+    fails = validate.check_flow_lead(REAL_OPENING, snap)
+    assert len(fails) == 1 and "'기관' 중심" in fails[0]                        # '외국인이 팔았지만'은 오탐 아님
+    fixed = REAL_OPENING.replace("기관 매수가 지수를 받친", "기타법인(9,143억)과 기관 매수가 지수를 끌어올린")  # 사용자 수정 요청 문장
+    assert validate.check_flow_lead(fixed, snap) == []

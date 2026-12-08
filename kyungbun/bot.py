@@ -413,12 +413,19 @@ class BriefingBot:
         meter = usage.Meter()
         if text.startswith("!"):
             await msg.reply_text("✏️ AI가 고치는 중이다옹…")
+            # 수정 중에는 자동 배포가 재시작을 미루게 하고, 그래도 중단되면 재시작 뒤 알 수 있게 요청을 저장
+            d.revising = text[1:].strip()
+            self.store.update(d)
             try:
-                with usage.metering(meter):
-                    d.text = await asyncio.to_thread(self.writer.revise, d.text, text[1:].strip(), self._load_snapshot(d))
+                async with _async_producing("revise"):
+                    with usage.metering(meter):
+                        d.text = await asyncio.to_thread(self.writer.revise, d.text, d.revising, self._load_snapshot(d))
             except Exception as e:  # noqa: BLE001
+                d.revising = ""
+                self.store.update(d)
                 await msg.reply_text(f"AI 수정 실패: {e}")
                 return
+            d.revising = ""
         else:
             d.text = finalize(text)
         await self._send_preview(context.bot, d, meter=meter)
@@ -690,6 +697,12 @@ class BriefingBot:
                 d.status = EXPIRED
                 self.store.update(d)
                 continue
+            if d.revising and self.s.admin_chat_id:   # 재시작 때문에 끝나지 못한 AI 수정
+                await app.bot.send_message(self.s.admin_chat_id,
+                                           f"⚠️ #{d.id} 초안의 AI 수정 요청이 봇 재시작으로 중단됐다옹. 초안은 수정 전 그대로예요. "
+                                           f"필요하면 초안에 다시 답장해 주세요.\n요청: {d.revising[:200]}")
+                d.revising = ""
+                self.store.update(d)
             deadline = datetime.fromisoformat(d.deadline)
             if deadline <= now:
                 d.status = EXPIRED

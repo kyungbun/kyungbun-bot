@@ -54,3 +54,22 @@ def test_monday_keeps_week_list(monkeypatch):
     ev = collect.morning_events(make_settings(), [], date(2026, 12, 7), True)
     assert [d["date"] for d in ev["this_week_events"]][:1] == ["2026-12-08"]
     assert ev["tomorrow_events"] == [] and ev["upcoming_key"] == []
+
+
+def test_closing_uses_next_trading_day(monkeypatch):
+    """마감시황 '내일 일정' = 다음 거래일: 금요일 12/11 → 월요일 12/14. 일정은 [임의]."""
+    from kyungbun.market_calendar import next_trading_day
+    assert next_trading_day(date(2026, 12, 11)) == date(2026, 12, 14)
+    assert next_trading_day(date(2026, 12, 24)) == date(2026, 12, 28)     # 성탄절(금) 휴장 → 월요일
+    assert next_trading_day(date(2026, 12, 8)) == date(2026, 12, 9)
+    items = [item(date(2026, 12, 12), (22, 30), "토요일 일정", 2),
+             item(date(2026, 12, 14), (10, 0), "10:00 🇨🇳 중국 산업생산", 2),
+             item(date(2026, 12, 16), (4, 0), "04:00 🇺🇸 미국 FOMC 금리 결정", 1)]
+    monkeypatch.setattr(collect, "_calendar_items",
+                        lambda s, e, start, end: ([i for i in items if start <= i["kst_date"] <= end], []))
+    ev = collect.morning_events(make_settings(), [], date(2026, 12, 11), False, next_day=date(2026, 12, 14))
+    assert ev["tomorrow_label"] == "12/14(월)"
+    assert ev["tomorrow_events"] == ["10:00 🇨🇳 중국 산업생산"]
+    assert ev["upcoming_key"] == ["12/16(수) 04:00 🇺🇸 미국 FOMC 금리 결정 (D-5)"]
+    snap = {"kind": "closing", "as_of": "2026-12-11 16:00 KST", **ev, "tomorrow_title": "다음 거래일(12/14(월)) 일정"}
+    assert "📅 다음 거래일(12/14(월)) 일정\n• 10:00 🇨🇳 중국 산업생산" in TemplateWriter().write(snap, "flat")

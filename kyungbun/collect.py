@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import events
 from .config import DATA_DIR, Settings
-from .market_calendar import is_trading_day, previous_trading_day
+from .market_calendar import is_trading_day, next_trading_day, previous_trading_day
 from zoneinfo import ZoneInfo
 
 from . import freshness, newsclean, relevance, state
@@ -291,7 +291,7 @@ UPCOMING_DAYS = 6          # 다가오는 주요 일정: 오늘부터 6일 뒤�
 UPCOMING_MAX = 4
 
 
-def morning_events(settings: Settings, errors, today: date, week_start: bool) -> dict:
+def morning_events(settings: Settings, errors, today: date, week_start: bool, next_day: date | None = None) -> dict:
     """아침 일정.
     - 월요일(주 첫 개장일): 이번 주 일정 전체(this_week_events) + 오늘 일정
     - 화~금: 오늘 일정 + 내일 일정 + 모레 이후 1주일 안의 주요 이벤트(FOMC·CPI 등)는 'D-2'처럼 남은 날짜와 함께
@@ -301,8 +301,8 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool) ->
         todays = [d for d in week if d["date"] == today.isoformat()]
         return {"this_week_events": week, "today_events": todays[0]["items"] if todays else [],
                 "tomorrow_events": [], "upcoming_key": []}
-    tomorrow = today + timedelta(days=1)
-    items, manual = _calendar_items(settings, errors, today, today + timedelta(days=UPCOMING_DAYS))
+    tomorrow = next_day or today + timedelta(days=1)     # 마감시황은 다음 거래일 (금요일 → 월요일)
+    items, manual = _calendar_items(settings, errors, today, max(tomorrow, today + timedelta(days=UPCOMING_DAYS)))
     cfg = settings.raw.get("calendar", {}) or {}
 
     def dday(it):
@@ -554,9 +554,11 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
             state.update(now.date(), closing_flows=snap["investor_flows"])     # 다음 날 'N일 연속' 판단용
         snap.update(closingctx.build(now.date(), snap, settings, fetch_range=naver.index_range,
                                      fetch_stock=naver.stock_basic, errors=errors))
-        # 내일 체크포인트: 아침과 같은 일정 데이터 (내일 일정 + 다가오는 주요 일정 D-N)
-        ev = morning_events(settings, errors, now.date(), week_start=False)
+        # 내일 체크포인트: 아침과 같은 일정 데이터 (다음 거래일 일정 + 다가오는 주요 일정 D-N)
+        nxt = next_trading_day(now.date(), settings.extra_holidays)
+        ev = morning_events(settings, errors, now.date(), week_start=False, next_day=nxt)
         snap.update({k: ev.get(k) for k in ("tomorrow_events", "tomorrow_label", "upcoming_key")})
+        snap["tomorrow_title"] = f"다음 거래일({ev.get('tomorrow_label', '')}) 일정"
     elif kind == "weekly":
         snap["us_last_session"] = _us_last_session(errors)
         day = snap["us_last_session"].get("session_date", "직전 거래일")

@@ -22,3 +22,11 @@ def previous_trading_day(d: date, extra_holidays: list[str] | None = None) -> da
     while not is_trading_day(p, extra_holidays):
         p -= timedelta(days=1)
     return p
+
+
+def next_trading_day(d: date, extra_holidays: list[str] | None = None) -> date:
+    """d 다음의 가장 가까운 개장일 (금요일 → 월요일, 공휴일 전날 → 다음 개장일)."""
+    n = d + timedelta(days=1)
+    while not is_trading_day(n, extra_holidays):
+        n += timedelta(days=1)
+    return n

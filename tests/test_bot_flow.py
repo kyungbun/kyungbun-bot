@@ -586,3 +586,37 @@ def test_alert_checks_logged_gap_warned_and_detect_lag(setup, tmp_path, monkeypa
     log_text = al.format_checks(day, "15:00", "15:25")
     assert "15:23 코스피 +1.50% · 코스닥 +3.03%" in log_text and "⚠️간격 15분" in log_text and "📣코스닥 속보" in log_text
 
+
+
+def test_ai_revise_marks_busy_and_reports_interrupt(setup, monkeypatch):
+    """'!' AI 수정: 수정 중에는 작성 중 표시(자동 배포가 재시작을 미룸), 재시작으로 끊기면 재시작 뒤 관리자에게 알림.
+    문장은 [임의] (12/8 마감시황 수정 요청을 흉내 냄)."""
+    b, fbot, jq = setup
+    b._now = lambda: datetime(2026, 12, 8, 16, 1, tzinfo=ZoneInfo("Asia/Seoul"))
+    b.s.briefings["closing"] = BriefingSchedule(time(16, 0), time(17, 30), False)
+    asyncio.run(b.produce("closing", fbot, jq))
+    d = b.store.pending()[0]
+    seen = {}
+
+    def revise(text, instruction, snap):
+        seen["busy"] = botmod.BUSY_FILE.exists()
+        seen["saved"] = DraftStore(b.store.path).get(d.id).revising     # 수정 요청이 파일에 먼저 저장됨
+        return "고친 마감시황 본문"
+    b.writer.revise = revise
+    reply = SimpleNamespace(text="! 첫 문장을 기타법인 중심으로", reply_to_message=SimpleNamespace(message_id=d.admin_message_ids[-1]),
+                            reply_text=lambda t, **k: fbot.send_message(ADMIN, t))
+    asyncio.run(b.on_reply(update_for(ADMIN, message=reply, effective_chat=SimpleNamespace(id=ADMIN)), SimpleNamespace(bot=fbot)))
+    assert seen == {"busy": True, "saved": "첫 문장을 기타법인 중심으로"}
+    assert b.store.get(d.id).text.startswith("고친 마감시황 본문") and b.store.get(d.id).revising == ""
+
+    # 수정 도중 재시작된 경우: 파일에 revising 이 남아 있음 → 새 봇이 알림, 초안은 그대로
+    d2 = b.store.get(d.id)
+    d2.revising = "두 번째 수정 요청"
+    b.store.update(d2)
+    b2 = botmod.BriefingBot(b.s)
+    b2.store = DraftStore(b.store.path)
+    b2._now = lambda: datetime(2026, 12, 8, 16, 12, tzinfo=ZoneInfo("Asia/Seoul"))
+    asyncio.run(b2._post_init(SimpleNamespace(job_queue=FakeJobQueue(), bot=fbot)))
+    assert any("AI 수정 요청이 봇 재시작으로 중단" in m.text and "두 번째 수정 요청" in m.text
+               for m in fbot.sent if m.chat_id == ADMIN)
+    assert b2.store.get(d.id).revising == "" and b2.store.get(d.id).text.startswith("고친 마감시황 본문")
