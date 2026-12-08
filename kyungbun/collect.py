@@ -78,6 +78,77 @@ def since_morning(day: date, snap: dict, settings: Settings) -> dict | None:
     return out
 
 
+SEMI_MOVE = 2.0                                     # 간밤 필라델피아 반도체가 ±2% 넘게 움직이면 10:00에 반도체 대형주 한 줄
+SEMI_STOCKS = ("삼성전자", "SK하이닉스")
+# 아침 체크포인트에 나온 국내 종목 → 10:00 결과 한 줄용 시세 코드
+KR_STOCK_CODES = {
+    "삼성전자": "005930", "SK하이닉스": "000660", "LG에너지솔루션": "373220", "삼성바이오로직스": "207940",
+    "현대차": "005380", "기아": "000270", "셀트리온": "068270", "네이버": "035420", "카카오": "035720",
+    "한화에어로스페이스": "012450", "LG화학": "051910", "삼성SDI": "006400", "KB금융": "105560",
+    "신한지주": "055550", "HD현대": "267250", "한미반도체": "042700", "에코프로": "086520", "알테오젠": "196170",
+    "두산에너빌리티": "034020", "SK이노베이션": "096770", "LG전자": "066570", "삼성물산": "028260",
+    "현대모비스": "012330", "HMM": "011200", "크래프톤": "259960",
+}
+
+
+def morning_text_today(day: date, drafts_file: Path | None = None) -> str:
+    """오늘 채널로 나간 아침 브리핑 본문 (없으면 '')."""
+    p = drafts_file or DATA_DIR / "drafts.json"
+    if not p.exists():
+        return ""
+    raw = json.loads(p.read_text(encoding="utf-8") or "{}")
+    sent = [d for d in raw.values() if d.get("kind") == "morning" and d.get("status") == "published"
+            and str(d.get("created_at", ""))[:10] == day.isoformat() and d.get("text")]
+    return max(sent, key=lambda d: d.get("created_at", ""))["text"] if sent else ""
+
+
+def morning_followup(day: date, settings: Settings, errors, drafts_file: Path | None = None,
+                     quote=None) -> dict | None:
+    """10:00 '그날의 핵심 테마' 재료.
+    - semis: 아침 스냅샷의 필라델피아 반도체가 ±SEMI_MOVE% 넘게 움직였으면 삼성전자·SK하이닉스 현재가 (10:00 필수 한 줄)
+    - checkpoints: 오늘 발송된 아침 브리핑의 체크포인트 항목, 그 안에 나온 국내 종목의 현재가(watch)"""
+    from . import regen, repeat      # 순환 import 방지
+    quote = quote or naver.stock_basic
+    out: dict = {}
+    sp = regen.find_snapshot(day, "morning", None, settings=settings)
+    sox, m = None, {}
+    if sp:
+        try:
+            m = json.loads(sp.read_text(encoding="utf-8"))
+            sox = next((r for r in m.get("global_markets") or [] if r.get("symbol") == "^SOX"), None)
+        except Exception:  # noqa: BLE001
+            sox = None
+    watch: dict[str, dict] = {}
+
+    def add(name: str, why: str):
+        if name in watch:
+            watch[name]["why"].append(why)
+            return
+        r = _try(errors, f"naver stock {name}", quote, KR_STOCK_CODES[name])
+        if r and r.get("change_pct") is not None:
+            watch[name] = {"name": name, "price": r.get("price"), "change_pct": r.get("change_pct"),
+                           "change": r.get("change"), "why": [why]}
+
+    if sox and sox.get("change_pct") is not None and abs(sox["change_pct"]) >= SEMI_MOVE:
+        for n in SEMI_STOCKS:
+            add(n, "간밤 필라델피아 반도체")
+        got = [n for n in SEMI_STOCKS if n in watch]
+        if got:
+            out["semis"] = {"sox_change_pct": round(sox["change_pct"], 2), "stocks": got,
+                            "basis": (m.get("basis") or {}).get("us_close", "")}
+    text = morning_text_today(day, drafts_file)
+    cps = repeat.checkpoint_lines(text) if text else []
+    if cps:
+        out["checkpoints"] = cps
+        for cp in cps:
+            for n in sorted(KR_STOCK_CODES, key=len, reverse=True):
+                if n in cp:
+                    add(n, "아침 체크포인트")
+    if watch:
+        out["watch"] = list(watch.values())
+    return out or None
+
+
 def _flows(errors):
     out = {}
     for code in KR_INDEXES:
@@ -450,6 +521,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         kospi = next((r.get("change_pct") for r in snap["kr_indexes"] if r.get("code") == "KOSPI"), None)
         snap["expert_views"] = views
         snap["review_notes"] = freshness.direction_warnings(views, kospi)
+        if kind == "early":
+            snap["morning_followup"] = morning_followup(now.date(), settings, errors)
+            snap["watch_stocks"] = (snap["morning_followup"] or {}).get("watch", [])
         if kind == "midday":
             snap["since_morning"] = since_morning(now.date(), snap, settings)
     elif kind == "closing":

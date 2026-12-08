@@ -39,7 +39,8 @@ def _registry(snap: dict) -> dict[str, dict[str, dict]]:
     groups = {"daily": [snap.get(k) or [] for k in ("global_markets", "kr_previous_close", "kr_indexes", "fx")]
                        + [us.get("indexes") or [], us.get("sectors") or []],
               "weekly": [snap.get("last_week") or [], snap.get("last_week_kr") or []],
-              "stock": [us.get("bigtech") or []] + list((snap.get("rankings") or {}).values())}
+              "stock": [us.get("bigtech") or [], snap.get("watch_stocks") or []]
+                       + list((snap.get("rankings") or {}).values())}
     for g, lists in groups.items():
         for rows in lists:
             for r in rows:
@@ -346,6 +347,48 @@ def check_role(text: str, kind: str | None) -> list[str]:
     return [f"{label}에 넣지 않는 섹션: {name}" for name in sorted(found)]
 
 
+def check_core_theme(text: str, snap: dict) -> list[str]:
+    """10:00: 간밤 필라델피아 반도체가 ±2% 넘게 움직였으면 반도체 대형주 등락률 한 줄이 꼭 있어야 함."""
+    if snap.get("kind") != "early":
+        return []
+    semis = (snap.get("morning_followup") or {}).get("semis") or {}
+    missing = [n for n in semis.get("stocks") or [] if n not in text]
+    if not missing:
+        return []
+    return [f"10:00 핵심 테마 줄 빠짐: 간밤 필라델피아 반도체 {semis.get('sox_change_pct', 0):+.2f}%인데 "
+            f"{', '.join(missing)} 등락률이 없음"]
+
+
+# 특징주 이유가 '오른·내린 사실'의 반복인 경우 (예: '은행 테마 상승세', '강세 지속', '매수세 유입')
+MOVE_WORDS = r"(?:상승세|하락세|강세|약세|상승|하락|급등|급락|반등|랠리|오름세|내림세|매수세(?:\s*유입)?|매도세|수급\s*유입|순매수|순매도)"
+TAUTOLOGY = re.compile(
+    rf"^(?:\S+\s*)?(?:테마|업종|섹터|관련주|종목|주가|동반)?\s*(?:의\s*)?{MOVE_WORDS}"
+    r"(?:\s*(?:지속|이어|이어짐|이어져|확대|흐름|영향|에\s*동참|동참|속|중|분위기))*$")
+REASON_SPLIT = re.compile(r"\s[-–—]\s")
+SOURCE_TAIL = re.compile(r"\s*\([^()]*\)\s*$")
+
+
+def check_stock_reasons(text: str) -> list[str]:
+    """특징주·강세/약세 종목 줄: ' - ' 뒤 이유가 구체적인 사건이 아니라 등락 사실의 반복이면 실패."""
+    fails, inside = [], False
+    for line in text.splitlines():
+        st = line.strip()
+        if not st:
+            continue
+        if not st.startswith("•"):
+            inside = bool(STOCK_HEAD.search(st))
+            continue
+        if not inside:
+            continue
+        parts = REASON_SPLIT.split(st, maxsplit=1)
+        if len(parts) < 2:
+            continue
+        reason = SOURCE_TAIL.sub("", parts[1]).strip().rstrip(".")
+        if reason and TAUTOLOGY.match(reason):
+            fails.append(f"특징주 이유가 등락 사실 반복(구체적인 사건 아님): {st.lstrip('• ')[:40]} → 이유가 없으면 그 종목 빼기")
+    return fails
+
+
 def warnings(text: str, snap: dict | None) -> list[str]:
     """발송을 막지 않는 경고 (검수 요청에 ⚠️ 로만 표시)."""
     if not snap:
@@ -367,6 +410,8 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_numbers(text, snap)
     fails += check_block_basis(text, snap)
     fails += check_role(text, snap.get("kind"))
+    fails += check_core_theme(text, snap)
+    fails += check_stock_reasons(text)
     fails += check_us_intraday(text, snap)
     fails += [f"기준가/수급 경고: {w}" for w in snap.get("warnings") or []]      # [2][4]
     fails += check_week_vs_day(snap)

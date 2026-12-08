@@ -1,6 +1,8 @@
 """직전 발송본과 같은 표현 반복 경고 (발송은 막지 않음).
 
-- previous_sent: 같은 종류 브리핑 중 오늘 이전에 채널로 나간 마지막 발송본의 첫 인사 문장과 '경분이 한마디'
+- previous_sent: 같은 종류(같은 시간대) 브리핑 중 오늘 이전에 채널로 나간 마지막 발송본 = 전날 같은 시간대
+- previous_sent_today: 오늘 바로 앞에 채널로 나간 발송본(종류 무관, 예: 10:00 이면 07:45 아침)
+  둘 다 첫 인사 문장과 '경분이 한마디'만 비교
 - check: 오늘 첫 인사·한마디의 각 문장을 직전 발송본의 각 문장과 '문장 안에서만' 비교해
   띄어쓰기를 뺀 MIN_RUN 글자 이상 같은 구절이 있으면 경고. 시장 상용 표현(변동성이 이어질, FOMC를 앞두고 등)과
   흔한 어미는 반복으로 보지 않음.
@@ -9,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from . import remarks
@@ -40,17 +42,36 @@ def opening(text: str) -> str:
     return re.sub(r"^[^\w가-힣]+", "", lines[1]).strip()
 
 
-def previous_sent(kind: str, today: date, path: Path | None = None) -> dict | None:
+def _published(path: Path | None) -> list[dict]:
     p = path or DATA_DIR / "drafts.json"
     if not p.exists():
-        return None
+        return []
     raw = json.loads(p.read_text(encoding="utf-8") or "{}")
-    sent = [d for d in raw.values() if d.get("kind") == kind and d.get("status") == "published"
-            and str(d.get("created_at", ""))[:10] < today.isoformat() and d.get("text")]
+    return [d for d in raw.values() if d.get("status") == "published" and d.get("text")]
+
+
+def _ref(d: dict, label: str) -> dict:
+    return {"date": str(d["created_at"])[:10], "kind": d.get("kind"), "label": label,
+            "opening": opening(d["text"]), "remark": remarks.extract(d["text"])}
+
+
+def previous_sent(kind: str, today: date, path: Path | None = None) -> dict | None:
+    """전날(직전 거래일) 같은 시간대 발송본."""
+    sent = [d for d in _published(path) if d.get("kind") == kind and str(d.get("created_at", ""))[:10] < today.isoformat()]
     if not sent:
         return None
-    d = max(sent, key=lambda d: d.get("created_at", ""))
-    return {"date": str(d["created_at"])[:10], "opening": opening(d["text"]), "remark": remarks.extract(d["text"])}
+    return _ref(max(sent, key=lambda d: d.get("created_at", "")), "전날 같은 시간대 발송본")
+
+
+def previous_sent_today(kind: str, now: datetime, path: Path | None = None) -> dict | None:
+    """오늘 바로 앞에 나간 발송본 (다른 시간대 포함, 지금 만드는 것보다 먼저 만든 것)."""
+    day = now.date().isoformat()
+    cut = now.isoformat()
+    sent = [d for d in _published(path) if str(d.get("created_at", ""))[:10] == day
+            and str(d.get("created_at", "")) < cut]
+    if not sent:
+        return None
+    return _ref(max(sent, key=lambda d: d.get("created_at", "")), "오늘 직전 발송본")
 
 
 def split_sentences(text: str) -> list[str]:
@@ -86,19 +107,24 @@ def common_phrases(a: str, b: str, n: int = MIN_RUN) -> list[str]:
 
 
 def check(text: str, snap: dict) -> list[str]:
-    """경고 목록 (발송 차단 아님)."""
-    prev = snap.get("previous_sent") or {}
-    if not prev:
-        return []
-    before = split_sentences(prev.get("opening", "")) + split_sentences(prev.get("remark", ""))
+    """경고 목록 (발송 차단 아님). 비교 대상: 전날 같은 시간대 발송본, 오늘 직전 발송본."""
     out = []
-    for label, cur in (("첫 문장", opening(text)), ("한마디", remarks.extract(text))):
-        same = []
-        for s in split_sentences(cur):
-            for p in before:
-                same += [f for f in common_phrases(s, p) if f not in same]
-        if same:
-            out.append(f"직전 발송본({prev.get('date', '?')})과 같은 표현 반복({label}): {', '.join(same[:3])}")
+    for key, name in (("previous_sent", "전날 같은 시간대 발송본"), ("previous_sent_today", "오늘 직전 발송본")):
+        prev = snap.get(key) or {}
+        if not prev:
+            continue
+        before = split_sentences(prev.get("opening", "")) + split_sentences(prev.get("remark", ""))
+        for label, cur in (("첫 문장", opening(text)), ("한마디", remarks.extract(text))):
+            same, exact = [], []
+            for s in split_sentences(cur):
+                for p in before:
+                    if _norm(s) and _norm(s) == _norm(p):
+                        exact.append(s)
+                    same += [f for f in common_phrases(s, p) if f not in same]
+            if exact:
+                out.append(f"{name}({prev.get('date', '?')})과 글자 그대로 같은 문장({label}): {exact[0][:40]}")
+            elif same:
+                out.append(f"{name}({prev.get('date', '?')})과 같은 표현 반복({label}): {', '.join(same[:3])}")
     return out
 
 

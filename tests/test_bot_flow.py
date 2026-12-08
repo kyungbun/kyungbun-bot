@@ -510,7 +510,7 @@ def test_repeat_warning_shown_but_not_blocking(setup):
     d = b.store.pending()[0]
     info = [m.text for m in fbot.sent if "[검수 요청]" in m.text][-1]
     assert d.warnings and not any("반복" in c for c in d.checks)
-    assert "⚠️ 경고 1건 (발송은 막지 않음, 참고용)" in info and "직전 발송본(2026-12-04)" in info
+    assert "⚠️ 경고 1건 (발송은 막지 않음, 참고용)" in info and "전날 같은 시간대 발송본(2026-12-04)" in info
 
 
 def test_pending_draft_survives_restart(setup, tmp_path):

@@ -282,6 +282,8 @@ class BriefingBot:
             snap = await asyncio.to_thread(build_snapshot, kind, self.s, now)
         if not snap.get("previous_sent"):           # 직전 발송본의 첫 문장·한마디 (같은 표현 반복 막기)
             snap["previous_sent"] = repeat.previous_sent(kind, now.date(), self.store.path)
+        if not snap.get("previous_sent_today"):     # 오늘 바로 앞에 나간 발송본 (예: 10:00 이면 07:45 아침)
+            snap["previous_sent_today"] = repeat.previous_sent_today(kind, now, self.store.path)
         path = await asyncio.to_thread(save_snapshot, snap, test)
         mood = pick_mood(snap, self.s.mood_threshold_pct)
         note = ""

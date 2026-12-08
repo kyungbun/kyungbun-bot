@@ -56,4 +56,4 @@ def test_repeat_is_warning_not_block(tmp_path):
     snap = {"kind": "morning", "as_of": "2026-12-08 07:45 KST",
             "previous_sent": repeat.previous_sent("morning", date(2026, 12, 8), drafts(tmp_path))}
     assert not any("반복" in f for f in validate.check(TODAY_BAD, snap))
-    assert any("직전 발송본(2026-12-07)과 같은 표현 반복" in w for w in validate.warnings(TODAY_BAD, snap))
+    assert any("전날 같은 시간대 발송본(2026-12-07)과 같은 표현 반복" in w for w in validate.warnings(TODAY_BAD, snap))

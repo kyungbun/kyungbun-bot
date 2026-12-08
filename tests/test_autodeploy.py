@@ -17,6 +17,13 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(ad, "STATE", tmp_path / "deploy_state.json")
     monkeypatch.setattr(ad, "REQUEST", tmp_path / "deploy_request")
     monkeypatch.setattr(ad.os, "chdir", lambda p: None)
+    # 배포 흐름 테스트는 시계에 기대지 않게: 평일 14:00 [임의] (작성 시간대 밖), 작성 중 표시는 임시 폴더
+    # (실제 시계를 쓰면 09:55~10:10 처럼 작성 시간대에 돌린 테스트가 '미룸'으로 실패했음)
+    monkeypatch.setattr(ad, "BUSY", tmp_path / "producing")
+    real_quiet = ad.quiet_reason
+    from datetime import datetime as _d
+    from zoneinfo import ZoneInfo as _zi
+    monkeypatch.setattr(ad, "quiet_reason", lambda now=None: real_quiet(now or _d(2026, 12, 8, 14, 0, tzinfo=_zi("Asia/Seoul"))))
     st = {"head": "a" * 40, "origin": "b" * 40, "calls": [], "notes": [], "check_ok": True, "restart": [True]}
 
     def sh(*args, cwd=None, check=True, timeout=600):

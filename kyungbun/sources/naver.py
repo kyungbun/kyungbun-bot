@@ -53,6 +53,11 @@ def index_basic(code: str) -> dict:
     return parse_index_basic(get_json(f"{BASE}/index/{code}/basic"), code)
 
 
+def stock_basic(code: str) -> dict:
+    """종목 현재가 (예: 005930 삼성전자). 형식은 지수 basic 과 같음."""
+    return parse_index_basic(get_json(f"{BASE}/stock/{code}/basic"), code)
+
+
 def parse_daily(rows: list, code: str, name: str, before: str) -> dict | None:
     """일별 시세(/index/{code}/price)에서 before(YYYY-MM-DD) 이전의 마지막 거래일 종가."""
     for d in rows or []:
