@@ -1,0 +1,276 @@
+"""P1-4 마감시황 재료 (2026-12-08 요청).
+
+- flow_lead: 외국인·기관·개인·기타법인 중 순매수 규모가 가장 큰 주체 (해석의 중심)
+- other_streak: 기타법인 큰 순매수가 며칠 연속인지 (원인은 근거 기사 있을 때만 → 글쓰기 규칙)
+- intraday_path: 장중 저점·고점(시각은 속보 점검 기록에 있을 때만) + 10:00·12:30 스냅샷 + 마감
+- theme_outcome: 그날 10:00·12:30·속보에서 다룬 종목의 마감 등락률 (테마로 묶을 수 있으면 묶음)
+- morning_vs_close: 아침 EWY·필라델피아 반도체 vs 코스피·반도체 대형주 마감
+- alert_outcome: 그날 속보를 보낸 지수의 첫 속보 → 마지막 속보 → 마감
+값을 못 구하면 그 항목은 비워 둡니다 (글에서 빠짐).
+"""
+from __future__ import annotations
+
+import json
+from datetime import date, timedelta
+from pathlib import Path
+
+from . import state
+
+INDEX_NAME = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
+FLOW_ACTORS = (("외국인", "외국인(억원)"), ("기관", "기관(억원)"), ("개인", "개인(억원)"))
+OTHER_BIG = 5000.0              # 기타법인 '큰 순매수' 기준 (억원)
+STREAK_LOOKBACK = 5
+SEMIS = ("삼성전자", "SK하이닉스")
+SLOT_LABEL = {"early": "10:00", "midday": "12:30", "morning": "아침", "closing": "마감", "alert": "속보"}
+# 테마로 묶을 종목 (그날 다룬 종목 중 2개 이상 같은 테마면 한 줄로)
+THEMES = {
+    "2차전지": ("LG에너지솔루션", "삼성SDI", "에코프로", "에코프로비엠", "포스코퓨처엠", "LG화학", "엘앤에프", "SK이노베이션"),
+    "반도체": ("삼성전자", "SK하이닉스", "한미반도체", "DB하이텍", "리노공업", "이오테크닉스"),
+    "바이오": ("삼성바이오로직스", "셀트리온", "알테오젠", "유한양행", "HLB"),
+    "자동차": ("현대차", "기아", "현대모비스"),
+    "조선": ("HD현대중공업", "한화오션", "삼성중공업", "HD한국조선해양"),
+    "방산": ("한화에어로스페이스", "LIG넥스원", "현대로템", "한국항공우주"),
+    "금융": ("KB금융", "신한지주", "하나금융지주", "우리금융지주", "메리츠금융지주"),
+    "인터넷": ("네이버", "NAVER", "카카오"),
+}
+
+
+def _other(f: dict) -> float | None:
+    """기타법인(실제 값, 없으면 3주체 합의 반대로 추정)."""
+    if f.get("기타법인(억원)") is not None:
+        return f["기타법인(억원)"]
+    if f.get("기타법인 등(억원, 추정)") is not None:
+        return f["기타법인 등(억원, 추정)"]
+    vals = [f.get(k) for _, k in FLOW_ACTORS]
+    return None if any(v is None for v in vals) else round(-sum(vals))
+
+
+def flow_lead(flows: dict) -> dict:
+    """{code: {lead, amount, others: [(이름, 억원)], text}} 순매수 규모가 가장 큰 주체."""
+    out = {}
+    for code, f in (flows or {}).items():
+        actors = [(n, f.get(k)) for n, k in FLOW_ACTORS if f.get(k) is not None]
+        other = _other(f)
+        if other is not None:
+            actors.append(("기타법인" + ("" if f.get("기타법인(억원)") is not None else "(추정)"), other))
+        buyers = sorted([a for a in actors if a[1] > 0], key=lambda a: -a[1])
+        if not buyers:
+            continue
+        lead, amt = buyers[0]
+        text = f"{INDEX_NAME.get(code, code)} 순매수 1위 {lead} {amt:+,.0f}억"
+        if len(buyers) > 1:
+            text += f" (2위 {buyers[1][0]} {buyers[1][1]:+,.0f}억, {amt / buyers[1][1]:.1f}배)"
+        out[code] = {"lead": lead.replace("(추정)", ""), "amount": amt, "buyers": buyers, "text": text}
+    return out
+
+
+def _prev_days(today: date, n: int, holidays=()) -> list[date]:
+    from .market_calendar import previous_trading_day
+    out, d = [], today
+    for _ in range(n):
+        d = previous_trading_day(d, holidays)
+        out.append(d)
+    return out
+
+
+def _closing_flows(day: date, snap_dir: Path | None) -> dict | None:
+    """그날 마감 수급: 상태 파일(closing_flows) → 없으면 그날 마감 스냅샷."""
+    st = state.load(day).get("closing_flows")
+    if st:
+        return st
+    from . import regen
+    sp = regen.find_snapshot(day, "closing", None, folder=snap_dir)
+    if not sp:
+        return None
+    try:
+        return json.loads(sp.read_text(encoding="utf-8")).get("investor_flows") or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holidays=(),
+                 load=None) -> dict:
+    """{code: {"days": N, "amounts": [(날짜, 억원), ...]}} 기타법인 OTHER_BIG 이상 순매수가 오늘까지 N거래일 연속 (N>=2만)."""
+    load = load or (lambda d: _closing_flows(d, snap_dir))
+    out = {}
+    for code, f in (flows or {}).items():
+        v = _other(f)
+        if v is None or v < OTHER_BIG:
+            continue
+        amounts = [(today.isoformat(), v)]
+        for d in _prev_days(today, STREAK_LOOKBACK, holidays):
+            pf = (load(d) or {}).get(code)
+            pv = _other(pf) if pf else None
+            if pv is None or pv < OTHER_BIG:
+                break
+            amounts.append((d.isoformat(), pv))
+        if len(amounts) >= 2:
+            out[code] = {"days": len(amounts), "amounts": amounts,
+                         "text": f"{INDEX_NAME.get(code, code)} 기타법인 {len(amounts)}거래일 연속 큰 순매수 ("
+                                 + ", ".join(f"{d[5:].replace('-', '/')} {a:+,.0f}억" for d, a in reversed(amounts)) + ")"}
+    return out
+
+
+def _slot_pct(day: date, kind: str, code: str, snap_dir: Path | None, settings) -> float | None:
+    from . import regen
+    sp = regen.find_snapshot(day, kind, None, folder=snap_dir, settings=settings)
+    if not sp:
+        return None
+    try:
+        rows = json.loads(sp.read_text(encoding="utf-8")).get("kr_indexes") or []
+    except Exception:  # noqa: BLE001
+        return None
+    return next((r.get("change_pct") for r in rows if r.get("code") == code), None)
+
+
+def intraday_path(day: date, kr_indexes: list[dict], ranges: dict, extremes: dict,
+                  slots: dict) -> dict:
+    """{code: {points: [(라벨, %)], low, high, text}}
+    ranges: {code: {prev_close, high, low}} (네이버) / extremes: 속보 점검 기록 {code: {low:{pct,time}, high:{...}}}
+    slots: {code: {"10:00": %, "12:30": %}}"""
+    out = {}
+    for r in kr_indexes or []:
+        code = r.get("code")
+        if code not in INDEX_NAME or r.get("change_pct") is None:
+            continue
+        pts = [(t, p) for t, p in sorted((slots.get(code) or {}).items()) if p is not None]
+        item: dict = {"points": pts + [("마감", r["change_pct"])]}
+        rg = ranges.get(code)
+        ex = extremes.get(code) or {}
+        for side in ("low", "high"):
+            if rg and rg.get("prev_close"):
+                pct = round((rg[side] - rg["prev_close"]) / rg["prev_close"] * 100, 2)
+                seen = ex.get(side)
+                t = seen["time"] if seen and abs(seen["pct"] - pct) <= 0.05 else None
+                item[side] = {"pct": pct, "time": t}
+        seq = [f"{t} {p:+.2f}%" for t, p in item["points"]]
+        extra = []
+        for side, label in (("low", "장중 저점"), ("high", "장중 고점")):
+            if item.get(side):
+                s = item[side]
+                extra.append(f"{label} {s['pct']:+.2f}%" + (f"({s['time']})" if s.get("time") else ""))
+        item["text"] = f"{INDEX_NAME[code]}: " + " → ".join(seq) + (f" ({', '.join(extra)})" if extra else "")
+        out[code] = item
+    return out
+
+
+def _theme_of(name: str) -> str | None:
+    return next((t for t, names in THEMES.items() if name in names), None)
+
+
+def theme_outcome(mentions: dict[str, dict], closes: dict[str, float]) -> dict:
+    """mentions: {종목: {"pct": 처음 소개한 등락률, "slot": '10:00'}} / closes: {종목: 마감 등락률}
+    → {"items": [...], "themes": [{"theme", "stocks"}], "lines": [...]} (마감 값이 있는 종목만)"""
+    items = [{"name": n, "slot": m.get("slot", ""), "pct": m.get("pct"), "close": closes[n], "theme": _theme_of(n)}
+             for n, m in mentions.items() if closes.get(n) is not None]
+    groups: dict[str, list] = {}
+    for it in items:
+        if it["theme"]:
+            groups.setdefault(it["theme"], []).append(it)
+    themes = [{"theme": t, "stocks": [i["name"] for i in g]} for t, g in groups.items() if len(g) >= 2]
+    grouped = {n for th in themes for n in th["stocks"]}
+
+    def one(i):
+        first = f"{i['slot']} {i['pct']:+.2f}% → " if i.get("pct") is not None and i.get("slot") else ""
+        return f"{i['name']} {first}마감 {i['close']:+.2f}%"
+    lines = [f"{th['theme']}: " + " · ".join(one(i) for i in items if i["name"] in th["stocks"]) for th in themes]
+    lines += [one(i) for i in items if i["name"] not in grouped]
+    return {"items": items, "themes": themes, "lines": lines}
+
+
+def morning_vs_close(morning_rows: list[dict], kr_indexes: list[dict], semis_close: dict[str, float]) -> dict | None:
+    """아침 EWY·필라델피아 반도체 vs 코스피·반도체 대형주 마감."""
+    sig = {r.get("symbol"): r.get("change_pct") for r in morning_rows or []}
+    ewy, sox = sig.get("EWY"), sig.get("^SOX")
+    kospi = next((r.get("change_pct") for r in kr_indexes or [] if r.get("code") == "KOSPI"), None)
+    if kospi is None or (ewy is None and sox is None):
+        return None
+    left = " · ".join(x for x in (f"EWY {ewy:+.2f}%" if ewy is not None else "",
+                                   f"필라델피아 반도체 {sox:+.2f}%" if sox is not None else "") if x)
+    right = [f"코스피 {kospi:+.2f}%"] + [f"{n} {p:+.2f}%" for n, p in semis_close.items() if p is not None]
+    return {"ewy": ewy, "sox": sox, "kospi": kospi, "semis": semis_close,
+            "text": f"아침 신호 {left} → 마감 {', '.join(right)}"}
+
+
+def alert_outcome(hist: list[dict], kr_indexes: list[dict]) -> list[dict]:
+    """그날 속보를 보낸 지수: 첫 속보 → 마지막 속보 → 마감."""
+    close = {r.get("code"): r.get("change_pct") for r in kr_indexes or []}
+    out = []
+    for code, name in INDEX_NAME.items():
+        hs = [h for h in hist or [] if h.get("code") == code and h.get("type", "index") == "index"]
+        if not hs or close.get(code) is None:
+            continue
+        path = " → ".join(f"{h['change_pct']:+.2f}%" for h in (hs if len(hs) <= 2 else [hs[0], hs[-1]]))
+        out.append({"code": code, "count": len(hs), "close": close[code], "times": [h["time"] for h in hs],
+                    "text": f"{name} 속보({path})는 {close[code]:+.2f}%로 마감"})
+    return out
+
+
+def mentions_today(day: date, hist: list[dict]) -> dict[str, dict]:
+    """10:00·12:30 발송본과 속보에서 다룬 종목 → {종목: {pct, slot}} (처음 소개한 값)."""
+    sent = state.load(day).get("sent") or {}
+    out: dict[str, dict] = {}
+    for name, v in (sent.get("stocks") or {}).items():
+        if v.get("kind") in ("early", "midday"):
+            out[name] = {"pct": v.get("pct"), "slot": SLOT_LABEL[v["kind"]]}
+    return out
+
+
+def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_range=None,
+          fetch_stock=None, errors: list[str] | None = None) -> dict:
+    """마감 스냅샷에 넣을 P1-4 재료. 실패한 항목은 빼고 errors 에 남김."""
+    from . import alerts
+    errors = errors if errors is not None else []
+    out: dict = {}
+    flows = snap.get("investor_flows") or {}
+    out["flow_lead"] = flow_lead(flows)
+    try:
+        out["other_streak"] = other_streak(day, flows, snap_dir, getattr(settings, "extra_holidays", ()))
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"기타법인 연속: {type(e).__name__}: {e}")
+    ranges = {}
+    for code in INDEX_NAME:
+        try:
+            r = fetch_range(code) if fetch_range else None
+            if r:
+                ranges[code] = r
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"장중 고저 {code}: {type(e).__name__}: {e}")
+    extremes = (alerts.load_state(day.isoformat()).get("extremes") or {})
+    slots = {code: {"10:00": _slot_pct(day, "early", code, snap_dir, settings),
+                    "12:30": _slot_pct(day, "midday", code, snap_dir, settings)} for code in INDEX_NAME}
+    hist = alerts.history(day)
+    for h in hist:                                   # 속보 시점도 흐름의 점으로
+        if h.get("code") in slots and h.get("type", "index") == "index":
+            slots[h["code"]][h["time"]] = h.get("change_pct")
+    out["intraday_path"] = intraday_path(day, snap.get("kr_indexes"), ranges, extremes, slots)
+    out["alert_outcome"] = alert_outcome(hist, snap.get("kr_indexes"))
+    # 마감 등락률: 순위 목록에서 찾고, 없으면 종목 시세 조회
+    closes: dict[str, float] = {}
+    rows = {r.get("name"): r for rs in (snap.get("rankings") or {}).values() for r in rs if r.get("name")}
+    from .collect import KR_STOCK_CODES
+
+    def close_of(name):
+        if name in rows and rows[name].get("change_pct") is not None:
+            return rows[name]["change_pct"]
+        code = KR_STOCK_CODES.get(name) or (rows.get(name) or {}).get("code")
+        if code and fetch_stock:
+            try:
+                return (fetch_stock(code) or {}).get("change_pct")
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"종가 {name}: {type(e).__name__}: {e}")
+        return None
+    mentions = mentions_today(day, hist)
+    for n in mentions:
+        closes[n] = close_of(n)
+    out["theme_outcome"] = theme_outcome(mentions, closes)
+    from . import regen
+    sp = regen.find_snapshot(day, "morning", None, folder=snap_dir, settings=settings)
+    morning_rows = []
+    if sp:
+        try:
+            morning_rows = json.loads(sp.read_text(encoding="utf-8")).get("global_markets") or []
+        except Exception:  # noqa: BLE001
+            morning_rows = []
+    out["morning_vs_close"] = morning_vs_close(morning_rows, snap.get("kr_indexes"), {n: close_of(n) for n in SEMIS})
+    return out

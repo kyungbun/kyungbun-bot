@@ -548,6 +548,15 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=10)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
+        # P1-4: 수급 1위 주체, 기타법인 연속, 장중 흐름, 테마의 결말, 아침 신호 대비, 속보 결말
+        from . import closingctx
+        if snap["investor_flows"]:
+            state.update(now.date(), closing_flows=snap["investor_flows"])     # 다음 날 'N일 연속' 판단용
+        snap.update(closingctx.build(now.date(), snap, settings, fetch_range=naver.index_range,
+                                     fetch_stock=naver.stock_basic, errors=errors))
+        # 내일 체크포인트: 아침과 같은 일정 데이터 (내일 일정 + 다가오는 주요 일정 D-N)
+        ev = morning_events(settings, errors, now.date(), week_start=False)
+        snap.update({k: ev.get(k) for k in ("tomorrow_events", "tomorrow_label", "upcoming_key")})
     elif kind == "weekly":
         snap["us_last_session"] = _us_last_session(errors)
         day = snap["us_last_session"].get("session_date", "직전 거래일")

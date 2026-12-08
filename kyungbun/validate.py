@@ -68,6 +68,10 @@ def _name_pattern(n: str) -> str:
     return rf"(?<![가-힣A-Za-z]){re.escape(n)}"
 
 
+# 마감시황 P1-4 섹션 제목 (시세로 확인되는 사실, 여러 시점 값을 잇는 줄)
+PATH_HEAD = re.compile(r"장중 흐름|테마의 결말|아침 신호|속보 결말|^🚨")
+
+
 def check_numbers(text: str, snap: dict) -> list[str]:
     """[1] 메시지 숫자를 데이터 항목과 1:1로 대조.
 
@@ -82,6 +86,11 @@ def check_numbers(text: str, snap: dict) -> list[str]:
     for line in text.splitlines():
         stripped = line.strip()
         if not stripped:
+            continue
+        if not stripped.startswith(("•", "-", "·")) and PATH_HEAD.search(stripped):
+            section = "path"            # 장중 흐름·테마의 결말·아침 신호·속보 결말: 시점이 다른 값을 잇는 줄 → 대조 안 함
+            continue
+        if section == "path" and stripped.startswith(("•", "-", "·")):
             continue
         if not stripped.startswith(("•", "-", "·")) and "%" not in stripped:     # 섹션 제목·문단
             section = "weekly" if WEEK_HEAD.search(stripped) else "stock" if STOCK_HEAD.search(stripped) else "daily"
@@ -422,6 +431,51 @@ def check_driver_lines(text: str) -> list[str]:
     return fails
 
 
+BUY_WORDS = re.compile(r"매수|받쳤|받친|받치|사들|떠받|힘입|주도|끌어올")
+
+
+def check_flow_lead(text: str, snap: dict) -> list[str]:
+    """마감시황 첫 인사: 순매수 1위가 아닌 주체를 '지수를 받친 주인공'으로 쓰면 실패 (예: 기타법인 +9,143억인데 '기관 매수가 받친 하루')."""
+    if snap.get("kind") != "closing":
+        return []
+    lead = (snap.get("flow_lead") or {}).get("KOSPI") or next(iter((snap.get("flow_lead") or {}).values()), None)
+    if not lead:
+        return []
+    from . import repeat
+    first = repeat.opening(text)
+    fails = []
+    for actor in ("기관", "외국인", "개인"):
+        if actor == lead["lead"] or actor not in first:
+            continue
+        for sent in repeat.split_sentences(first):
+            if actor in sent and BUY_WORDS.search(sent) and lead["lead"] not in sent:
+                fails.append(f"수급 해석 오류: 첫 문장이 '{actor}' 중심인데 순매수 1위는 {lead['text']}")
+                break
+    return fails
+
+
+FACT_HEAD = re.compile(r"장중 흐름|테마의 결말|아침 신호|속보 결말|대형주")
+SOURCE_ONLY = re.compile(r"\(([^()\d%]*[가-힣A-Za-z][^()\d%]*)\)\s*$")
+
+
+def check_fact_sources(text: str) -> list[str]:
+    """시세로 확인되는 사실(장중 흐름·테마의 결말·아침 신호·속보 결말·대형주) 줄에 언론 출처를 붙이면 실패."""
+    fails, inside = [], False
+    for line in text.splitlines():
+        st = line.strip()
+        if not st:
+            continue
+        if not st.startswith("•"):
+            inside = bool(FACT_HEAD.search(st))
+            if inside and SOURCE_ONLY.search(st) and "%" in st:      # 제목 줄 자체가 내용인 경우(🌅·🚨 한 줄)
+                fails.append(f"시세 사실에 언론 출처: {st[:40]}")
+            continue
+        m = SOURCE_ONLY.search(st)
+        if inside and m and not re.search(r"기준|추정|대비|잠정", m.group(1)):
+            fails.append(f"시세 사실에 언론 출처: {st.lstrip('• ')[:40]} → 출처 빼기")
+    return fails
+
+
 def warnings(text: str, snap: dict | None) -> list[str]:
     """발송을 막지 않는 경고 (검수 요청에 ⚠️ 로만 표시)."""
     if not snap:
@@ -447,6 +501,8 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_core_theme(text, snap)
     fails += check_stock_reasons(text)
     fails += check_driver_lines(text)
+    fails += check_flow_lead(text, snap)
+    fails += check_fact_sources(text)
     fails += check_us_intraday(text, snap)
     fails += [f"기준가/수급 경고: {w}" for w in snap.get("warnings") or []]      # [2][4]
     fails += check_week_vs_day(snap)

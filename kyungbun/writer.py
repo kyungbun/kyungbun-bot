@@ -119,14 +119,23 @@ FORMATS = {
 ※ 장중 수치는 계속 바뀐다는 점은 오전 수급 줄의 '장중 잠정' 표시로 충분하다. 첫 인사에 '장중 수치는 계속 바뀌는 만큼 … 지켜보겠습니다' 같은 정해진 문장을 쓰지 않고, 그날 오전장 숫자(지수·수급·환율)를 해석하는 문장으로 쓴다.""",
     "closing": """[장 마감 시황 형식]
 🔔 {date}({weekday}) 경분이 마감시황
-{mood_emoji} (분위기 인사 1~2문장, 사람이 쓴 듯한 차분한 존댓말)
+{mood_emoji} (분위기 인사 1~2문장, 차분한 존댓말. 수급 해석은 DATA flow_lead 의 순매수 1위 주체를 중심에 둔다: 1위가 기타법인이면 '기관이 받쳤다'처럼 다른 주체를 주인공으로 쓰지 않는다. DATA other_streak 가 있으면 'N거래일 연속'을 쓴다. 기타법인 매수의 원인(연기금·증안펀드 등)은 DATA 뉴스에 근거 기사가 있을 때만 쓰고, 없으면 원인을 단정하지 않는다)
 
 📊 지수 마감 (DATA basis.kr_close)
 • 코스피, 코스닥 종가와 등락률, 원/달러 (DATA fx 의 vs 를 줄 끝 괄호로: '(오늘 서울 종가, 전일 서울 종가 대비)')
-• 수급: 개인/외국인/기관 순매수 (억원, DATA 있을 때만)
-• DATA flow_notes 가 있으면 그 문장을 그대로 한 줄로 (예: "코스피 기타법인 등 8,923억 순매수(추정)")
+• 수급: 개인/외국인/기관/기타법인 순매수 (억원, DATA 있을 때만. 기타법인이 추정치면 '(추정)')
+• DATA other_streak 가 있으면 그 text 를 한 줄로
 
-🔥 오늘의 특징주 (5개 이내, 뉴스·공시로 이유가 확인되는 종목만)
+📈 장중 흐름 (DATA intraday_path 가 있을 때만, 지수마다 한 줄)
+• intraday_path 의 points 와 장중 저점·고점을 시간 순서로 이어서. 예 형식: '코스닥: 장 초반 -2%대 → 12:30 +0.4% → 마감 +3.15%'. 저점·고점 시각은 DATA 에 있을 때만 쓴다
+
+🧩 오늘 테마의 결말 (DATA theme_outcome.lines 가 있을 때만, 3줄 이내)
+• 그날 10:00·12:30·속보에서 다룬 종목의 마감 등락률. theme_outcome.themes 로 묶인 종목은 한 줄로. 예 형식: '2차전지: LG에너지솔루션 10:00 +4.47% → 마감 +7.95% · 삼성SDI 마감 +5.10%'
+
+🌅 아침 신호 대비 (DATA morning_vs_close 가 있을 때만, 한 줄): 아침 EWY·필라델피아 반도체와 실제 코스피·반도체 대형주 마감을 비교해 한 줄로 해석
+🚨 속보 결말 (DATA alert_outcome 이 있을 때만, 지수마다 한 줄): alert_outcome 의 text 그대로
+
+🔥 오늘의 특징주 (5개 이내, 뉴스·공시로 이유가 확인되는 종목만, 테마의 결말에서 쓴 종목은 빼기)
 • 종목명 등락률 - 이유 (언론사)
 
 🏢 대형주 흐름
@@ -134,9 +143,12 @@ FORMATS = {
 
 📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
 
-👀 내일 체크포인트 (DATA 뉴스 근거 있는 것만, 2개 이내)
+👀 내일 체크포인트 (3개 이내)
+• DATA tomorrow_events 가 있으면 '내일(tomorrow_label) …' 주요 일정, DATA upcoming_key 가 있으면 그 항목 그대로(D-N 유지)
+• 그 밖에는 DATA 뉴스 근거 있는 관전 포인트만
 
-🐱 경분이 한마디: (1~2문장, 규칙 9)""",
+🐱 경분이 한마디: (1~2문장, 규칙 9)
+※ 장중 흐름·테마의 결말·아침 신호 대비·속보 결말·대형주 흐름은 시세 데이터로 확인되는 사실이므로 언론사 출처를 붙이지 않는다. 언론사 출처는 뉴스 기사로 확인한 이유에만 붙인다.""",
     "weekly": """[일요일 밤 주간 브리핑 형식]
 🗓 {date}({weekday}) 경분이 주간 브리핑
 {mood_emoji} (한 주를 돌아보는 인사 1~2문장, 차분한 존댓말)
@@ -492,6 +504,17 @@ class TemplateWriter:
             lines.append(f"💰 {code} 수급(억원) 개인 {_fmt_num(f.get('개인(억원)'), 0)} / "
                          f"외국인 {_fmt_num(f.get('외국인(억원)'), 0)} / 기관 {_fmt_num(f.get('기관(억원)'), 0)}")
         lines += [f"🏛 {n}" for n in snap.get("flow_notes") or []]
+        lines += [f"🏛 {v['text']}" for v in (snap.get("other_streak") or {}).values()]
+        # P1-4 마감시황: 시세로 확인되는 사실이라 출처 없음
+        paths = [v["text"] for v in (snap.get("intraday_path") or {}).values()]
+        if paths:
+            lines += ["\n📈 장중 흐름"] + [f"• {t}" for t in paths]
+        theme = (snap.get("theme_outcome") or {}).get("lines") or []
+        if theme:
+            lines += ["\n🧩 오늘 테마의 결말"] + [f"• {t}" for t in theme[:3]]
+        if snap.get("morning_vs_close"):
+            lines.append(f"\n🌅 {snap['morning_vs_close']['text']}")
+        lines += [f"🚨 {a['text']}" for a in snap.get("alert_outcome") or []]
         for name, rows in (snap.get("rankings") or {}).items():
             if "시가총액" in name:
                 continue

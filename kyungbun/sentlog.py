@@ -109,13 +109,29 @@ def filter_snapshot(snap: dict, sent: dict) -> list[str]:
     return notes
 
 
+EXEMPT_HEADS = ("테마의 결말",)
+
+
+def without_sections(text: str, heads: tuple[str, ...]) -> str:
+    """제목에 heads 가 들어간 섹션(다음 빈 줄·제목까지)을 뺀 본문."""
+    out, skip = [], False
+    for line in text.splitlines():
+        st = line.strip()
+        if st and not st.startswith("•"):
+            skip = any(h in st for h in heads)
+        if not skip:
+            out.append(line)
+    return "\n".join(out)
+
+
 def check(text: str, snap: dict) -> tuple[list[str], list[str]]:
     """(발송 막는 실패, 경고). 같은 종목·같은 등락률 반복은 실패, 큰 이벤트 재언급은 경고."""
     sent = snap.get("already_sent") or {}
     if not sent:
         return [], []
     fails, warns = [], []
-    for name, pct in stocks_in(text, snap).items():
+    # 마감시황 '오늘 테마의 결말'은 그날 다룬 종목의 결과를 다시 보여주는 섹션 → 같은 종목·등락률 반복 검사에서 제외
+    for name, pct in stocks_in(without_sections(text, EXEMPT_HEADS), snap).items():
         prev = (sent.get("stocks") or {}).get(name)
         if prev and abs(pct - prev["pct"]) < SAME_PCT:
             fails.append(f"오늘 이미 소개한 종목 반복: {name} ({prev['pct']:+.2f}% → {pct:+.2f}%, 새 정보 없으면 빼기)")
