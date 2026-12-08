@@ -559,6 +559,8 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     from . import repeat, sentlog
     out = repeat.check(text, snap) + repeat.self_check(text, snap) + sentlog.check(text, snap)[1]
     out += core_theme_warnings(snap)
+    from . import usnews
+    out += usnews.check_moves(text, snap)[1]
     out += forecast_previous_warnings(text, snap)
     limit = ROLE_MAX_CHARS.get(snap.get("kind", ""))
     body = len(text.replace("⚠️ 정보 제공 목적이며 투자 권유가 아닙니다.", "").strip()) if limit else 0
@@ -582,8 +584,12 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_theme_outcome(text, snap)
     fails += check_repro_block(text, snap)
     fails += check_tonight_preview(text)
-    from . import releases
+    from . import releases, usnews
     fails += releases.check(text, snap)
+    fails += usnews.check_moves(text, snap)[0]
+    if snap.get("kind") == "morning":
+        fails += usnews.check_prev_morning(text, usnews.prev_morning_text(date.fromisoformat(str(snap.get("as_of", ""))[:10]))
+                                           if re.match(r"\d{4}-\d{2}-\d{2}", str(snap.get("as_of", ""))) else None)
     fails += check_fact_sources(text)
     fails += check_us_intraday(text, snap)
     fails += [f"기준가/수급 경고: {w}" for w in snap.get("warnings") or []]      # [2][4]

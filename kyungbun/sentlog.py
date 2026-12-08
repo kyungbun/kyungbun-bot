@@ -87,9 +87,12 @@ def record(day: date, kind: str, text: str, snap: dict) -> dict:
             sent["links"].append(v["link"])
     if views:
         sent["expert_briefings"] += 1
+    by_kind = sent.setdefault("links_by_kind", {}).setdefault(kind, [])
     for link in news_used(text, snap):
         if link not in sent["links"]:
             sent["links"].append(link)
+        if link not in by_kind:
+            by_kind.append(link)
     for e in events_in(text):
         sent["events"].setdefault(e, kind)
     sent["kinds"].append(kind)

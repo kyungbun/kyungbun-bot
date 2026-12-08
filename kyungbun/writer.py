@@ -49,7 +49,7 @@ FORMATS = {
 
 🇺🇸 (DATA us_session.label) 미국장 (DATA basis.us_close)
 • 3대 지수, 필라델피아 반도체, VIX, 미국 10년물 금리 한 줄씩
-• 미국장을 움직인 이슈 1~2개 (뉴스 근거)
+• 미국장을 움직인 이슈 1~2개 (뉴스 근거: DATA news 중 us_market 이 true 인 기사만 = 직전 미국 정규장 마감 이후 기사. 종목 등락률을 쓰면 DATA us_stock_quotes 의 실제 값과 맞게, 없으면 등락률 없이)
 ※ 미국장 시점은 반드시 us_session.label 로 부른다. label 이 '간밤'이 아니면(주말·휴일 뒤) '간밤', '어젯밤', '전날 밤'이라는 말을 절대 쓰지 않는다.
 ※ us_session.intraday 가 true 면(미국 장이 열려 있는 시간에 만든 초안) 제목은 '🇺🇸 미국 장중 (DATA basis.us_close)' 그대로 쓰고, '마감', '종가', '마쳤다' 같은 말을 쓰지 않는다 (아직 장중인 값).
 

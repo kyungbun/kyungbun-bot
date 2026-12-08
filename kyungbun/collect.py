@@ -535,6 +535,18 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
                                   else f"다음 거래일({snap['tomorrow_label']}) 일정") if snap.get("tomorrow_label") else ""
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=16)
         errors += errs
+        # 간밤 미국장 기사: 직전 미국 정규장 마감 이후 발행분만, 전날 아침에 쓴 기사는 제외 (12/9 요청)
+        from . import sentlog, usnews
+        prev_sent = sentlog.load(previous_trading_day(today, settings.extra_holidays))
+        prev_links = set((prev_sent.get("links_by_kind") or {}).get("morning") or prev_sent.get("links") or [])
+        snap["news"], snap["us_news_notes"] = usnews.filter_news(snap["news"], now, prev_links, settings.tz)
+        # 기사에 나온 미국 종목의 실제 등락률 (본문 숫자 대조용)
+        names = usnews.mentioned(snap["news"])
+        if names:
+            q, errs = yahoo.quotes([(usnews.us_names()[n], n) for n in names])
+            errors += errs
+            snap["us_stock_quotes"] = {r["name"]: {"symbol": r.get("symbol"), "change_pct": r.get("change_pct"),
+                                                   "session": snap["us_session"]["date"]} for r in q}
         snap["disclosures"] = _dart(settings, errors, (now - timedelta(days=1)).date(), now.date())
         snap["expert_views"] = _experts(settings, kind, errors, now, max_age_hours=16, snap=snap)
     elif kind in ("early", "midday"):
@@ -631,7 +643,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
     if kind != "weekly":           # 오늘 이미 채널로 보낸 전문가·기사는 빼고, 종목·이벤트 이력은 글쓴이·검증에 넘김
         from . import sentlog
         snap["already_sent"] = sentlog.load(now.date())
-        snap["sent_filter_notes"] = sentlog.filter_snapshot(snap, snap["already_sent"])
+        snap["sent_filter_notes"] = sentlog.filter_snapshot(snap, snap["already_sent"]) + snap.pop("us_news_notes", [])
     newsclean.clean(snap)          # 같은 언론사·주제 합치기, 데이터와 다른 기사 속 시세 숫자 삭제
     snap["errors"] = errors
     return snap
