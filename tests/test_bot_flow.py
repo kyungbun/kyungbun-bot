@@ -550,3 +550,39 @@ def test_pending_draft_survives_restart(setup, tmp_path):
     asyncio.run(b2.on_button(update_for(ADMIN, callback_query=q), SimpleNamespace(bot=fbot)))
     assert b2.store.get(d.id).status == PUBLISHED
     assert [m.text for m in fbot.sent if m.chat_id == CHANNEL][-1].startswith("재시작 뒤 고친 마감시황")
+
+
+def test_alert_checks_logged_gap_warned_and_detect_lag(setup, tmp_path, monkeypatch):
+    """속보 점검마다 시각·등락률 기록, 간격 10분 초과 알림, 속보에 '기준 돌파 후 첫 점검까지 걸린 시간'.
+    시각·등락률은 [임의] (12/8 15:03~15:23 상황을 흉내 낸 값, 실제 서버 기록 아님)."""
+    from kyungbun import alerts as al
+    b, fbot, jq = setup
+    b.s.alerts = {"index_move_pct": 2.0, "max_per_day": 3}
+    sp = tmp_path / "alerts_state.json"
+    orig_load, orig_save = al.load_state, al.save_state
+    monkeypatch.setattr(al, "load_state", lambda today: orig_load(today, sp))
+    monkeypatch.setattr(al, "save_state", lambda st: orig_save(st, sp))
+    seq = {"15:03": 2.99, "15:08": 2.99, "15:23": 3.03}
+    cur = {}
+
+    def basic(code):
+        return {"code": code, "price": 700.0, "change_pct": seq[cur["t"]] if code == "KOSDAQ" else 1.5}
+    monkeypatch.setattr(botmod.naver, "index_basic", basic)
+    monkeypatch.setattr(botmod.yahoo, "quote", lambda s: (_ for _ in ()).throw(TimeoutError("fx")))
+    monkeypatch.setattr(botmod.alerts, "fetch_context", lambda *a, **k: {})
+    ctx = SimpleNamespace(bot=fbot)
+    for t in seq:
+        cur["t"] = t
+        h, m = map(int, t.split(":"))
+        b._now = lambda h=h, m=m: datetime(2026, 12, 8, h, m, tzinfo=ZoneInfo("Asia/Seoul"))
+        asyncio.run(b.job_alerts(ctx))
+    day = datetime(2026, 12, 8).date()
+    assert [(c["time"], c["KOSDAQ"]) for c in al.checks(day)] == [("15:03", 2.99), ("15:08", 2.99), ("15:23", 3.03)]
+    admin = [m.text for m in fbot.sent if m.chat_id == ADMIN]
+    assert any("점검 간격이 15분" in t and "15:08 → 15:23" in t for t in admin)
+    sent = al.history(day)[-1]
+    assert sent["detect"] == "직전 점검 15:08 +2.99% → 15:23 점검에서 감지: 기준 돌파 후 최대 15분"
+    assert any("⏱ 직전 점검 15:08" in t for t in admin)
+    log_text = al.format_checks(day, "15:00", "15:25")
+    assert "15:23 코스피 +1.50% · 코스닥 +3.03%" in log_text and "⚠️간격 15분" in log_text and "📣코스닥 속보" in log_text
+

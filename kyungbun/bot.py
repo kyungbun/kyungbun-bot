@@ -38,6 +38,7 @@ HELP = """🐱 경분이 비서 사용법
 /deploy       — GitHub 최신 코드 지금 배포 (원래는 2분마다 자동)
 /regen [날짜] — 그날 브리핑을 새 코드로 다시 만들어 비교 보고서 받기 (날짜 생략 시 오늘, 예: /regen 2026-12-07)
 /replaycheck [날짜] [종류] — 스냅샷 원본 값과 재현 값 나란히 (AI·외부 요청 없음, 기본 아침. 예: /replaycheck 2026-12-07)
+/alertlog [날짜] [시작] [끝] — 장중 속보 점검 기록 (시각·지수 등락률·점검 간격·속보 감지 시간. 예: /alertlog 12/9 15:00 15:25)
 /pause        — 자동 일정 잠시 멈춤 (휴가 등)
 /resume       — 자동 일정 다시 시작
 /id           — 내 텔레그램 ID 확인
@@ -430,8 +431,7 @@ class BriefingBot:
         if not (dtime(9, 5) <= now.time() <= dtime(15, 30)):
             return
         st = alerts.load_state(now.date().isoformat())
-        if st["count"] >= int(self.s.alerts.get("max_per_day", 3)):
-            return
+        capped = st["count"] >= int(self.s.alerts.get("max_per_day", 3))   # 한도여도 점검 기록은 남김
         indexes = []
         for code in alerts.INDEX_NAME:
             try:
@@ -444,7 +444,18 @@ class BriefingBot:
         except Exception as e:  # noqa: BLE001
             log.warning("alert fx: %s", e)
         hhmm = now.strftime("%H:%M")
+        # 매 점검 기록 (시각·등락률) + 점검 간격 감시
+        chk = alerts.record_check(now.date(), hhmm, now.timestamp(), indexes, fx)
+        log.info("alert check %s %s", hhmm, " ".join(f"{r.get('code')} {r.get('change_pct')}" for r in indexes))
+        if chk["gap_min"] and chk["gap_min"] > alerts.GAP_ALERT_MIN:
+            log.warning("alert check gap %.1f min (%s → %s)", chk["gap_min"], chk["prev"]["time"], hhmm)
+            await self._tell_admin(context.bot, f"⚠️ 속보 점검 간격이 {chk['gap_min']:g}분 벌어졌다옹 "
+                                                f"({chk['prev']['time']} → {hhmm}, 기준 {alerts.GAP_ALERT_MIN}분). "
+                                                f"그 사이 급변은 늦게 감지됐을 수 있어요.")
         alerts.observe(st, indexes, hhmm)            # 장중 최저·최고와 그 시각 (반전 기준점)
+        if capped:
+            alerts.save_state(st)
+            return
         events = alerts.decide(st, indexes, fx, self.s.alerts)
         alerts.save_state(st)
         for ev in events:
@@ -454,8 +465,11 @@ class BriefingBot:
                 ctx["observed"] = (st.get("extremes") or {}).get(ev["code"], {})
             text = alerts.render(ev, alerts.history(now.date()), ctx, hhmm)
             await context.bot.send_message(self.s.channel_kr, text)
-            alerts.record(now.date(), {**ev, "time": hhmm})       # 다음 속보의 반전·확대 판단용 발송 이력
-            note = f"\n\n(맥락 수집 실패: {'; '.join(errs)})" if errs else ""
+            det = alerts.detection(ev, chk["prev"], hhmm, now.timestamp())
+            log.info("alert sent %s %s: %s", hhmm, ev["code"], det["text"])
+            alerts.record(now.date(), {**ev, "time": hhmm, "detect": det["text"],     # 다음 속보의 반전·확대 판단용 발송 이력
+                                       "lag_max_min": det["lag_max_min"]})
+            note = f"\n\n⏱ {det['text']}" + (f"\n(맥락 수집 실패: {'; '.join(errs)})" if errs else "")
             await self._tell_admin(context.bot, "📣 속보를 채널에 보냈다옹:\n\n" + text + note)
 
     # ---------- 명령어 ----------
@@ -581,6 +595,23 @@ class BriefingBot:
             for chunk in _chunks("📄 재현 초안 (숫자만 템플릿, AI 미사용, 발송 안 함)\n\n" + r["draft"]):
                 await self._tell_admin(context.bot, chunk)
 
+    async def cmd_alertlog(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """관리자만: 그날 속보 점검 기록 (시각·코스피·코스닥 등락률·환율, 간격 벌어짐, 속보 감지 시간)."""
+        if not self._is_admin(update):
+            return
+        args = list(context.args or [])
+        times = [a for a in args if re.fullmatch(r"\d{1,2}:\d{2}", a)]
+        rest = [a for a in args if a not in times]
+        day = parse_day(rest[0] if rest else "", self._now().date())
+        if not day or len(rest) > 1 or len(times) > 2:
+            await self._tell_admin(context.bot, "사용법: /alertlog [날짜] [시작 HH:MM] [끝 HH:MM]  "
+                                                "예: /alertlog 12/9 15:00 15:25 (날짜 생략 시 오늘)")
+            return
+        start = times[0].zfill(5) if times else "00:00"
+        end = times[1].zfill(5) if len(times) > 1 else "23:59"
+        for chunk in _chunks(alerts.format_checks(day, start, end)):
+            await self._tell_admin(context.bot, chunk)
+
     async def cmd_deploy(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         """정해진 배포 서비스만 시작합니다 (임의 명령 실행 없음). 배포는 봇과 별도 서비스라 재시작돼도 끊기지 않음."""
         if not self._is_admin(update):
@@ -678,6 +709,7 @@ class BriefingBot:
         app.add_handler(CommandHandler("status", self.cmd_status))
         app.add_handler(CommandHandler("regen", self.cmd_regen))
         app.add_handler(CommandHandler("replaycheck", self.cmd_replaycheck))
+        app.add_handler(CommandHandler("alertlog", self.cmd_alertlog))
         app.add_handler(CommandHandler("deploy", self.cmd_deploy))
         app.add_handler(CommandHandler("pause", self.cmd_pause))
         app.add_handler(CommandHandler("resume", self.cmd_resume))

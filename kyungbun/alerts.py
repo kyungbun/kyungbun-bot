@@ -44,6 +44,63 @@ def record(day: date, item: dict, folder: Path | None = None) -> None:
     state.update(day, folder, alerts_sent=history(day, folder) + [item])
 
 
+GAP_ALERT_MIN = 10          # 점검 간격이 이보다 벌어지면 관리자 알림
+
+
+def checks(day: date, folder: Path | None = None) -> list[dict]:
+    """그날 속보 점검 기록 [{time, ts, KOSPI, KOSDAQ, fx}] (등락률 %, 환율은 전일 대비 원)."""
+    return list(state.load(day, folder).get("alert_checks") or [])
+
+
+def record_check(day: date, hhmm: str, ts: float, indexes: list[dict], fx: dict | None,
+                 folder: Path | None = None) -> dict:
+    """매 점검 기록. 돌려주는 값: {"gap_min": 직전 점검과의 간격(분, 첫 점검이면 None), "prev": 직전 점검}"""
+    before = checks(day, folder)
+    item = {"time": hhmm, "ts": round(ts)}
+    for r in indexes:
+        if r.get("code") in INDEX_NAME:
+            item[r["code"]] = r.get("change_pct")
+    if fx and fx.get("change") is not None:
+        item["fx"] = round(fx["change"], 2)
+    state.update(day, folder, alert_checks=before + [item])
+    prev = before[-1] if before else None
+    gap = round((ts - prev["ts"]) / 60, 1) if prev and prev.get("ts") else None
+    return {"gap_min": gap, "prev": prev}
+
+
+def detection(ev: dict, prev_check: dict | None, hhmm: str, ts: float) -> dict:
+    """기준 돌파 후 첫 점검까지 걸린 시간: 직전 점검은 기준 아래였으므로 돌파는 그 사이 어딘가 → 최대 간격."""
+    pct = (prev_check or {}).get(ev["code"]) if ev["type"] == "index" else None
+    if not prev_check or not prev_check.get("ts"):
+        return {"lag_max_min": None, "text": f"{hhmm} 점검에서 감지 (직전 점검 기록 없음)"}
+    lag = round((ts - prev_check["ts"]) / 60, 1)
+    prev_txt = f"{pct:+.2f}%" if pct is not None else "값 없음"
+    return {"lag_max_min": lag, "prev_time": prev_check["time"], "prev_pct": pct,
+            "text": f"직전 점검 {prev_check['time']} {prev_txt} → {hhmm} 점검에서 감지: 기준 돌파 후 최대 {lag:g}분"}
+
+
+def format_checks(day: date, start: str = "00:00", end: str = "23:59", folder: Path | None = None) -> str:
+    rows = [c for c in checks(day, folder) if start <= c.get("time", "") <= end]
+    sent = {h.get("time"): h for h in history(day, folder)}
+    if not rows:
+        return f"{day.isoformat()} {start}~{end} 속보 점검 기록 없음 (기록은 이 기능 배포 뒤부터 남습니다)"
+
+    def v(x, unit="%"):
+        return "-" if x is None else (f"{x:+.2f}%" if unit == "%" else f"{x:+.1f}원")
+    out = [f"🔎 {day.isoformat()} 속보 점검 {start}~{end} ({len(rows)}회)"]
+    prev_ts = None
+    for c in rows:
+        gap = f" ⚠️간격 {round((c['ts'] - prev_ts) / 60)}분" if prev_ts and c.get("ts") and \
+            c["ts"] - prev_ts > GAP_ALERT_MIN * 60 else ""
+        mark = f" 📣{sent[c['time']].get('name', '')} 속보" if c.get("time") in sent else ""
+        out.append(f"{c['time']} 코스피 {v(c.get('KOSPI'))} · 코스닥 {v(c.get('KOSDAQ'))} · 원/달러 {v(c.get('fx'), '원')}{gap}{mark}")
+        prev_ts = c.get("ts") or prev_ts
+    for h in history(day, folder):
+        if h.get("detect") and start <= h.get("time", "") <= end:
+            out.append(f"📣 {h['time']} {h.get('name', '')}: {h['detect']}")
+    return "\n".join(out)
+
+
 def _crossed(st: dict, key: str, value: float | None, base: float, inc: float) -> float:
     """|value| 가 base, base+inc, base+2*inc ... 중 새 기준선을 (같은 방향으로) 처음 넘으면 그 기준선, 아니면 0."""
     if value is None or base <= 0 or abs(value) < base:
