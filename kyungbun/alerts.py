@@ -2,7 +2,7 @@
 
 - decide: 새 기준선(±2%, ±3% …)을 처음 넘은 항목
 - stage: 그날 앞서 보낸 속보(발송 이력)와 비교해 문구 선택
-    첫 속보 / 반전(앞선 속보와 방향 반대) / 확대(같은 방향, 단계 상승) / 마감 직전(15:00 이후)
+    첫 속보 / 반전(장중 저점·고점과 그 시각 기준) / 확대(같은 방향, 단계 상승) / 유지 / 15:00 이후는 "마감을 앞두고" 한 문장
 - context_lines: 하루 변동폭, 장중 잠정 수급, 시총 상위 주도 종목 2개, 다른 지수가 같은 방향인지.
   데이터를 못 받은 줄은 생략
 - 보낸 속보는 data/state/YYYY-MM-DD.json 의 alerts_sent 에 기록 (다음 속보의 반전·확대 판단)
@@ -85,41 +85,86 @@ def decide(st: dict, indexes: list[dict], fx: dict | None, cfg: dict) -> list[di
     return events
 
 
-def stage(ev: dict, hist: list[dict], hhmm: str) -> tuple[str, str]:
-    """(단계 이름, 문장). 앞선 속보는 같은 지수의 것만 봅니다."""
+def observe(st: dict, indexes: list[dict], hhmm: str) -> None:
+    """매 점검(5분)마다 지수별 장중 최저·최고 등락률과 그 시각을 기록 (반전 기준점의 시각용)."""
+    ex = st.setdefault("extremes", {})
+    for r in indexes:
+        pct = r.get("change_pct")
+        if pct is None or not r.get("code"):
+            continue
+        e = ex.setdefault(r["code"], {})
+        if "low" not in e or pct < e["low"]["pct"]:
+            e["low"] = {"pct": pct, "time": hhmm}
+        if "high" not in e or pct > e["high"]["pct"]:
+            e["high"] = {"pct": pct, "time": hhmm}
+
+
+TIME_MATCH = 0.05       # 네이버 저가·고가와 점검 때 본 최저·최고가 이만큼(%p) 안이면 그 시각을 씀
+
+
+def turning_point(ev: dict, ctx: dict) -> dict | None:
+    """반전 기준점: 상승 반전이면 장중 저점, 하락 반전이면 장중 고점. {pct, time(없으면 None)}.
+    값은 네이버 저가·고가(정확), 시각은 5분 점검 기록이 그 값과 같을 때만 (점검 사이에 찍힌 저점이면 시각 생략)."""
+    side = "low" if ev["dir"] > 0 else "high"
+    seen = (ctx.get("observed") or {}).get(side)
+    rg = ctx.get("range")
+    if rg and rg.get("prev_close"):
+        pct = round((rg[side] - rg["prev_close"]) / rg["prev_close"] * 100, 2)
+        t = seen["time"] if seen and abs(seen["pct"] - pct) <= TIME_MATCH else None
+        return {"pct": pct, "time": t}
+    if seen:
+        return {"pct": seen["pct"], "time": seen["time"]}
+    return None
+
+
+def stage(ev: dict, hist: list[dict], hhmm: str, ctx: dict | None = None) -> tuple[str, str]:
+    """(단계 이름, 문장). 앞선 속보는 같은 지수의 것만 봅니다.
+    - 첫 속보 / 반전(장중 저점·고점 기준) / 확대 / 유지(15:00 이후 단계 변화 없이 다시 보낼 때)
+    - 15:00 이후는 '마감을 앞두고'를 앞에 붙여 한 문장으로"""
     word = "상승" if ev["dir"] > 0 else "하락"
     n = f"{ev['level']:g}"
     prev = [h for h in hist if h.get("code") == ev["code"] and h.get("type", "index") == "index"]
     late = hhmm >= LATE
-    if not prev:
-        kind = "첫 속보"
-        s = f"장중 {n}% 넘게 {word}하고 있습니다."
-        if late:
-            s = f"장중 {n}% 넘게 {word}해, 마감을 앞두고 {n}%대 {word}을 유지하고 있습니다."
-    elif prev[-1].get("dir") != ev["dir"]:
+    lead = "마감을 앞두고 " if late else ""
+    last = prev[-1] if prev else None
+    if not last:
+        kind, s = "첫 속보", f"{lead}장중 {n}% 넘게 {word}하고 있습니다."
+    elif last.get("dir") != ev["dir"]:
         kind = "반전"
-        last = prev[-1]
-        when = "오전 " if last["time"] < "12:00" else ""
-        s = f"{when}{last['change_pct']:+.2f}%({last['time']})에서 반전해 {word} 전환, {n}% 넘게 {word}하고 있습니다."
-    else:
+        tp = turning_point(ev, ctx or {})
+        if tp:
+            label = "장중 저점" if ev["dir"] > 0 else "장중 고점"
+            ref = f"{label} {tp['pct']:+.2f}%" + (f"({tp['time']})" if tp.get("time") else "")
+        else:                                              # 저점·고점을 못 받으면 앞선 속보 기준
+            ref = f"앞선 속보 {last['change_pct']:+.2f}%({last['time']})"
+        s = f"{lead}{ref}에서 반전해 {word} 전환, {n}% 넘게 {word}하고 있습니다."
+    elif ev["level"] > last.get("level", 0):
         kind = "확대"
-        last = prev[-1]
-        s = f"{last['time']} {last['change_pct']:+.2f}%에서 {word}폭이 {n}%대로 확대됐습니다."
-    if late and prev:
+        if late:
+            s = f"마감을 앞두고 {word}폭이 {n}%대로 커졌습니다 ({last['time']} {last['change_pct']:+.2f}%)."
+        else:
+            s = f"{last['time']} {last['change_pct']:+.2f}%에서 {word}폭이 {n}%대로 확대됐습니다."
+    else:
+        kind, s = "유지", f"{lead}{n}%대 {word}을 유지하고 있습니다."
+    if late:
         kind += "·마감 직전"
-        s += f" 마감을 앞두고 {n}%대 {word}을 유지하고 있습니다."
     return kind, s
 
 
-def context_lines(ev: dict, ctx: dict) -> list[str]:
+RANGE_MIN = 2.0          # 첫 속보는 하루 변동폭이 이 값(%p) 이상일 때만 변동폭 줄 표시
+
+
+def context_lines(ev: dict, ctx: dict, kind: str = "") -> list[str]:
     """맥락 줄. ctx 에 없는 값(수집 실패)은 그 줄을 뺍니다.
+    하루 변동폭은 반전·확대 속보이거나 변동폭이 RANGE_MIN(%p) 이상일 때만.
     ctx: range {prev_close, high, low} / flows {외국인(억원), 기관(억원)} / leaders [{name, change_pct}] / other {name, change_pct}"""
     out = []
     rg = ctx.get("range")
     if rg and rg.get("prev_close"):
         pc = rg["prev_close"]
         lo, hi = (rg["low"] - pc) / pc * 100, (rg["high"] - pc) / pc * 100
-        out.append(f"• 하루 변동폭: 저점 {rg['low']:,.2f}({lo:+.2f}%) ↔ 고점 {rg['high']:,.2f}({hi:+.2f}%), {hi - lo:.2f}%p")
+        if kind.startswith(("반전", "확대")) or hi - lo >= RANGE_MIN:
+            out.append(f"• 하루 변동폭: 저점 {rg['low']:,.2f}({lo:+.2f}%) ↔ 고점 {rg['high']:,.2f}({hi:+.2f}%), {hi - lo:.2f}%p")
     fl = ctx.get("flows")
     if fl and fl.get("외국인(억원)") is not None and fl.get("기관(억원)") is not None:
         out.append(f"• 장중 수급(잠정): 외국인 {fl['외국인(억원)']:+,.0f}억 · 기관 {fl['기관(억원)']:+,.0f}억")
@@ -140,8 +185,8 @@ def render(ev: dict, hist: list[dict], ctx: dict | None, time_label: str) -> str
         word = "급등(원화 약세)" if ev["change"] > 0 else "급락(원화 강세)"
         return (head + f"원/달러 환율 {ev['price']:,.1f}원 (전일 대비 {ev['change']:+.1f}원)\n"
                 f"환율이 전일보다 {ev['level']:g}원 넘게 {word}했습니다.\n\n{DISCLAIMER}")
-    _, sentence = stage(ev, hist, time_label)
-    lines = context_lines(ev, ctx or {})
+    kind, sentence = stage(ev, hist, time_label, ctx)
+    lines = context_lines(ev, ctx or {}, kind)
     body = f"{ev['name']} {_pct(ev['change_pct'])} ({ev['price']:,.2f})\n{sentence}"
     return head + body + ("\n\n" + "\n".join(lines) if lines else "") + f"\n\n{DISCLAIMER}"
 

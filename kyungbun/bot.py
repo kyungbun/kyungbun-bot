@@ -444,12 +444,14 @@ class BriefingBot:
         except Exception as e:  # noqa: BLE001
             log.warning("alert fx: %s", e)
         hhmm = now.strftime("%H:%M")
+        alerts.observe(st, indexes, hhmm)            # 장중 최저·최고와 그 시각 (반전 기준점)
         events = alerts.decide(st, indexes, fx, self.s.alerts)
         alerts.save_state(st)
         for ev in events:
             ctx, errs = {}, []
             if ev["type"] == "index":       # 맥락 줄은 보낼 때만 수집 (실패한 줄은 생략)
                 ctx = await asyncio.to_thread(alerts.fetch_context, ev, indexes, now.date().isoformat(), errs)
+                ctx["observed"] = (st.get("extremes") or {}).get(ev["code"], {})
             text = alerts.render(ev, alerts.history(now.date()), ctx, hhmm)
             await context.bot.send_message(self.s.channel_kr, text)
             alerts.record(now.date(), {**ev, "time": hhmm})       # 다음 속보의 반전·확대 판단용 발송 이력
