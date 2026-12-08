@@ -401,6 +401,27 @@ def check_stock_reasons(text: str) -> list[str]:
     return fails
 
 
+DRIVER_HEAD = re.compile(r"재료|움직인")
+INDEX_SUBJECT = re.compile(r"^(?:코스피|코스닥|국내\s*증시|국내증시|증시|지수|양대\s*지수|코스피·코스닥|코스피\s*·\s*코스닥)(?:[\s,·]|$)")
+INDEX_MOVE = re.compile(r"상승|하락|반등|전환|급락|급등|약세|강세|보합|오름|내림|출발|마감|만회|낙폭|상승폭|하락폭|돌파|회복|\d+%대")
+
+
+def check_driver_lines(text: str) -> list[str]:
+    """'오전장을 움직인 재료'(재료·~을 움직인 ~ 섹션)에 지수 움직임 자체(결과)를 쓴 줄 → 실패. 원인이 되는 사건만."""
+    fails, inside = [], False
+    for line in text.splitlines():
+        st = line.strip()
+        if not st:
+            continue
+        if not st.startswith("•"):
+            inside = bool(DRIVER_HEAD.search(st))
+            continue
+        body = SOURCE_TAIL.sub("", st.lstrip("• ")).strip()
+        if inside and INDEX_SUBJECT.match(body) and INDEX_MOVE.search(body):
+            fails.append(f"재료 섹션에 지수 움직임(결과)을 씀: {body[:40]} → 원인이 되는 사건만")
+    return fails
+
+
 def warnings(text: str, snap: dict | None) -> list[str]:
     """발송을 막지 않는 경고 (검수 요청에 ⚠️ 로만 표시)."""
     if not snap:
@@ -425,6 +446,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_role(text, snap.get("kind"))
     fails += check_core_theme(text, snap)
     fails += check_stock_reasons(text)
+    fails += check_driver_lines(text)
     fails += check_us_intraday(text, snap)
     fails += [f"기준가/수급 경고: {w}" for w in snap.get("warnings") or []]      # [2][4]
     fails += check_week_vs_day(snap)

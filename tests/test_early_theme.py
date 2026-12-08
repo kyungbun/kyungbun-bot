@@ -150,3 +150,23 @@ def test_quote_failure_is_warning_not_block(tmp_path, monkeypatch):
     assert any("삼성전자, SK하이닉스 시세 수집 실패" in w for w in validate.warnings("⏰ 제목\n", snap2))
     # 받은 종목이 글에서 빠지면 여전히 실패
     assert validate.check_core_theme("⏰ 제목\n", snap)
+
+
+def test_driver_section_rejects_index_moves():
+    """12:30 재료 섹션: 지수 움직임(결과)은 실패, 원인 사건은 통과. 첫 줄은 [실제: 12/8 12:30 발송본, 사용자 전달]"""
+    text = """📰 오전장을 움직인 재료
+• 코스피, 2%대 하락 딛고 상승 전환 (연합뉴스)
+• 정부, 반도체 보조금 확대 발표 (한국경제)
+• 국내 증시 낙폭 만회
+🔥 오전 강세 종목
+• 코스피 상장 한미반도체 🔺+3.40% - 장비 공급 계약 공시 (연합뉴스)"""
+    fails = validate.check_driver_lines(text)
+    assert len(fails) == 2 and "2%대 하락 딛고" in fails[0] and "낙폭 만회" in fails[1]
+
+
+def test_no_fixed_sentence_instructions():
+    """지시문에 그대로 옮길 수 있는 고정 맺음 문장을 '넣어라'로 주지 않음 (12/7·12/8 10:00, 12:30 반복의 원인)."""
+    from kyungbun import writer
+    allp = writer.SYSTEM_PROMPT + "".join(writer.FORMATS.values())
+    assert "(예: '오늘은 조심스럽게 장을 지켜보겠습니다'" not in allp
+    assert "자연스럽게 넣는다" not in allp
