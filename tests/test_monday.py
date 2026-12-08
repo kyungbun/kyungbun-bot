@@ -84,7 +84,7 @@ def test_arrows_and_live_section(monkeypatch, tmp_path):
     snap = collect.build_snapshot("morning", make_settings(), datetime(2026, 12, 7, 7, 45, tzinfo=KST))
     text = TemplateWriter().write(snap, "down")
     assert "🔻" not in text and "🔽-1.50%" in text
-    assert "💱 환율·선물·원자재 (12/7 07:45 기준)" in text
+    assert "💱 환율·원자재 (12/7 07:45 기준)" in text
     close_part = text.split("💱")[0]
     assert "원/달러" not in close_part and "S&P500 100.00" in close_part     # 종가와 실시간을 섞지 않음
 

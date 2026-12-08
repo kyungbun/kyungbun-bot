@@ -196,11 +196,14 @@ def _upgrade_morning_basis(snap: dict, tz) -> None:
             continue
         if r.get("symbol") == "KRW=X" and not r.get("vs"):
             r["vs"] = "야후 직전 종가 대비"            # 예전 스냅샷은 서울 종가 기준이 아님 → 그대로 표시
-        if r.get("symbol") in KR_OPEN_SYMBOLS:
+        if r.get("symbol") in KR_OPEN_SYMBOLS or (r.get("symbol") in FUTURES_SYMBOLS and r.get("vs")):
             r["section"] = "kr_open"
         keep.append(r)
     if rows:
         snap["global_markets"] = keep
+    if snap.get("us_session", {}).get("date") and "kr_open" not in snap.setdefault("basis", {}):
+        from .collect import kr_open_basis
+        snap["basis"]["kr_open"] = kr_open_basis(snap["us_session"]["date"], _as_of(snap, tz))
     old = snap.pop("last_week", None) or []
     snap.pop("last_week_live", None)
     snap.pop("last_week_kospi", None)

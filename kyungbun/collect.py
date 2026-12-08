@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 from . import events
@@ -203,6 +203,11 @@ def apply_seoul_fx(rows: list[dict], today: date, kind: str, now: datetime, sett
                "vs": f"오늘 서울 종가, {vs}" if close_today else vs})
 
 
+def kr_open_basis(us_date: str, now: datetime) -> str:
+    """국장 출발 신호 블록 기준: EWY 는 미국 종가, 선물은 실시간 → 둘 다 밝힘 ('종가 기준' 블록으로 오인되지 않게)."""
+    return f"EWY {us_date} 미국 종가 · 선물 {now.month}/{now.day} {now:%H:%M}"
+
+
 def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors, vs: str | None = None) -> list[dict]:
     """아침 선물: 일간 등락(현물과 같아짐) 대신 미국 정규장 마감(06:00, 서머타임 05:00) 이후 변화.
     계산할 수 없으면 그 선물 줄은 뺌."""
@@ -291,7 +296,28 @@ UPCOMING_DAYS = 6          # 다가오는 주요 일정: 오늘부터 6일 뒤�
 UPCOMING_MAX = 4
 
 
-def morning_events(settings: Settings, errors, today: date, week_start: bool, next_day: date | None = None) -> dict:
+TONIGHT_UNTIL = (8, 0)        # '오늘 밤 미국장': 지금부터 다음 날 08:00 전까지
+
+
+def tonight_us(items: list[dict], now: datetime) -> list[str]:
+    """그날 밤~다음 날 새벽 주요 미국 이벤트 → ['FOMC 금리 결정 12/10(목) 04:00', '파월 의장 기자회견 04:30']
+    (날짜가 앞 항목과 같으면 시각만)."""
+    until = datetime.combine(now.date() + timedelta(days=1), time(*TONIGHT_UNTIL), tzinfo=now.tzinfo)
+    picked = sorted([i for i in items if i.get("kst") and now <= i["kst"] < until and (i.get("flag") == "🇺🇸" or "🇺🇸" in i.get("text", ""))
+                     and i.get("priority", 2) <= 1], key=lambda i: i["kst"])
+    out, last = [], None
+    for i in picked:
+        d = i["kst"].date()
+        when = i["kst"].strftime("%H:%M") if d == last else f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]}) {i['kst']:%H:%M}"
+        name = i["name"].removeprefix("미국 ")
+        if f"{name} {when}" not in out:
+            out.append(f"{name} {when}")
+        last = d
+    return out
+
+
+def morning_events(settings: Settings, errors, today: date, week_start: bool, next_day: date | None = None,
+                   now: datetime | None = None) -> dict:
     """아침 일정.
     - 월요일(주 첫 개장일): 이번 주 일정 전체(this_week_events) + 오늘 일정
     - 화~금: 오늘 일정 + 내일 일정 + 모레 이후 1주일 안의 주요 이벤트(FOMC·CPI 등)는 'D-2'처럼 남은 날짜와 함께
@@ -320,6 +346,7 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool, ne
     return {"today_events": by_day.get(today.isoformat(), []), "tomorrow_events": by_day.get(tomorrow.isoformat(), []),
             "tomorrow_label": f"{tomorrow.month}/{tomorrow.day}({WEEKDAYS[tomorrow.weekday()]})",
             "upcoming_key": upcoming,
+            "tonight_us": tonight_us(items, now) if now else [],
             # 수집 원본(예상·이전 칸 그대로)과 예상=이전 경고 → 파싱·출처 문제를 나중에 스냅샷으로 대조
             "calendar_rows": [{"text": i["text"], "rows": i.get("rows", [])} for i in near + far[:UPCOMING_MAX]
                               if i.get("rows")],
@@ -488,8 +515,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         rows = snap["global_markets"] = apply_futures_since_close(rows, now, settings.tz, errors)
         apply_seoul_fx(rows, today, kind, now, settings, errors)
         for r in rows:
-            if r.get("symbol") in KR_OPEN_SYMBOLS:
-                r["section"] = "kr_open"                        # 국장 출발 신호 블록으로
+            if r.get("symbol") in KR_OPEN_SYMBOLS | FUTURES_SYMBOLS:
+                r["section"] = "kr_open"                        # 국장 출발 신호 블록으로 (EWY, 그 아래 선물)
+        snap["basis"]["kr_open"] = kr_open_basis(snap["us_session"]["date"], now)
         # 아침에 본 '전일 종가'를 하루 기준으로 저장 (이후 브리핑이 같은 기준으로 등락 계산)
         prev = state.prev_close_from_indexes(snap["kr_previous_close"], today)
         # 원/달러: 아침 시점 야후의 전일 종가를 하루 기준으로
@@ -570,9 +598,10 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
                                      fetch_stock=naver.stock_basic, errors=errors))
         # 내일 체크포인트: 아침과 같은 일정 데이터 (다음 거래일 일정 + 다가오는 주요 일정 D-N)
         nxt = next_trading_day(now.date(), settings.extra_holidays)
-        ev = morning_events(settings, errors, now.date(), week_start=False, next_day=nxt)
+        ev = morning_events(settings, errors, now.date(), week_start=False, next_day=nxt, now=now)
         snap.update({k: ev.get(k) for k in ("tomorrow_events", "tomorrow_label", "upcoming_key",
-                                            "calendar_rows", "calendar_warnings")})
+                                            "calendar_rows", "calendar_warnings", "tonight_us")})
+        snap["basis"]["tonight"] = f"{now:%H:%M} 기준"
         snap["tomorrow_title"] = f"다음 거래일({ev.get('tomorrow_label', '')}) 일정"
     elif kind == "weekly":
         snap["us_last_session"] = _us_last_session(errors)

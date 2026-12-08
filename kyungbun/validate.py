@@ -489,6 +489,19 @@ def check_theme_outcome(text: str, snap: dict) -> list[str]:
     return fails
 
 
+US_CALL = re.compile(r"(?:상승|하락|강세|약세|반등|오름세|내림세)[^.,·]{0,8}?(?:예상|전망|점쳐|기대)|"
+                     r"(?:오를|내릴|상승할|하락할|반등할)\s*(?:것|전망|가능성이\s*크)")
+
+
+def check_tonight_preview(text: str) -> list[str]:
+    """마감시황 '오늘 밤 미국장 미리보기': 선물로 미국장 방향을 단정하면 실패 ('상승 예상', '오를 전망' 등)."""
+    secs = _sections(text)
+    body = [h for h in secs if "오늘 밤 미국장" in h]
+    lines = sum(([h] + secs[h] for h in body), [])
+    bad = [l for l in lines if US_CALL.search(l)]
+    return [f"미국장 방향 단정 금지: '{bad[0][:50]}'"] if bad else []
+
+
 REPRO_MARK = "재현에 쓸 그날 값이 없는 항목"
 
 
@@ -568,6 +581,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_flow_lead(text, snap)
     fails += check_theme_outcome(text, snap)
     fails += check_repro_block(text, snap)
+    fails += check_tonight_preview(text)
     fails += check_fact_sources(text)
     fails += check_us_intraday(text, snap)
     fails += [f"기준가/수급 경고: {w}" for w in snap.get("warnings") or []]      # [2][4]

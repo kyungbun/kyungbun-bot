@@ -180,6 +180,7 @@ def _econ_item(it: dict) -> dict:
     same = bool(it.get("consensus")) and sorted(it["consensus"]) == sorted(it.get("previous") or [])
     return {"kst": it["kst"], "kst_date": it["kst_date"], "et_date": it["et_date"], "name": it["name"],
             "text": text.strip(), "local": it.get("local", ""), "priority": pri, "rows": it.get("rows", []),
+            "flag": it.get("flag", ""),
             "same_forecast_previous": same}
 
 

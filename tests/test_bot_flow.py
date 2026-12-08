@@ -348,7 +348,7 @@ def test_replay_old_morning_snapshot_fixes_basis(setup, tmp_path, monkeypatch):
     assert d.text.splitlines()[0] == "🧪 스냅샷 재현: 12/7 07:45 데이터"
     close_block = d.text.split("🇺🇸")[1].split("\n\n")[0]
     assert "S&P500" in close_block and "VIX" not in close_block and "10년물" not in close_block
-    assert "💱 환율·선물·원자재 (12/7 07:45 기준)" in d.text and "23:23" not in d.text
+    assert "💱 환율·원자재 (12/7 07:45 기준)" in d.text and "23:23" not in d.text
     assert "📊 지난주 코스피 5,241.55 (🔺+6.63%) · 코스닥 711.39 (🔺+0.34%)" in d.text
     assert not [c for c in d.checks if "시점 섞임" in c or "스냅샷" in c]
 
