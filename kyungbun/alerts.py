@@ -1,14 +1,25 @@
-"""장중 실시간 속보 판단 (지수 급변·환율 급변). 사실 정보만 다룹니다."""
+"""장중 실시간 속보 판단 (지수 급변·환율 급변). 사실 정보만 다룹니다. AI 호출 없이 규칙으로 문구를 고릅니다.
+
+- decide: 새 기준선(±2%, ±3% …)을 처음 넘은 항목
+- stage: 그날 앞서 보낸 속보(발송 이력)와 비교해 문구 선택
+    첫 속보 / 반전(앞선 속보와 방향 반대) / 확대(같은 방향, 단계 상승) / 마감 직전(15:00 이후)
+- context_lines: 하루 변동폭, 장중 잠정 수급, 시총 상위 주도 종목 2개, 다른 지수가 같은 방향인지.
+  데이터를 못 받은 줄은 생략
+- 보낸 속보는 data/state/YYYY-MM-DD.json 의 alerts_sent 에 기록 (다음 속보의 반전·확대 판단)
+"""
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
+from . import state
 from .config import DATA_DIR
 from .writer import DISCLAIMER
 
 STATE_FILE = DATA_DIR / "alerts_state.json"
 INDEX_NAME = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
+LATE = "15:00"                 # 이 시각 이후 속보는 '마감을 앞두고' 문구
 
 
 def load_state(today: str, path: Path = STATE_FILE) -> dict:
@@ -24,6 +35,15 @@ def save_state(st: dict, path: Path = STATE_FILE) -> None:
     path.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
 
 
+def history(day: date, folder: Path | None = None) -> list[dict]:
+    """그날 채널로 보낸 속보 기록."""
+    return list(state.load(day, folder).get("alerts_sent") or [])
+
+
+def record(day: date, item: dict, folder: Path | None = None) -> None:
+    state.update(day, folder, alerts_sent=history(day, folder) + [item])
+
+
 def _crossed(st: dict, key: str, value: float | None, base: float, inc: float) -> float:
     """|value| 가 base, base+inc, base+2*inc ... 중 새 기준선을 (같은 방향으로) 처음 넘으면 그 기준선, 아니면 0."""
     if value is None or base <= 0 or abs(value) < base:
@@ -36,33 +56,134 @@ def _crossed(st: dict, key: str, value: float | None, base: float, inc: float) -
     return 0
 
 
-def evaluate(st: dict, indexes: list[dict], fx: dict | None, cfg: dict, time_label: str) -> list[str]:
-    """새로 보낼 속보 문장 목록을 돌려주고 st 를 갱신합니다.
+def _pct(v: float) -> str:
+    return f"{'🔺' if v > 0 else '🔽' if v < 0 else ''}{v:+.2f}%"
+
+
+def decide(st: dict, indexes: list[dict], fx: dict | None, cfg: dict) -> list[dict]:
+    """새로 보낼 속보 목록(사건)을 돌려주고 st 를 갱신합니다.
     지수: index_move_pct(기본 2%)를 넘으면 알림, 이후 1%p 씩 더 움직일 때마다 (2%, 3%, 4% ...)
     환율: fx_move_won(기본 10원)을 넘으면 알림, 이후 같은 폭씩 (10원, 20원, 30원 ...)"""
-    messages = []
+    events: list[dict] = []
     max_per_day = int(cfg.get("max_per_day", 3))
     base = float(cfg.get("index_move_pct", 2.0))
     for r in indexes:
-        if st["count"] + len(messages) >= max_per_day:
+        if st["count"] + len(events) >= max_per_day:
             break
         line = _crossed(st, r["code"], r.get("change_pct"), base, 1.0)
         if line:
-            pct = r["change_pct"]
-            word = "상승" if pct > 0 else "하락"
-            mark = "🔺" if pct > 0 else "🔽"
-            messages.append(
-                f"🚨 경분이 속보 ({time_label} 기준)\n\n"
-                f"{INDEX_NAME.get(r['code'], r['code'])} {mark}{pct:+.2f}% ({r['price']:,.2f})\n"
-                f"장중 {line:g}% 넘게 {word}하고 있습니다. 변동성이 커진 만큼 차분하게 지켜보시길 바랍니다.\n\n{DISCLAIMER}")
+            events.append({"type": "index", "code": r["code"], "name": INDEX_NAME.get(r["code"], r["code"]),
+                           "change_pct": r["change_pct"], "price": r["price"], "level": line,
+                           "dir": 1 if r["change_pct"] > 0 else -1})
     fx_base = float(cfg.get("fx_move_won", 10))
-    if fx and st["count"] + len(messages) < max_per_day:
+    if fx and st["count"] + len(events) < max_per_day:
         line = _crossed(st, "USDKRW", fx.get("change"), fx_base, fx_base)
         if line:
-            word = "급등(원화 약세)" if fx["change"] > 0 else "급락(원화 강세)"
-            messages.append(
-                f"🚨 경분이 속보 ({time_label} 기준)\n\n"
-                f"원/달러 환율 {fx['price']:,.1f}원 (전일 대비 {fx['change']:+.1f}원)\n"
-                f"환율이 전일보다 {line:g}원 넘게 {word}했습니다.\n\n{DISCLAIMER}")
-    st["count"] += len(messages)
-    return messages
+            events.append({"type": "fx", "code": "USDKRW", "name": "원/달러", "change": fx["change"],
+                           "price": fx["price"], "level": line, "dir": 1 if fx["change"] > 0 else -1})
+    st["count"] += len(events)
+    return events
+
+
+def stage(ev: dict, hist: list[dict], hhmm: str) -> tuple[str, str]:
+    """(단계 이름, 문장). 앞선 속보는 같은 지수의 것만 봅니다."""
+    word = "상승" if ev["dir"] > 0 else "하락"
+    n = f"{ev['level']:g}"
+    prev = [h for h in hist if h.get("code") == ev["code"] and h.get("type", "index") == "index"]
+    late = hhmm >= LATE
+    if not prev:
+        kind = "첫 속보"
+        s = f"장중 {n}% 넘게 {word}하고 있습니다."
+        if late:
+            s = f"장중 {n}% 넘게 {word}해, 마감을 앞두고 {n}%대 {word}을 유지하고 있습니다."
+    elif prev[-1].get("dir") != ev["dir"]:
+        kind = "반전"
+        last = prev[-1]
+        when = "오전 " if last["time"] < "12:00" else ""
+        s = f"{when}{last['change_pct']:+.2f}%({last['time']})에서 반전해 {word} 전환, {n}% 넘게 {word}하고 있습니다."
+    else:
+        kind = "확대"
+        last = prev[-1]
+        s = f"{last['time']} {last['change_pct']:+.2f}%에서 {word}폭이 {n}%대로 확대됐습니다."
+    if late and prev:
+        kind += "·마감 직전"
+        s += f" 마감을 앞두고 {n}%대 {word}을 유지하고 있습니다."
+    return kind, s
+
+
+def context_lines(ev: dict, ctx: dict) -> list[str]:
+    """맥락 줄. ctx 에 없는 값(수집 실패)은 그 줄을 뺍니다.
+    ctx: range {prev_close, high, low} / flows {외국인(억원), 기관(억원)} / leaders [{name, change_pct}] / other {name, change_pct}"""
+    out = []
+    rg = ctx.get("range")
+    if rg and rg.get("prev_close"):
+        pc = rg["prev_close"]
+        lo, hi = (rg["low"] - pc) / pc * 100, (rg["high"] - pc) / pc * 100
+        out.append(f"• 하루 변동폭: 저점 {rg['low']:,.2f}({lo:+.2f}%) ↔ 고점 {rg['high']:,.2f}({hi:+.2f}%), {hi - lo:.2f}%p")
+    fl = ctx.get("flows")
+    if fl and fl.get("외국인(억원)") is not None and fl.get("기관(억원)") is not None:
+        out.append(f"• 장중 수급(잠정): 외국인 {fl['외국인(억원)']:+,.0f}억 · 기관 {fl['기관(억원)']:+,.0f}억")
+    leaders = [x for x in ctx.get("leaders") or [] if x.get("change_pct") is not None][:2]
+    if leaders:
+        word = "상승" if ev["dir"] > 0 else "하락"
+        out.append(f"• {word} 주도(시총 상위): " + " · ".join(f"{x['name']} {_pct(x['change_pct'])}" for x in leaders))
+    other = ctx.get("other")
+    if other and other.get("change_pct") is not None:
+        same = (other["change_pct"] > 0) == (ev["dir"] > 0) and other["change_pct"] != 0
+        out.append(f"• {other['name']} {_pct(other['change_pct'])} ({'같은 방향' if same else '반대 방향'})")
+    return out
+
+
+def render(ev: dict, hist: list[dict], ctx: dict | None, time_label: str) -> str:
+    head = f"🚨 경분이 속보 ({time_label} 기준)\n\n"
+    if ev["type"] == "fx":
+        word = "급등(원화 약세)" if ev["change"] > 0 else "급락(원화 강세)"
+        return (head + f"원/달러 환율 {ev['price']:,.1f}원 (전일 대비 {ev['change']:+.1f}원)\n"
+                f"환율이 전일보다 {ev['level']:g}원 넘게 {word}했습니다.\n\n{DISCLAIMER}")
+    _, sentence = stage(ev, hist, time_label)
+    lines = context_lines(ev, ctx or {})
+    body = f"{ev['name']} {_pct(ev['change_pct'])} ({ev['price']:,.2f})\n{sentence}"
+    return head + body + ("\n\n" + "\n".join(lines) if lines else "") + f"\n\n{DISCLAIMER}"
+
+
+def leaders_from(rows: list[dict], direction: int, n: int = 2) -> list[dict]:
+    """시총 상위 종목 중 속보 방향으로 가장 크게 움직인 n개."""
+    rows = [r for r in rows or [] if r.get("change_pct") is not None and r["change_pct"] * direction > 0]
+    return sorted(rows, key=lambda r: -r["change_pct"] * direction)[:n]
+
+
+def fetch_context(ev: dict, indexes: list[dict], today: str, errors: list[str] | None = None,
+                  naver_mod=None) -> dict:
+    """속보를 보낼 때만 부르는 맥락 수집 (실패한 항목은 빼고 돌려줌)."""
+    if naver_mod is None:
+        from .sources import naver as naver_mod
+    errors = errors if errors is not None else []
+    ctx: dict = {}
+
+    def attempt(label, fn, *a):
+        try:
+            return fn(*a)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"{label}: {type(e).__name__}: {e}")
+            return None
+    ctx["range"] = attempt("range", naver_mod.index_range, ev["code"])
+    fl = attempt("flows", naver_mod.index_trend, ev["code"])
+    if fl and str(fl.get("date") or "").replace("-", "")[:8] == today.replace("-", ""):
+        ctx["flows"] = fl                                  # 오늘 날짜 수급만 (전일 수치 섞임 방지)
+    rows = attempt("leaders", naver_mod.ranking, "marketValue", ev["code"], 30)
+    if rows:
+        ctx["leaders"] = leaders_from(rows, ev["dir"])
+    other = next((r for r in indexes if r.get("code") != ev["code"] and r.get("code") in INDEX_NAME), None)
+    if other:
+        ctx["other"] = {"name": INDEX_NAME[other["code"]], "change_pct": other.get("change_pct")}
+    return {k: v for k, v in ctx.items() if v}
+
+
+def evaluate(st: dict, indexes: list[dict], fx: dict | None, cfg: dict, time_label: str,
+             hist: list[dict] | None = None, ctx: dict | None = None) -> list[str]:
+    """맥락 없이 문장만 (테스트·호환용). 실제 발송은 bot.job_alerts 가 decide → fetch_context → render."""
+    out, hist = [], list(hist or [])
+    for ev in decide(st, indexes, fx, cfg):
+        out.append(render(ev, hist, ctx, time_label))
+        hist.append({**ev, "time": time_label})
+    return out

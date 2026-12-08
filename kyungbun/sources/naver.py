@@ -58,6 +58,20 @@ def stock_basic(code: str) -> dict:
     return parse_index_basic(get_json(f"{BASE}/stock/{code}/basic"), code)
 
 
+def parse_index_range(d: dict) -> dict | None:
+    """/index/{code}/integration 의 totalInfos 에서 전일·고가·저가."""
+    vals = {i.get("code"): to_float(i.get("value")) for i in (d or {}).get("totalInfos") or []}
+    prev, high, low = vals.get("lastClosePrice"), vals.get("highPrice"), vals.get("lowPrice")
+    if not (prev and high and low):
+        return None
+    return {"prev_close": prev, "high": high, "low": low}
+
+
+def index_range(code: str) -> dict | None:
+    """오늘 장중 고가·저가와 전일 종가 (하루 변동폭 계산용)."""
+    return parse_index_range(get_json(f"{BASE}/index/{code}/integration"))
+
+
 def parse_daily(rows: list, code: str, name: str, before: str) -> dict | None:
     """일별 시세(/index/{code}/price)에서 before(YYYY-MM-DD) 이전의 마지막 거래일 종가."""
     for d in rows or []:

@@ -443,11 +443,18 @@ class BriefingBot:
             fx = await asyncio.to_thread(yahoo.quote, yahoo.FX_SYMBOL[0])
         except Exception as e:  # noqa: BLE001
             log.warning("alert fx: %s", e)
-        messages = alerts.evaluate(st, indexes, fx, self.s.alerts, now.strftime("%H:%M"))
+        hhmm = now.strftime("%H:%M")
+        events = alerts.decide(st, indexes, fx, self.s.alerts)
         alerts.save_state(st)
-        for text in messages:
+        for ev in events:
+            ctx, errs = {}, []
+            if ev["type"] == "index":       # 맥락 줄은 보낼 때만 수집 (실패한 줄은 생략)
+                ctx = await asyncio.to_thread(alerts.fetch_context, ev, indexes, now.date().isoformat(), errs)
+            text = alerts.render(ev, alerts.history(now.date()), ctx, hhmm)
             await context.bot.send_message(self.s.channel_kr, text)
-            await self._tell_admin(context.bot, "📣 속보를 채널에 보냈다옹:\n\n" + text)
+            alerts.record(now.date(), {**ev, "time": hhmm})       # 다음 속보의 반전·확대 판단용 발송 이력
+            note = f"\n\n(맥락 수집 실패: {'; '.join(errs)})" if errs else ""
+            await self._tell_admin(context.bot, "📣 속보를 채널에 보냈다옹:\n\n" + text + note)
 
     # ---------- 명령어 ----------
     async def cmd_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
