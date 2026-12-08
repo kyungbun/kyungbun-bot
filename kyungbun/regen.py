@@ -85,7 +85,8 @@ def find_snapshot(day: date, kind: str, draft: dict | None, folder: Path | None 
     return min(found, key=lambda f: (abs((_snap_minutes(f) if _snap_minutes(f) is not None else 9999) - goal), f.name))
 
 
-def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool = True) -> dict:
+def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool = True,
+            snap_dir: Path | None = None) -> dict:
     """예전 스냅샷에 새 코드의 후처리를 적용 (0-1~0-6)."""
 
     snap = json.loads(json.dumps(snap))
@@ -136,14 +137,39 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
         snap["flow_notes"] = notes
     if snap["kind"] == "morning":
         _upgrade_morning_basis(snap, settings.tz)
-    if refetch and snap["kind"] == "morning":
-        today = now.date()
-        # 0-6 일정 다시 계산
-        from .collect import _last_week_kr, morning_events
-        if snap.get("week_start"):
-            snap["last_week_kr"] = _last_week_kr(errors, today) or snap.get("last_week_kr") or []
-        snap.update(morning_events(settings, errors, today, bool(snap.get("week_start"))))
+    # 일정은 다시 받지 않고 그날 스냅샷 값만 씀 (새로 받으면 발표 시각·예상치가 바뀐 값이 섞임). 없으면 [실제 값 없음]
+    missing = snap.setdefault("missing_values", [])
+    if snap["kind"] == "morning":
+        if "today_events" not in snap and "tomorrow_events" not in snap:
+            missing.append("오늘·내일 일정 (그날 수집 기록에 없음)")
+        if snap.get("week_start") and not snap.get("last_week_kr"):
+            missing.append("지난주 성적표 (그날 수집 기록에 없음)")
+    # 수급 해석: 순매수 1위 주체 (10:00·12:30·마감)
+    from . import closingctx
+    flows = snap.get("investor_flows_intraday") if snap["kind"] in ("early", "midday") else snap.get("investor_flows")
+    if flows and not snap.get("flow_lead"):
+        snap["flow_lead"] = closingctx.flow_lead(flows)
+    if snap["kind"] == "closing":
+        _upgrade_closing(snap, settings, now.date(), snap_dir, errors)
     return snap
+
+
+def _upgrade_closing(snap: dict, settings, day: date, snap_dir: Path | None, errors: list[str]) -> None:
+    """P1-4 재료를 그날 기록(10:00·12:30·아침 스냅샷, 속보 기록)으로 다시 만듦. 실시간 시세는 받지 않음
+    (장중 고저·종목 종가를 지금 받으면 그날 값이 아님) → 없는 값은 missing_values 에 [실제 값 없음]."""
+    from . import closingctx
+    missing = snap.setdefault("missing_values", [])
+    if "intraday_path" not in snap:
+        built = closingctx.build(day, snap, settings, snap_dir, fetch_range=None, fetch_stock=None, errors=errors)
+        for k, v in built.items():
+            snap.setdefault(k, v)
+        missing.append("장중 고가·저가 (그날 수집 기록에 없음, 지금 다시 받으면 그날 값이 아님)")
+    if not snap.get("tomorrow_events") and not snap.get("upcoming_key"):
+        missing.append("다음 거래일 일정 (그날 마감 수집 기록에 없음)")
+    if not (snap.get("theme_outcome") or {}).get("lines"):
+        missing.append("오늘 테마의 결말 (그날 10:00·12:30 발송 종목 기록 또는 종가 없음)")
+    if not snap.get("alert_outcome"):
+        missing.append("속보 결말 (그날 속보 기록 없음: 속보가 없었거나 기록을 못 찾음)")
 
 
 def _upgrade_morning_basis(snap: dict, tz) -> None:
@@ -222,7 +248,7 @@ def replay(settings, day: date, kind: str, folder: Path | None = None) -> tuple[
         mp = find_snapshot(day, "morning", None, folder, settings)
         if mp:
             prev = morning_prev_close(json.loads(mp.read_text(encoding="utf-8")), day)
-    snap = upgrade(old, settings, prev, refetch=False)
+    snap = upgrade(old, settings, prev, refetch=False, snap_dir=folder)
     snap["replay_of"] = sp.name
     return snap, sp
 

@@ -35,7 +35,8 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
 10. 숫자(지수·등락률·환율)가 있는 섹션은 제목 끝 괄호에 언제 기준인지 DATA basis 값을 그대로 쓴다. 각 값의 basis(미국 종가/실시간)가 섹션 제목의 기준과 다르면 그 섹션에 넣지 않는다. 예: '📊 지난주 성적표 (12/4(금) 종가 기준, 1주 전 대비)', '💱 환율·원자재 (12/7 07:45 기준)'. 미국 종가 항목(global_markets 의 basis 가 '미국 종가')과 실시간 항목(환율·선물·원자재·비트코인)을 한 섹션에 섞지 않는다.
 11. 맨 마지막 줄은 정확히 다음 문장이다: {DISCLAIMER}
 12. 여러 기사를 한 문장으로 합칠 때, 각 사건·원인이 원문 기사에서 어느 기업의 것인지 확인한다. 서로 다른 기사의 원인을 한 주어로 묶지 않는다. 예: '테슬라, 스페이스X 합병 논의 종료' 기사와 '엔비디아 하락' 기사가 따로 있으면 '테슬라와 엔비디아가 합병 무산 여파로 급락'이 아니라 '테슬라는 스페이스X와의 합병 논의 종료 소식에 하락했고, 엔비디아도 약세였습니다'처럼 나눠 쓴다. 한 기사에 함께 나오지 않는 기업들을 '~여파로', '~때문에' 같은 원인 표현으로 묶지 않는다.
-13. 첫 인사 문장은 전문가 발언(DATA expert_views)을 옮기지 말고 지수·수급·환율 숫자를 보고 직접 쓴다. 체크포인트는 첫 문장에서 한 이야기를 반복하지 않고 다른 관전 포인트(일정·수급·업종)를 쓴다. DATA already_sent 는 오늘 이미 채널로 보낸 내용이다: stocks 의 종목은 등락률이 크게 바뀌었거나 새 이유가 있을 때만 다시 쓰고, events 의 큰 이벤트(FOMC 등)는 새 정보가 있을 때만 언급한다."""
+13. 첫 인사 문장은 전문가 발언(DATA expert_views)을 옮기지 말고 지수·수급·환율 숫자를 보고 직접 쓴다. 체크포인트는 첫 문장에서 한 이야기를 반복하지 않고 다른 관전 포인트(일정·수급·업종)를 쓴다. DATA already_sent 는 오늘 이미 채널로 보낸 내용이다: stocks 의 종목은 등락률이 크게 바뀌었거나 새 이유가 있을 때만 다시 쓰고, events 의 큰 이벤트(FOMC 등)는 새 정보가 있을 때만 언급한다.
+14. DATA missing_values 가 있으면(지난 발송 재현) 그 항목은 추측해서 채우지 말고, 맺음 인사 바로 앞에 '⚠️ 재현에 쓸 그날 값이 없는 항목' 제목 아래 '• 항목: [실제 값 없음]'으로 그대로 적는다."""
 
 FORMATS = {
     "morning": """[아침 장전 브리핑 형식]
@@ -78,7 +79,8 @@ FORMATS = {
 📊 지수 (DATA basis.live)
 • 코스피, 코스닥 (10:00 현재가, 등락률)
 • 원/달러 (DATA fx 의 vs 를 줄 끝 괄호로: '(전일 서울 종가 대비)')
-• 장중 수급: 개인/외국인/기관 (DATA investor_flows_intraday 가 있을 때만, '장중 잠정'이라고 밝힌다)
+• 장중 수급: 개인/외국인/기관 (DATA investor_flows_intraday 가 있을 때만, '장중 잠정'이라고 밝힌다. 기타법인(추정)이 순매수 1위면 함께 쓴다)
+※ 수급 해석은 DATA flow_lead 의 순매수 1위 주체(기타법인은 3주체 합의 반대로 추정)를 중심에 둔다: 1위가 기타법인이면 '기관 매수가 지수를 받쳤다'처럼 다른 주체를 주인공으로 쓰지 않는다.
 • 반도체 대형주 (DATA morning_followup.semis.stocks 가 비어 있지 않으면 반드시, 한 줄): semis.stocks 종목만 (semis.failed 는 시세가 없으니 쓰지 않는다), 그 종목의 현재 등락률(DATA watch_stocks)과 간밤 필라델피아 반도체 등락률(semis.sox_change_pct). 예 형식: '• 삼성전자 🔽-1.10% · SK하이닉스 🔽-2.30% (간밤 필라델피아 반도체 🔽-2.65%)'
 • 아침 체크포인트 결과 (DATA morning_followup.checkpoints 가 있을 때만, 한 줄): 아침에 짚은 업종·종목이 지금 어떻게 움직이는지. 숫자는 DATA watch_stocks·rankings·kr_indexes 값만 쓰고, 결과를 보여줄 근거가 없는 체크포인트는 쓰지 않는다
 
@@ -95,7 +97,8 @@ FORMATS = {
 📊 오전장 지수 (DATA basis.live)
 • 코스피, 코스닥 (12:30 현재가, 등락률)
 • 원/달러 (DATA fx 의 vs 를 줄 끝 괄호로: '(전일 서울 종가 대비)')
-• 오전 수급: 개인/외국인/기관 (DATA investor_flows_intraday 가 있을 때만, '장중 잠정'이라고 밝힌다)
+• 오전 수급: 개인/외국인/기관 (DATA investor_flows_intraday 가 있을 때만, '장중 잠정'이라고 밝힌다. 기타법인(추정)이 순매수 1위면 함께 쓴다)
+※ 수급 해석은 DATA flow_lead 의 순매수 1위 주체(기타법인은 3주체 합의 반대로 추정)를 중심에 둔다: 1위가 기타법인이면 '기관 매수가 지수를 받쳤다'처럼 다른 주체를 주인공으로 쓰지 않는다.
 
 🔄 아침 이후 달라진 점 (DATA since_morning 이 있을 때만, 2줄 이내)
 • 아침 브리핑 시점 대비 바뀐 숫자(DATA since_morning 의 환율 등)와, 아침에 예상한 흐름이 실제로 어떻게 됐는지
@@ -500,6 +503,8 @@ class TemplateWriter:
         for code, f in (snap.get("investor_flows_intraday") or {}).items():
             lines.append(f"💰 {code} 오전 수급(억원, 장중 잠정) 개인 {_fmt_num(f.get('개인(억원)'), 0)} / "
                          f"외국인 {_fmt_num(f.get('외국인(억원)'), 0)} / 기관 {_fmt_num(f.get('기관(억원)'), 0)}")
+            if (snap.get("flow_lead") or {}).get(code):
+                lines.append(f"🏛 {snap['flow_lead'][code]['text']} (장중 잠정)")
         for code, f in (snap.get("investor_flows") or {}).items():
             lines.append(f"💰 {code} 수급(억원) 개인 {_fmt_num(f.get('개인(억원)'), 0)} / "
                          f"외국인 {_fmt_num(f.get('외국인(억원)'), 0)} / 기관 {_fmt_num(f.get('기관(억원)'), 0)}")
@@ -547,6 +552,9 @@ class TemplateWriter:
             if snap.get("upcoming_key"):
                 lines.append("\n⏳ 다가오는 주요 일정")
                 lines += [f"• {e}" for e in snap["upcoming_key"]]
+        if snap.get("missing_values"):
+            lines.append("\n⚠️ 재현에 쓸 그날 값이 없는 항목")
+            lines += [f"• {m}: [실제 값 없음]" for m in snap["missing_values"]]
         if snap["kind"] == "weekly":
             lines += self._weekly(snap)
         remark = remarks.pick(mood)

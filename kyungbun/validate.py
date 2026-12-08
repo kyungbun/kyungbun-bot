@@ -435,8 +435,8 @@ BUY_WORDS = re.compile(r"매수|받쳤|받친|받치|사들|떠받|힘입|주도
 
 
 def check_flow_lead(text: str, snap: dict) -> list[str]:
-    """마감시황 첫 인사: 순매수 1위가 아닌 주체를 '지수를 받친 주인공'으로 쓰면 실패 (예: 기타법인 +9,143억인데 '기관 매수가 받친 하루')."""
-    if snap.get("kind") != "closing":
+    """10:00·12:30·마감 첫 인사: 순매수 1위가 아닌 주체를 '지수를 받친 주인공'으로 쓰면 실패 (예: 기타법인 +9,143억인데 '기관 매수가 받친 하루')."""
+    if snap.get("kind") not in ("early", "midday", "closing"):
         return []
     lead = (snap.get("flow_lead") or {}).get("KOSPI") or next(iter((snap.get("flow_lead") or {}).values()), None)
     if not lead:

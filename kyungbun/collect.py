@@ -512,6 +512,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         # 장중 수급은 오늘 날짜 데이터일 때만 (전일 수치가 섞이지 않게)
         snap["investor_flows_intraday"] = {code: f for code, f in _flows(errors).items()
                                            if str(f.get("date") or "").replace("-", "")[:8] == today}
+        from .closingctx import flow_lead
+        snap["flow_lead"] = flow_lead(snap["investor_flows_intraday"])     # 수급 해석: 순매수 1위 주체 중심
         fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
         errors += errs
         apply_seoul_fx(fx, now.date(), kind, now, settings, errors)
