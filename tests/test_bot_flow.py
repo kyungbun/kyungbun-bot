@@ -511,3 +511,42 @@ def test_repeat_warning_shown_but_not_blocking(setup):
     info = [m.text for m in fbot.sent if "[검수 요청]" in m.text][-1]
     assert d.warnings and not any("반복" in c for c in d.checks)
     assert "⚠️ 경고 1건 (발송은 막지 않음, 참고용)" in info and "직전 발송본(2026-12-04)" in info
+
+
+def test_pending_draft_survives_restart(setup, tmp_path):
+    """16:00 마감시황 초안이 검수 대기 중일 때 봇이 재시작돼도: 승인 마감(17:30) 다시 예약, 답장 수정·승인 버튼 그대로 동작.
+    (시각·문장은 [임의])"""
+    b, fbot, jq = setup
+    b._now = lambda: datetime(2026, 12, 8, 16, 1, tzinfo=ZoneInfo("Asia/Seoul"))
+    b.s.briefings["closing"] = BriefingSchedule(time(16, 0), time(17, 30), False)
+    asyncio.run(b.produce("closing", fbot, jq))                 # 정해진 16:00 실행 → 승인 마감 17:30
+    d = b.store.pending()[0]
+    preview_id = d.admin_message_ids[-1]
+
+    # 재시작: 같은 drafts.json 으로 새 봇
+    b2 = botmod.BriefingBot(b.s)
+    b2.store = DraftStore(b.store.path)
+    b2.writer = TemplateWriter()
+    b2._now = lambda: datetime(2026, 12, 8, 16, 12, tzinfo=ZoneInfo("Asia/Seoul"))
+    jq2 = FakeJobQueue()
+    asyncio.run(b2._post_init(SimpleNamespace(job_queue=jq2, bot=fbot)))
+    assert [(j.data, j.when.strftime("%H:%M")) for j in jq2.jobs] == [(d.id, "17:30")]
+    assert b2.store.get(d.id).status != PUBLISHED
+
+    # 재시작 전 검수 메시지에 답장해서 수정 → 그 초안이 바뀜
+    reply = SimpleNamespace(text="재시작 뒤 고친 마감시황", reply_to_message=SimpleNamespace(message_id=preview_id))
+    asyncio.run(b2.on_reply(update_for(ADMIN, message=reply, effective_chat=SimpleNamespace(id=ADMIN)),
+                            SimpleNamespace(bot=fbot)))
+    assert b2.store.get(d.id).text.startswith("재시작 뒤 고친 마감시황")
+
+    # 재시작 전 승인 버튼(callback ok:<id>) → 발송
+    async def answer(text=None):
+        return None
+
+    async def noop(*a, **k):
+        return None
+    q = SimpleNamespace(data=f"ok:{d.id}", answer=answer, edit_message_reply_markup=noop,
+                        message=SimpleNamespace(reply_text=lambda t, **k: fbot.send_message(ADMIN, t, **k)))
+    asyncio.run(b2.on_button(update_for(ADMIN, callback_query=q), SimpleNamespace(bot=fbot)))
+    assert b2.store.get(d.id).status == PUBLISHED
+    assert [m.text for m in fbot.sent if m.chat_id == CHANNEL][-1].startswith("재시작 뒤 고친 마감시황")
