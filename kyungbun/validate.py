@@ -69,7 +69,7 @@ def _name_pattern(n: str) -> str:
 
 
 # 마감시황 P1-4 섹션 제목 (시세로 확인되는 사실, 여러 시점 값을 잇는 줄)
-PATH_HEAD = re.compile(r"장중 흐름|테마의 결말|아침 신호|속보 결말|^🚨")
+PATH_HEAD = re.compile(r"장중 흐름|테마의 결말|아침 신호|속보 결말|^🚨|발표 결과")   # 발표 결과는 releases.check 로 따로 대조
 
 
 def check_numbers(text: str, snap: dict) -> list[str]:
@@ -582,6 +582,8 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_theme_outcome(text, snap)
     fails += check_repro_block(text, snap)
     fails += check_tonight_preview(text)
+    from . import releases
+    fails += releases.check(text, snap)
     fails += check_fact_sources(text)
     fails += check_us_intraday(text, snap)
     fails += [f"기준가/수급 경고: {w}" for w in snap.get("warnings") or []]      # [2][4]

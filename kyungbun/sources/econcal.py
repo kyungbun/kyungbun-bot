@@ -164,7 +164,7 @@ def parse_econ(rows: list[dict], query_day: date) -> list[dict]:
             if v and v not in item[field]:
                 item[field].append(v)
         item.setdefault("rows", []).append({"event": event, "consensus": _clean(r.get("consensus")),
-                                            "previous": _clean(r.get("previous"))})     # 수집 원본 (나중에 대조용)
+                                            "previous": _clean(r.get("previous")), "actual": _clean(r.get("actual"))})     # 수집 원본 (나중에 대조용)
     return [_econ_item(it) for it in picked.values()]
 
 

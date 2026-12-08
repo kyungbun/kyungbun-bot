@@ -618,6 +618,16 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
     else:
         raise ValueError(f"unknown briefing kind: {kind}")
 
+    if kind != "weekly":           # 📢 발표 결과: 직전 브리핑 이후 발표된 주요 지표
+        from . import releases
+        try:
+            snap["releases"] = releases.collect(settings, now, errors)
+        except Exception as e:  # noqa: BLE001
+            snap["releases"] = []
+            errors.append(f"발표 결과: {type(e).__name__}: {e}")
+        if any(r.get("fomc") for r in snap["releases"]):     # 점도표·성명·회견은 기사 근거가 있을 때만
+            snap["releases_news"], errs = news.collect(["FOMC 점도표", "파월 기자회견", "FOMC 성명"], 6, max_age_hours=8)
+            errors += errs
     if kind != "weekly":           # 오늘 이미 채널로 보낸 전문가·기사는 빼고, 종목·이벤트 이력은 글쓴이·검증에 넘김
         from . import sentlog
         snap["already_sent"] = sentlog.load(now.date())
