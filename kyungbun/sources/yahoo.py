@@ -99,7 +99,7 @@ MORNING_SYMBOLS = [
     ("^VIX", "VIX(공포지수)"),
     ("EWY", "한국 ETF(EWY)"),
     ("ES=F", "S&P500 선물"),
-    ("NQ=F", "나스닥 선물"),
+    ("NQ=F", "나스닥100 선물"),      # 나스닥 종합(^IXIC)과 다른 지수 → 이름으로 구분
     ("KRW=X", "원/달러 환율"),
     ("^TNX", "미국 10년물 금리"),
     ("CL=F", "WTI 유가"),
@@ -107,6 +107,7 @@ MORNING_SYMBOLS = [
     ("BTC-USD", "비트코인(달러)"),
 ]
 FX_SYMBOL = ("KRW=X", "원/달러 환율")
+FUTURES = [("NQ=F", "나스닥100 선물"), ("ES=F", "S&P500 선물")]   # 표시 순서
 RATE_SYMBOLS = {"^TNX"}   # 값 자체가 금리(%)인 종목
 
 

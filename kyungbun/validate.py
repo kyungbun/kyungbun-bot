@@ -36,7 +36,7 @@ def _registry(snap: dict) -> dict[str, dict[str, dict]]:
     """
     reg: dict[str, dict[str, dict]] = {"daily": {}, "weekly": {}, "stock": {}}
     us = snap.get("us_last_session") or {}
-    groups = {"daily": [snap.get(k) or [] for k in ("global_markets", "kr_previous_close", "kr_indexes", "fx")]
+    groups = {"daily": [snap.get(k) or [] for k in ("global_markets", "kr_previous_close", "kr_indexes", "fx", "us_futures")]
                        + [us.get("indexes") or [], us.get("sectors") or []],
               "weekly": [snap.get("last_week") or [], snap.get("last_week_kr") or []],
               "stock": [us.get("bigtech") or [], snap.get("watch_stocks") or []]

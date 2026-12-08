@@ -203,7 +203,7 @@ def apply_seoul_fx(rows: list[dict], today: date, kind: str, now: datetime, sett
                "vs": f"오늘 서울 종가, {vs}" if close_today else vs})
 
 
-def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors) -> list[dict]:
+def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors, vs: str | None = None) -> list[dict]:
     """아침 선물: 일간 등락(현물과 같아짐) 대신 미국 정규장 마감(06:00, 서머타임 05:00) 이후 변화.
     계산할 수 없으면 그 선물 줄은 뺌."""
     out = []
@@ -221,7 +221,7 @@ def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors) -> li
             continue
         hm = datetime.fromtimestamp(s["base_ts"], tz).strftime("%H:%M")
         r.update({"price": s["price"], "prev_close": s["base"], "change": s["change"], "change_pct": s["change_pct"],
-                  "basis": "실시간", "vs": f"미국 정규장 마감 {hm} 이후"})
+                  "basis": "실시간", "vs": vs or f"미국 정규장 마감 {hm} 이후"})
         out.append(r)
     return out
 
@@ -558,6 +558,10 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=10)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
+        # 미국 지수 선물: 전일 미국 정규장 마감(오늘 06:00, 서머타임 05:00) 대비
+        fut, errs = yahoo.quotes(yahoo.FUTURES)
+        errors += errs
+        snap["us_futures"] = apply_futures_since_close(fut, now, settings.tz, errors, vs="전일 미국 정규장 마감 대비")
         # P1-4: 수급 1위 주체, 기타법인 연속, 장중 흐름, 테마의 결말, 아침 신호 대비, 속보 결말
         from . import closingctx
         if snap["investor_flows"]:

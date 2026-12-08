@@ -51,7 +51,8 @@ FORMATS = {
 
 💱 환율·원자재 (DATA basis.live)
 • 원/달러, 유가, 금, 비트코인, 미국 지수 선물 중 의미 있는 것
-※ 값에 vs 가 있으면 줄 끝 괄호에 그대로 쓴다: 원/달러 '(전일 서울 종가 대비)', 선물 '(미국 정규장 마감 06:00 이후)'. 선물 등락률을 미국 현물 지수의 하루 등락처럼 설명하지 않는다. DATA 에 없는 선물은 쓰지 않는다.
+※ 값에 vs 가 있으면 줄 끝 괄호에 그대로 쓴다: 원/달러 '(전일 서울 종가 대비)', 선물 '(미국 정규장 마감 06:00 이후)'.
+※ 미국 지수 선물은 한 줄에 가격(지수 수준)과 등락률을 함께, 나스닥100 선물 먼저: '• 나스닥100 선물 26,533 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% (미국 정규장 마감 06:00 이후)'. 나스닥 선물은 나스닥100 기준이라 미국장 블록의 나스닥(종합) 지수와 숫자가 다르다: 반드시 DATA 이름 그대로 '나스닥100 선물'로 쓰고 '나스닥 선물'로 줄이지 않는다. 선물 등락률을 미국 현물 지수의 하루 등락처럼 설명하지 않는다. DATA 에 없는 선물은 쓰지 않는다.
 
 🇰🇷 국장 출발 신호 (DATA basis.us_close) (DATA global_markets 중 section 이 kr_open 인 것, 예: 한국 ETF(EWY) 등락률. 미국 블록에는 다시 쓰지 않는다)
 
@@ -145,6 +146,8 @@ FORMATS = {
 • 시가총액 상위 종목 움직임 1~2줄. 테마의 결말에 쓴 종목(DATA theme_outcome.names)은 여기서 빼고, 남은 종목이 없으면 이 섹션을 생략한다 (테마의 결말이 우선)
 
 📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
+
+🇺🇸 미국 지수 선물 (DATA basis.live 기준, DATA us_futures 가 있을 때만, 한 줄): '• 나스닥100 선물 26,533 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% (전일 미국 정규장 마감 대비)'처럼 가격과 등락률을 함께, vs 를 괄호로. 이름은 DATA 그대로('나스닥100 선물')
 
 👀 내일 체크포인트 (3개 이내)
 • DATA tomorrow_events 가 있으면 DATA tomorrow_title(예: '다음 거래일(12/14(월)) 일정')을 앞에 붙여 그 일정, DATA upcoming_key 가 있으면 그 항목 그대로(D-N 유지). 달력상 '내일'이라는 말 대신 tomorrow_title 을 쓴다(금요일 마감 → 월요일 일정)
@@ -431,6 +434,25 @@ def _fmt_pct(v):
     return f"{mark}{v:+.2f}%"
 
 
+def _fmt_level(v) -> str:
+    """선물 가격: 26,533.00 → 26,533 / 7,234.75 그대로."""
+    return "-" if v is None else f"{v:,.2f}".removesuffix(".00")
+
+
+FUTURES_ORDER = ("NQ=F", "ES=F")
+
+
+def futures_line(rows: list[dict]) -> str:
+    """'나스닥100 선물 26,533 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% (미국 정규장 마감 06:00 이후)'. 없으면 ''."""
+    fut = sorted([r for r in rows or [] if r.get("symbol") in FUTURES_ORDER and r.get("price") is not None],
+                 key=lambda r: FUTURES_ORDER.index(r["symbol"]))
+    if not fut:
+        return ""
+    vs = fut[0].get("vs")
+    return " · ".join(f"{r['name']} {_fmt_level(r['price'])} {_fmt_pct(r.get('change_pct'))}" for r in fut) + (
+        f" ({vs})" if vs else "")
+
+
 def _fmt_row(r: dict) -> str:
     """가격 + 등락. 금리는 bp(0.01%p) 단위."""
     if r.get("change_bp") is not None:
@@ -467,7 +489,9 @@ class TemplateWriter:
             lines += [f"• {r['name']} {_fmt_row(r)}" for r in closes]
             if lives:
                 lines.append("\n💱 환율·선물·원자재" + (f" ({basis['live']})" if basis.get("live") else ""))
-                lines += [f"• {r['name']} {_fmt_row(r)}" for r in lives]
+                lines += [f"• {r['name']} {_fmt_row(r)}" for r in lives if r.get("symbol") not in FUTURES_ORDER]
+                if futures_line(lives):
+                    lines.append(f"• {futures_line(lives)}")
             if kr_open:
                 lines.append("\n🇰🇷 국장 출발 신호" + (f" ({basis['us_close']})" if basis.get("us_close") else ""))
                 lines += [f"• {r['name']} {_fmt_row(r)}" for r in kr_open]
@@ -525,6 +549,9 @@ class TemplateWriter:
                 continue
             lines.append(f"\n{name}")
             lines += [f"• {r['name']} {_fmt_pct(r['change_pct'])}" for r in rows[:5]]
+        if futures_line(snap.get("us_futures")):
+            lines += ["\n🇺🇸 미국 지수 선물" + (f" ({basis['live']})" if basis.get("live") else ""),
+                      f"• {futures_line(snap['us_futures'])}"]
         if snap.get("disclosures"):
             lines.append("\n📌 주요 공시")
             lines += [f"• {d['company']} - {d['title']}" for d in snap["disclosures"][:5]]

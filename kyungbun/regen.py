@@ -94,6 +94,9 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
     snap["as_of_ts"] = now.timestamp()
     snap.setdefault("warnings", [])
     errors = snap.setdefault("errors", [])
+    for r in (snap.get("global_markets") or []) + (snap.get("us_futures") or []):   # 나스닥 종합과 혼동 방지
+        if r.get("symbol") == "NQ=F":
+            r["name"] = "나스닥100 선물"
     # 0-4 금리 bp
     for r in snap.get("global_markets") or []:
         if r.get("symbol") in yahoo.RATE_SYMBOLS and r.get("change") is not None:
