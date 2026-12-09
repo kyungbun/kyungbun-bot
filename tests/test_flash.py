@@ -331,6 +331,8 @@ def test_bot_fomc_night_silent_auto(fb):
     assert "새벽 무음" in rep.text and "G1: 2분" in rep.text and "[공식] 연준 성명: 2분 / 0분" in rep.text
     ev = flash.load_state()["days"]["2026-12-10"]["events"][FOMC_T.isoformat()]
     assert ev["silent"] is True and ev["checks"][0]["gates"]["G1"]
+    log = flash.flashlog_text(flash.load_state(), FOMC_T.date())
+    assert "① 자동 발송" in log and "무음" in log and "G1: 2분" in log
 
 
 def test_bot_fomc_night_fail_goes_to_morning_not_review(fb):

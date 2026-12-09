@@ -810,3 +810,26 @@ def source_check_text(rows: list[dict], now: datetime) -> str:
                      + (f" ({r['note']})" if r["note"] else ""))
     lines.append("❌ 인 공식 출처는 쓰지 않고 기사로 두 번째 출처를 확인합니다 (그래도 없으면 자동 발송 안 함).")
     return "\n".join(lines)
+
+
+def flashlog_text(st: dict, day: date) -> str:
+    """/flashlog: 그날 지표 속보 처리 기록 (게이트별 통과 시각, 출처가 잡힌 시각, 발송·무음 여부)."""
+    d = (st.get("days") or {}).get(day.isoformat()) or {}
+    evs = d.get("events") or {}
+    if not evs:
+        return f"📒 {day:%m/%d} 지표 속보 기록 없음"
+    out = [f"📒 {day:%m/%d} 지표 속보 기록 (자동 발송 {d.get('count', 0)}건)"]
+    label = {"sent": "① 자동 발송", "review": "① 검수 요청", "morning": "① 자동 발송 안 함 → 아침 브리핑"}
+    for key, ev in sorted(evs.items()):
+        k = datetime.fromisoformat(key)
+        out.append(f"\n[{k:%m/%d %H:%M} 발표] {label.get(ev.get('first'), '① 처리 전')}"
+                   + (f" ({datetime.fromisoformat(ev['sent_at']):%H:%M:%S}, {'무음' if ev.get('silent') else '알림'})"
+                      if ev.get("sent_at") else "") + (f" - {ev['reason']}" if ev.get("reason") else ""))
+        out.append(timeline_text(ev, k))
+        rx = ev.get("reaction")
+        if rx:
+            out.append(f"② {'자동 발송' if rx.get('ok') else '자동 발송 안 함'} ({datetime.fromisoformat(rx['at']):%H:%M}, "
+                       f"{'무음' if rx.get('silent') else '알림'})")
+        if ev.get("correction"):
+            out.append("🔁 정정 초안 만듦")
+    return "\n".join(out)

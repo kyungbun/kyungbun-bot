@@ -42,6 +42,7 @@ HELP = """🐱 경분이 비서 사용법
 /alertlog [날짜] [시작] [끝] — 장중 속보 점검 기록 (시각·지수 등락률·점검 간격·속보 감지 시간. 예: /alertlog 12/9 15:00 15:25)
 /autopause    — 주요 지표 자동 속보 즉시 끄기 (/autoresume 으로 다시 켜기)
 /sourcecheck  — 지표 속보 출처(연준·BLS·노동부·한국은행·나스닥) 응답 여부와 응답 시간
+/flashlog [날짜] — 그날 지표 속보 기록 (게이트별 통과 시각, 출처가 잡힌 시각, 발송·무음 여부)
 /pause        — 자동 일정 잠시 멈춤 (휴가 등)
 /resume       — 자동 일정 다시 시작
 /id           — 내 텔레그램 ID 확인
@@ -909,6 +910,12 @@ class BriefingBot:
         rows = await asyncio.to_thread(flash.source_check)
         await update.message.reply_text(flash.source_check_text(rows, self._now()))
 
+    async def cmd_flashlog(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_admin(update):
+            return
+        day = parse_day((context.args or [""])[0], self._now().date()) or self._now().date()
+        await update.message.reply_text(flash.flashlog_text(flash.load_state(), day))
+
     async def cmd_autopause(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if self._is_admin(update):
             st = flash.load_state()
@@ -1027,6 +1034,7 @@ class BriefingBot:
         app.add_handler(CommandHandler("log", self.cmd_log))
         app.add_handler(CommandHandler("deploy", self.cmd_deploy))
         app.add_handler(CommandHandler("sourcecheck", self.cmd_sourcecheck))
+        app.add_handler(CommandHandler("flashlog", self.cmd_flashlog))
         app.add_handler(CommandHandler("autopause", self.cmd_autopause))
         app.add_handler(CommandHandler("autoresume", self.cmd_autoresume))
         app.add_handler(CommandHandler("pause", self.cmd_pause))
