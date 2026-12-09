@@ -665,6 +665,8 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_role(text, snap.get("kind"))
     fails += check_core_theme(text, snap)
     fails += check_stock_reasons(text)
+    from . import stockflow
+    fails += stockflow.check(text, snap)
     fails += check_driver_lines(text)
     fails += check_mover_pcts(text)
     fails += check_since_morning(text, snap)

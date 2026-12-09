@@ -162,3 +162,22 @@ def ranking(kind: str, market: str, size: int = 15) -> list[dict]:
     # ETF·ETN 을 걸러내도 size 개가 남도록 넉넉히 받아옵니다.
     data = get_json(f"{BASE}/stocks/{kind}/{market}", params={"page": 1, "pageSize": 100})
     return parse_ranking(data)[:size]
+
+
+def parse_stock_trend(d: dict | list) -> dict | None:
+    """종목별 투자자 순매수(주) 최신 1일: /stock/{code}/trend → {'date': 'YYYY-MM-DD', '개인', '외국인', '기관'}."""
+    if isinstance(d, list):
+        d = d[0] if d else {}
+    day = str(_pick(d or {}, "bizdate") or "")
+    if len(day) != 8 or not day.isdigit():
+        return None
+    out = {"date": f"{day[:4]}-{day[4:6]}-{day[6:]}",
+           "개인": to_float(_pick(d, "individualPureBuyQuant")),
+           "외국인": to_float(_pick(d, "foreignerPureBuyQuant")),
+           "기관": to_float(_pick(d, "organPureBuyQuant"))}
+    return out if any(out[k] is not None for k in ("개인", "외국인", "기관")) else None
+
+
+def stock_trend(code: str) -> dict | None:
+    """종목별 투자자 순매수 (네이버 일별 확정치, 단위 주). 당일 값은 장 마감 뒤 늦게 올라올 수 있음."""
+    return parse_stock_trend(get_json(f"{BASE}/stock/{code}/trend", {"pageSize": 1}))

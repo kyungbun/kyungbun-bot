@@ -32,6 +32,8 @@ class Draft:
     failed_revise: str = ""  # 실패·중단된 AI 수정 요청 ('같은 요청으로 다시 수정' 버튼용)
     version: int = 0        # 미리보기를 보낼 때마다 +1. 승인 버튼은 최신 버전에만 유효
     preview_message_id: int | None = None   # 최신 미리보기(버튼 달린 본문) 메시지
+    sources: list[dict] = field(default_factory=list)   # 줄별 기사 출처 (언론사·제목·발행·수집 시각·링크) → /sources
+    flow_notes: list[str] = field(default_factory=list)  # 근거 없어 지운 수급·순위 주장 (검수 메시지 표시)
 
 
 class DraftStore:

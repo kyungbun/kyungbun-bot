@@ -48,7 +48,7 @@ def collect(queries: list[str], max_items: int, max_age_hours: float = 18) -> tu
                 if key in seen:
                     continue
                 seen.add(key)
-                rows.append({**item, "query": q})
+                rows.append({**item, "query": q, "collected_ts": time.time()})
         except Exception as e:  # noqa: BLE001
             errors.append(f"news '{q}': {e}")
     rows.sort(key=lambda r: r.get("published_ts") or 0, reverse=True)

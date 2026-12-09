@@ -269,6 +269,30 @@ def _rankings(errors, size=15):
     return out
 
 
+def stock_flows(snap: dict, today: date, errors, fetch=None, limit: int = 12) -> None:
+    """특징주 후보(순위 목록 종목 중 기사·공시에 이름이 나온 종목)의 종목별 투자자 순매수(주, 네이버 확정치).
+    오늘 날짜 값만 snap['stock_flows'] 에 넣음 (없으면 그 종목 수급 주장은 쓰지 않음 → stockflow.fix)."""
+    fetch = fetch or naver.stock_trend
+    texts = " ".join([n.get("title", "") for n in snap.get("news") or []] +
+                     [f"{x.get('company', '')} {x.get('title', '')}" for x in snap.get("disclosures") or []])
+    seen, flows, missing = set(), {}, []
+    for rows in (snap.get("rankings") or {}).values():
+        for r in rows:
+            name, code = r.get("name"), r.get("code")
+            if not name or not code or name in seen or name not in texts:
+                continue
+            seen.add(name)
+            if len(seen) > limit:
+                break
+            f = _try(errors, f"종목 수급 {name}", fetch, str(code))
+            if f and f.get("date") == today.isoformat():
+                flows[name] = f
+            else:
+                missing.append(name)
+    snap["stock_flows"] = flows
+    snap["stock_flows_missing"] = missing
+
+
 def _dart(settings: Settings, errors, start, end):
     if not settings.dart_api_key:
         return []
@@ -613,6 +637,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=3 if kind == "early" else 5)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
+        stock_flows(snap, now.date(), errors)
         # 10:00 속보는 전문가 시각을 쓰지 않음 (역할 분리) → 수집도 하지 않음
         views = _experts(settings, kind, errors, now, max_age_hours=6) if kind == "midday" else []
         kospi = next((r.get("change_pct") for r in snap["kr_indexes"] if r.get("code") == "KOSPI"), None)
@@ -644,6 +669,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=10)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
+        stock_flows(snap, now.date(), errors)
         # 미국 지수 선물: 전일 미국 정규장 마감(오늘 06:00, 서머타임 05:00) 대비
         fut, errs = yahoo.quotes(yahoo.FUTURES)
         errors += errs

@@ -15,7 +15,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOpti
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
-from . import alerts, events, flash, regen, repeat, sentlog, usage, validate
+from . import alerts, citations, events, flash, regen, repeat, sentlog, stockflow, usage, validate
 from .collect import build_snapshot, save_snapshot
 from .config import ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, ROOT, Settings
 from .market_calendar import is_trading_day
@@ -43,6 +43,7 @@ HELP = """🐱 경분이 비서 사용법
 /autopause    — 주요 지표 자동 속보 즉시 끄기 (/autoresume 으로 다시 켜기)
 /sourcecheck  — 지표 속보 출처(연준·BLS·노동부·한국은행·나스닥) 응답 여부와 응답 시간
 /flashlog [날짜] — 그날 지표 속보 기록 (게이트별 통과 시각, 출처가 잡힌 시각, 발송·무음 여부)
+/sources [날짜] [종류] — 브리핑 줄마다 쓴 기사 (언론사·제목·발행·수집 시각·링크, 24시간 넘은 기사 ⚠️). 생략하면 가장 최근 발송본. 예: /sources 12/9 closing
 /pause        — 자동 일정 잠시 멈춤 (휴가 등)
 /resume       — 자동 일정 다시 시작
 /id           — 내 텔레그램 ID 확인
@@ -180,7 +181,7 @@ class BriefingBot:
             first,
             InlineKeyboardButton("🔄 다시 쓰기", callback_data=f"re:{d.id}:{d.version}"),
             InlineKeyboardButton("❌ 취소", callback_data=f"no:{d.id}"),
-        ]])
+        ], [InlineKeyboardButton("📎 출처 보기", callback_data=f"src:{d.id}")]])
 
     @staticmethod
     def _revise_failed_keyboard(d: Draft) -> InlineKeyboardMarkup:
@@ -196,6 +197,10 @@ class BriefingBot:
             return
         deadline = datetime.fromisoformat(d.deadline).strftime("%H:%M")
         meter = meter or usage.Meter()
+        snap0 = self._load_snapshot(d)
+        # 근거 없는 종목 수급·순위 주장('외국인 순매수 1위' 등)은 지우고 내역을 남김 (네이버 종목별 투자자 데이터 대조)
+        d.text, d.flow_notes = stockflow.fix(d.text, snap0)
+        d.sources = citations.match(d.text, snap0)          # 줄별 기사 출처 (/sources · 📎 출처 보기)
         with usage.metering(meter):    # 새 초안·재작성·수정 때마다 다시 검증
             d.checks = validate.check(d.text, self._load_snapshot(d), getattr(self.writer, "judge_experts", None),
                                       getattr(self.writer, "judge_attribution", None))
@@ -223,6 +228,9 @@ class BriefingBot:
             info += [f"   - {c}" for c in d.checks[:12]]
         else:
             info.append("• ✅ 발송 전 검증 통과")
+        if d.flow_notes:
+            info.append("• ✂️ 근거 없는 수급·순위 주장을 지웠습니다 (네이버 종목별 투자자 데이터 대조):")
+            info += [f"   - {n}" for n in d.flow_notes[:6]]
         if d.warnings:
             info.append(f"• ⚠️ 경고 {len(d.warnings)}건 (발송은 막지 않음, 참고용):")
             info += [f"   - {w}" for w in d.warnings[:6]]
@@ -414,6 +422,15 @@ class BriefingBot:
         if action == "regen":
             await q.answer()
             await self._regen(context.bot, (q.data or "").partition(":")[2])
+            return
+        if action == "src":                   # 📎 출처 보기: 초안 상태와 상관없이 (발송 뒤에도)
+            await q.answer()
+            d = self.store.get(draft_id)
+            if not d:
+                await q.message.reply_text("초안 기록을 못 찾았다옹.")
+                return
+            for chunk in _chunks(self.sources_text(d)):
+                await q.message.reply_text(chunk, parse_mode="HTML", link_preview_options=NO_PREVIEW)
             return
         ver = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else None
         d = self.store.get(draft_id)
@@ -910,6 +927,51 @@ class BriefingBot:
         rows = await asyncio.to_thread(flash.source_check, None, self.s.bls_api_key)
         await update.message.reply_text(flash.source_check_text(rows, self._now(), bool(self.s.bls_api_key)))
 
+    def sources_text(self, d: Draft) -> str:
+        created = datetime.fromisoformat(d.created_at)
+        rows, note = d.sources, ""
+        if not rows:                       # 출처 기록 전에 만든 초안: 저장된 스냅샷으로 다시 맞춤
+            rows = citations.match(d.text, self._load_snapshot(d))
+            note = " · 저장된 출처 기록 없음 → 스냅샷으로 다시 맞춤" if rows else " · 출처 기록·스냅샷 없음"
+        status = {PUBLISHED: "발송본", PENDING: "검수 대기", CANCELLED: "취소", EXPIRED: "마감 취소"}.get(d.status, d.status)
+        head = f"📎 {created:%m/%d %H:%M} {KIND_LABEL.get(d.kind, d.kind)} #{d.id} ({status}) 출처{note}"
+        return citations.render(rows, created, self.s.tz, head)
+
+    def find_for_sources(self, day: date | None, kind: str | None) -> list[Draft]:
+        """발송본 우선. 날짜·종류 생략 → 가장 최근 발송본 1개. 날짜만 → 그날 발송본 전부."""
+        items = sorted(self.store._drafts.values(), key=lambda x: x.created_at)
+        def ok(x):
+            return ((day is None or datetime.fromisoformat(x.created_at).date() == day)
+                    and (kind is None or x.kind == kind))
+        sent = [x for x in items if ok(x) and x.status == PUBLISHED]
+        if not sent:
+            sent = [x for x in items if ok(x)][-1:]       # 발송본이 없으면 가장 최근 초안
+        return sent[-1:] if (day is None or kind) else sent
+
+    async def cmd_sources(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_admin(update):
+            return
+        args = list(context.args or [])
+        kind = None
+        for a in list(args):
+            k = {v: k for k, v in KIND_LABEL.items()}.get(a, a)
+            if k in KINDS or k == "flash":
+                kind = k
+                args.remove(a)
+        day = None
+        if args:
+            day = parse_day(args[0], self._now().date())
+            if not day:
+                await update.message.reply_text("사용법: /sources [날짜] [종류]  예) /sources 12/9 closing")
+                return
+        found = self.find_for_sources(day, kind)
+        if not found:
+            await update.message.reply_text("해당 브리핑 기록이 없다옹 (drafts 에 최근 200개만 보관).")
+            return
+        for d in found:
+            for chunk in _chunks(self.sources_text(d)):
+                await update.message.reply_text(chunk, parse_mode="HTML", link_preview_options=NO_PREVIEW)
+
     async def cmd_flashlog(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not self._is_admin(update):
             return
@@ -1035,6 +1097,7 @@ class BriefingBot:
         app.add_handler(CommandHandler("deploy", self.cmd_deploy))
         app.add_handler(CommandHandler("sourcecheck", self.cmd_sourcecheck))
         app.add_handler(CommandHandler("flashlog", self.cmd_flashlog))
+        app.add_handler(CommandHandler("sources", self.cmd_sources))
         app.add_handler(CommandHandler("autopause", self.cmd_autopause))
         app.add_handler(CommandHandler("autoresume", self.cmd_autoresume))
         app.add_handler(CommandHandler("pause", self.cmd_pause))
