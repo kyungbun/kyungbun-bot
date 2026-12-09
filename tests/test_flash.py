@@ -351,3 +351,46 @@ def test_sourcecheck_text():
         status_code=200, content=b"<rss>" if "federalreserve" in url else b"x"))
     txt = flash.source_check_text(rows, T)
     assert "✅ 연준 성명 (RSS)" in txt and "❌ BLS API" in txt and "ms" in txt
+
+
+# ---------- 공식 출처 (BLS·노동부·한국은행): 응답 형식은 공개 API 문서 기준, 값은 모두 [임의] ----------
+def _bls(series: dict) -> dict:
+    return {"status": "REQUEST_SUCCEEDED", "Results": {"series": [
+        {"seriesID": sid, "data": [{"year": y, "period": f"M{m:02d}", "value": str(v)} for (y, m), v in vals.items()]}
+        for sid, vals in series.items()]}}
+
+
+def test_bls_cpi_values_and_freshness():
+    resp = _bls({"CUUR0000SA0": {("2025", 11): 300.0, ("2026", 10): 310.5, ("2026", 11): 311.4},
+                 "CUSR0000SA0": {("2026", 10): 312.0, ("2026", 11): 312.0}})
+    src = flash.bls_source(items()[0], lambda url, body: resp)
+    assert src["source"] == "BLS" and src["values"] == {"전년비": "3.8%", "전월비": "0.0%"}
+    stale = _bls({"CUUR0000SA0": {("2025", 10): 300.0, ("2026", 10): 310.5},
+                  "CUSR0000SA0": {("2026", 9): 311.0, ("2026", 10): 312.0}})          # 11월 자료가 아직 없음
+    assert flash.bls_source(items()[0], lambda url, body: stale) is None
+    res = flash.evaluate(items(), T + timedelta(minutes=2), C, FF, [src])               # 기사 없이 나스닥 + BLS
+    g1 = dict((g, (ok, w)) for g, ok, w in res["gates"])["G1"]
+    assert "미국 CPI 전년비" not in g1[1] and "미국 근원 CPI 전년비 3.0%: 두 번째 출처" in g1[1] and not g1[0]  # 근원·실업수당은 아직
+    core = flash.bls_source(items()[1], lambda url, body: _bls({"CUUR0000SA0L1E": {("2025", 11): 300.0, ("2026", 11): 309.0},
+                                                                 "CUSR0000SA0L1E": {("2026", 10): 300.0, ("2026", 11): 300.6}}))
+    claims = {"source": "미국 노동부", "official": True, "indicator": "미국 신규 실업수당 청구건수", "values": {"": "190K"},
+              "published_ts": T.timestamp(), "title": "", "summary": ""}
+    assert flash.evaluate(items(), T + timedelta(minutes=2), C, FF, [src, core, claims])["ok"]           # 기사 없이도 통과
+
+
+def test_bls_payrolls_sign_matters():
+    jobs = {"name": "미국 비농업 고용", "kst": datetime(2026, 12, 4, 22, 30, tzinfo=KST), "flag": "🇺🇸",
+            "rows": [{"consensus": "92K", "previous": "144K", "actual": "-6K"}]}          # [실제: 나스닥 12/4]
+    up = flash.bls_source(jobs, lambda u, b: _bls({"CES0000000001": {("2026", 10): 159000, ("2026", 11): 159006}}))
+    down = flash.bls_source(jobs, lambda u, b: _bls({"CES0000000001": {("2026", 10): 159000, ("2026", 11): 158994}}))
+    assert up["values"] == {"": "6K"} and down["values"] == {"": "-6K"}
+    rows, _ = flash.rows_of(jobs, [])
+    assert flash.corroborate(jobs, rows, [up]) == [[]] and flash.corroborate(jobs, rows, [down]) == [["BLS"]]
+
+
+def test_dol_and_bok_parsers():
+    txt = ("In the week ending December 6, the advance figure for seasonally adjusted initial claims was 190,000, "
+           "a decrease of 3,000 from the previous week's revised level.")
+    assert flash.dol_claims(txt) == ("December 6", 190000)
+    assert flash.bok_rate("한국은행 금융통화위원회는 다음 통화정책방향 결정시까지 한국은행 기준금리를 현 수준(2.50%)에서 유지하여") == "2.50%"
+    assert flash.bok_rate("한국은행 기준금리를 2.50%에서 2.25%로 하향 조정하여") == "2.25%"

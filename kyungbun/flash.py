@@ -177,6 +177,15 @@ def value_in(text: str, value: str, rate_decision: bool = False) -> bool:
     return False
 
 
+def same_value(a: str, b: str) -> bool:
+    """'4.25%' = '4.250%', '-6K' = '-6.0K' (부호까지)."""
+    if _is_count(a) or _is_count(b):
+        x, y = _count_value(a), _count_value(b)
+        return x is not None and x == y
+    x, y = _fnum(a), _fnum(b)
+    return x is not None and y is not None and abs(x - y) < 1e-9
+
+
 def gap(a: str, c: str) -> float | None:
     """예상치와의 차이 (% 지표는 %p, 고용 등은 천 명)."""
     if _is_count(a) or _is_count(c):
@@ -230,11 +239,17 @@ def corroborate(item: dict, rows: list[dict], articles: list[dict]) -> list[list
         srcs = []
         for a in articles:
             t = f"{a.get('title', '')} {a.get('summary', '')}"
+            if a.get("official"):                                      # 공식 출처: 지표·기간을 이미 확인한 값으로 대조
+                if a.get("indicator") not in (None, item["name"]):
+                    continue
+                v = (a.get("values") or {}).get(r["label"])
+                if v and r["actual"] and same_value(v, r["actual"]) and a["source"] not in srcs \
+                        and a["source"] != r.get("filled_from"):
+                    srcs.append(a["source"])
+                continue
             if (a.get("published_ts") or 0) < after or not re.search(rx, t):
                 continue
             if per and per not in t:                                   # G3: 같은 기준 기간
-                continue
-            if a.get("official") and a.get("indicator") not in (None, item["name"]):
                 continue
             if r["actual"] and value_in(t, r["actual"], item["name"] in RATE_DECISIONS):
                 s = a.get("source") or t[:15]
@@ -512,13 +527,29 @@ def fed_statement_range(text: str) -> tuple[float, float] | None:
     return (_frac(m.group(1)), _frac(m.group(2))) if m else None
 
 
-def official_sources(items: list[dict], get_text=None) -> list[dict]:
-    """공식 출처를 기사와 같은 꼴로: FOMC → 연준 성명(federalreserve.gov)의 목표 범위 위끝."""
+def official_sources(items: list[dict], get_text=None, post_json=None, get_bytes=None) -> list[dict]:
+    """공식 발표 기관 값 (기사와 같은 꼴 + values): FOMC → 연준 성명, CPI·고용 → BLS, 실업수당 → 미국 노동부(DOL),
+    한국은행 금리 → 한국은행 보도자료. 접속·해석이 안 되면 빠짐 (그때는 기사로 두 번째 출처 확인)."""
     import requests
     from email.utils import parsedate_to_datetime
-    get_text = get_text or (lambda url: requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15).text)
+    ua = {"User-Agent": "Mozilla/5.0"}
+    get_text = get_text or (lambda url: requests.get(url, headers=ua, timeout=15).text)
+    get_bytes = get_bytes or (lambda url: requests.get(url, headers=ua, timeout=20).content)
+    post_json = post_json or (lambda url, body: requests.post(url, json=body, headers=ua, timeout=20).json())
     out = []
     for it in items:
+        try:
+            if it["name"] in BLS_SERIES:
+                src = bls_source(it, post_json)
+                out += [src] if src else []
+            elif it["name"] == "미국 신규 실업수당 청구건수":
+                src = dol_source(it, get_bytes)
+                out += [src] if src else []
+            elif it["name"] == "한국은행 기준금리 결정":
+                src = bok_source(it, get_text)
+                out += [src] if src else []
+        except Exception:  # noqa: BLE001 - 공식 출처가 안 되면 기사 기준
+            pass
         if it["name"] != "미국 FOMC 금리 결정":
             continue
         # 1) 성명 주소는 날짜로 정해져 있음 (미국 동부 결정일): RSS 갱신을 기다리지 않고 바로
@@ -552,6 +583,115 @@ def official_sources(items: list[dict], get_text=None) -> list[dict]:
                 out.append(_fed_source(it, rng, ts))
             break
     return out
+
+
+# ---------- BLS (CPI·고용) ----------
+BLS_URL = "https://api.bls.gov/publicAPI/v1/timeseries/data/"
+BLS_SERIES = {   # 지표 → {라벨: (시리즈, 계산)}
+    "미국 소비자물가지수(CPI)": {"전년비": ("CUUR0000SA0", "yoy"), "전월비": ("CUSR0000SA0", "mom")},
+    "미국 근원 소비자물가지수(CPI)": {"전년비": ("CUUR0000SA0L1E", "yoy"), "전월비": ("CUSR0000SA0L1E", "mom")},
+    "미국 실업률": {"": ("LNS14000000", "level")},
+    "미국 비농업 고용": {"": ("CES0000000001", "diff_k")},
+}
+
+
+def _bls_calc(data: list[dict], how: str, period: tuple[int, int]) -> str | None:
+    """BLS 시리즈 값 → 발표 형식. 최신 값이 기대한 기간(연, 월)이 아니면 None (아직 갱신 전)."""
+    vals = {(int(d["year"]), int(d["period"][1:])): float(d["value"]) for d in data
+            if str(d.get("period", "")).startswith("M") and d.get("period") != "M13" and d.get("value") not in (None, "-")}
+    if not vals or max(vals) != period:
+        return None
+    y, m = period
+    cur = vals[period]
+    prev = vals.get((y, m - 1) if m > 1 else (y - 1, 12))
+    if how == "level":
+        return f"{cur:.1f}%"
+    if how == "yoy":
+        base = vals.get((y - 1, m))
+        return f"{(cur / base - 1) * 100:.1f}%" if base else None
+    if how == "mom":
+        return f"{(cur / prev - 1) * 100:.1f}%" if prev else None
+    if how == "diff_k":
+        return f"{int(round(cur - prev))}K" if prev is not None else None
+    return None
+
+
+def bls_source(it: dict, post_json) -> dict | None:
+    k = it["kst"].astimezone(econcal.ET)
+    period = (k.year, k.month - 1) if k.month > 1 else (k.year - 1, 12)
+    spec = BLS_SERIES[it["name"]]
+    body = {"seriesid": sorted({s for s, _ in spec.values()}), "startyear": str(period[0] - 1), "endyear": str(period[0])}
+    res = post_json(BLS_URL, body)
+    if (res or {}).get("status") != "REQUEST_SUCCEEDED":
+        return None
+    by = {s["seriesID"]: s.get("data") or [] for s in res.get("Results", {}).get("series", [])}
+    values = {lab: _bls_calc(by.get(sid, []), how, period) for lab, (sid, how) in spec.items()}
+    values = {lab: v for lab, v in values.items() if v}
+    if not values:
+        return None
+    import time as _t
+    return {"source": "BLS", "official": True, "indicator": it["name"], "published_ts": it["kst"].timestamp(),
+            "seen_ts": _t.time(), "summary": "", "values": values,
+            "title": f"BLS {period[1]}월 " + " ".join(f"{lab} {v}" for lab, v in values.items())}
+
+
+# ---------- 미국 노동부 (신규 실업수당 청구) ----------
+DOL_PDF = "https://www.dol.gov/ui/data.pdf"
+DOL_RX = re.compile(r"week ending\s+([A-Z][a-z]+\s+\d{1,2}),?\s+the advance figure for seasonally adjusted\s+initial claims was\s+([\d,]+)", re.S)
+
+
+def dol_claims(text: str) -> tuple[str, int] | None:
+    m = DOL_RX.search(re.sub(r"\s+", " ", text))
+    return (m.group(1), int(m.group(2).replace(",", ""))) if m else None
+
+
+def dol_source(it: dict, get_bytes) -> dict | None:
+    import io
+    import time as _t
+    from pypdf import PdfReader
+    raw = get_bytes(DOL_PDF)
+    text = " ".join((p.extract_text() or "") for p in PdfReader(io.BytesIO(raw)).pages[:2])
+    got = dol_claims(text)
+    if not got:
+        return None
+    et = it["kst"].astimezone(econcal.ET).date()
+    week_end = et - timedelta(days=(et.weekday() - 5) % 7 or 7)            # 발표 직전 토요일
+    if got[0] != f"{week_end:%B} {week_end.day}":
+        return None                                                       # 지난주 자료 (아직 갱신 전)
+    v = f"{round(got[1] / 1000)}K"
+    return {"source": "미국 노동부", "official": True, "indicator": it["name"], "published_ts": it["kst"].timestamp(),
+            "seen_ts": _t.time(), "summary": "", "values": {"": v}, "title": f"신규 실업수당 청구 {got[1]:,}"}
+
+
+# ---------- 한국은행 (기준금리 결정) ----------
+BOK_LIST = "https://www.bok.or.kr/portal/bbs/B0000245/list.do?menuNo=200761"     # 통화정책방향 (응답 형식은 서버에서 확인 필요)
+BOK_RX = [re.compile(r"(\d\.\d{2})\s?%에서\s?(\d\.\d{2})\s?%로"),                 # 'x%에서 y%로' → y
+          re.compile(r"기준금리를\s*현\s*수준\s*\(?\s*(\d\.\d{2})\s?%\s*\)?\s*(?:에서|으로)\s*유지")]
+
+
+def bok_rate(text: str) -> str | None:
+    t = re.sub(r"\s+", " ", text)
+    m = BOK_RX[0].search(t)
+    if m and "기준금리" in t[max(0, m.start() - 60): m.end()]:
+        return f"{float(m.group(2)):.2f}%"
+    m = BOK_RX[1].search(t)
+    return f"{float(m.group(1)):.2f}%" if m else None
+
+
+def bok_source(it: dict, get_text) -> dict | None:
+    import time as _t
+    html = get_text(BOK_LIST)
+    d = it["kst"].date()
+    # 오늘 날짜의 '통화정책방향' 글
+    m = re.search(r'href="([^"]+)"[^>]*>[^<]*통화정책방향[^<]*</a>.{0,400}?' + re.escape(f"{d:%Y.%m.%d}"), html, re.S)
+    if not m:
+        return None
+    url = m.group(1) if m.group(1).startswith("http") else "https://www.bok.or.kr" + m.group(1)
+    v = bok_rate(re.sub(r"<[^>]+>", " ", get_text(url)))
+    if not v:
+        return None
+    return {"source": "한국은행", "official": True, "indicator": it["name"], "published_ts": it["kst"].timestamp(),
+            "seen_ts": _t.time(), "summary": "", "values": {"": v}, "title": f"한국은행 기준금리 {v}"}
 
 
 def _fed_source(it: dict, rng: tuple[float, float], ts: float) -> dict:
