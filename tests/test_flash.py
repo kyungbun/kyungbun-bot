@@ -431,3 +431,50 @@ def test_status_shows_start_by_tier(fb):
     b, fbot, ctx, mp = fb
     assert flash.start_text(C) == "시작: 1등급 12/10 03:50 · 2등급 12/10 12:00"
     assert "시작: 1등급 12/10 03:50 · 2등급 12/10 12:00" in b._flash_status(T)
+
+
+# ---------- ③ 과거 사례 (12/9 결정: CPI 전년비만, 중앙값, 부합 생략, 처음 2주 검수 요청) ----------
+# 중앙값·횟수는 [실제: kyungbun/history_cpi_yoy.json = 나스닥 경제 일정 + 야후 일봉, 12/9 수집]
+
+def test_history_text_from_real_data():
+    up = flash.history_text("상회")
+    assert up.splitlines() == [
+        "📊 과거 사례 (2019년 이후 CPI 전년비 예상 상회 37회)",
+        "발표일 S&P500 중앙값 -0.16% · 상승 16회 / 하락 21회 · 미국 10년물 중앙값 +2.4bp",
+        "2019~2021년에는 상회 때 S&P500 중앙값이 +0.18%로 반대였습니다.",
+        "과거 패턴이 반복된다는 보장은 없습니다."]
+    down = flash.history_text("하회")      # 2019~2021 -0.03%는 보합 수준이라 '반대' 줄 없음
+    assert down.splitlines()[1] == "발표일 S&P500 중앙값 +0.37% · 상승 20회 / 하락 10회 · 미국 10년물 중앙값 -2.4bp"
+    assert len(down.splitlines()) == 3
+    assert flash.history_text("부합") == ""
+    st = flash.history_stats("상회")
+    assert st["periods"]["2022~2023"]["n"] == 10 and round(st["periods"]["2022~2023"]["spx"], 2) == -0.54
+
+
+def test_history_small_sample_and_big_period_line():
+    # [임의] 표본: 5회 미만이면 생략, 구간이 전체의 2배 이상이면 '영향이 큽니다'
+    rows = [{"day": f"{y}-01-10", "s": "상회", "spx": v, "ndx": v, "tnx": 1.0}
+            for y, v in ((2019, -0.1),) * 5 + ((2022, -0.9),) * 5 + ((2024, -0.1),) * 5]
+    assert flash.history_text("상회", rows[:4]) == ""
+    assert "2022~2023년 영향이 큽니다." in flash.history_text("상회", rows)
+
+
+def test_bot_history_off_by_default_then_review(fb):
+    b, fbot, ctx, mp = fb
+    mp.setattr(flash, "schedule", lambda now: items())                        # CPI 전년비 3.8% vs 3.7% → 상회 [임의 발표치]
+    mp.setattr(flash, "articles_for", lambda g, s: ARTICLES)
+    run_at(b, fbot, ctx, T + timedelta(minutes=2))
+    assert not b.store.pending()                                              # 기본 꺼짐: ③ 없음
+    assert "③ 과거 사례 꺼짐" in b._flash_status(T)
+    mp.setitem(flash.DEFAULTS, "history_mode", "review")
+    run_at(b, fbot, ctx, T + timedelta(minutes=3))
+    d = b.store.pending()[0]
+    assert d.kind == "flash" and d.text.startswith("📊 과거 사례 (2019년 이후 CPI 전년비 예상 상회 37회)")
+    assert not any(m.text.startswith("📊 과거") for m in fbot.sent if m.chat_id == "@test_channel")   # 자동 발송 아님
+    run_at(b, fbot, ctx, T + timedelta(minutes=4))
+    assert len(b.store.pending()) == 1                                        # 한 번만
+
+
+def test_history_skipped_when_in_line():
+    sent = [{"name": "미국 소비자물가지수(CPI)", "rows": [{"label": "전년비", "actual": "3.7%", "surprise": "예상 부합"}]}]
+    assert flash.history_for(sent)[0] == ""

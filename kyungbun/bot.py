@@ -623,7 +623,8 @@ class BriefingBot:
             return "• 지표 자동 속보: 꺼짐 (config)"
         day = flash.day_state(st, now.date())
         return (f"• 지표 자동 속보: {'⏸ 멈춤(/autoresume)' if st['paused'] else '▶️ 켜짐(/autopause)'} · "
-                f"{flash.start_text(c)} · 오늘 {day['count']}/{c['max_per_day']}건")
+                f"{flash.start_text(c)} · 오늘 {day['count']}/{c['max_per_day']}건 · ③ 과거 사례 "
+                + {"review": "검수 요청(CPI 전년비)", "auto": "자동(CPI 전년비)"}.get(str(c.get("history_mode")), "꺼짐"))
 
     async def job_flash(self, context: ContextTypes.DEFAULT_TYPE):
         c, now = flash.cfg(self.s), self._now()
@@ -711,6 +712,18 @@ class BriefingBot:
             if not tier1 and ev["first"] != "sent":
                 ev["done"] = True
             return
+        mode = str(c.get("history_mode") or "off")
+        if mode in ("review", "auto") and "history" not in ev and ev.get("first") in ("sent", "review"):
+            text, res3 = flash.history_for(ev.get("sent_rows") or [])     # ③ 과거 사례: 미국 CPI 전년비 상회·하회만
+            ev["history"] = {"result": res3, "mode": mode, "at": now.isoformat(), "text": text}
+            if text and mode == "auto" and ev.get("first") == "sent" and day["count"] < int(c["max_per_day"]):
+                await context.bot.send_message(self.s.channel_kr, text, link_preview_options=NO_PREVIEW,
+                                               disable_notification=silent)
+                day["count"] += 1
+                ev["history"]["sent"] = True
+            elif text:
+                await self._flash_review(context, text, {"reason": f"③ 과거 사례 (CPI 전년비 {res3}, 처음 2주는 검수 요청)",
+                                                         "gates": [], "nums": [text]}, now)
         if now < k + timedelta(minutes=int(c["reaction_minutes"])):
             return
         # 정정 점검: 보낸 값 vs 지금 나스닥 값

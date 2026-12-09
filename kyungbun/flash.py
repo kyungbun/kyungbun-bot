@@ -53,7 +53,8 @@ DEFAULTS = {
     "first_check_minutes": 1,        # 발표 1분 뒤부터 확인
     "wait_minutes": 6,               # 이때까지 G1(출처 2곳)이 안 맞으면 검수 요청으로
     "reaction_minutes": 15,
-    "history_auto": False,           # ③ (처음 2주는 검수 요청으로)
+    "history_auto": False,           # (예전 키, 안 씀) → history_mode
+    "history_mode": "off",           # ③ 과거 사례: off / review(검수 요청) / auto(채널 자동). 미국 CPI 전년비만
     # G2: 예상치와 차이가 이보다 크면 보류 (% 지표는 %p, 고용·청구건수는 천 명)
     "range_limit": {"FOMC 기준금리": 0.5, "한국은행 기준금리": 0.5, "미국 CPI": 0.5, "미국 근원 CPI": 0.5,
                     "미국 실업률": 0.4, "미국 비농업 고용": 250, "미국 신규 실업수당 청구건수": 60,
@@ -905,3 +906,81 @@ def flashlog_text(st: dict, day: date) -> str:
         if ev.get("correction"):
             out.append("🔁 정정 초안 만듦")
     return "\n".join(out)
+
+
+# ---------- ③ 과거 사례 (12/9 결정: 미국 CPI 전년비만, 중앙값, 부합은 생략) ----------
+HISTORY_FILE = Path(__file__).with_name("history_cpi_yoy.json")
+HISTORY_ITEMS = {"미국 소비자물가지수(CPI)": "전년비"}
+HISTORY_PERIODS = ((2019, 2021), (2022, 2023), (2024, 2026))
+HISTORY_MIN = 5
+HISTORY_OPPOSITE_MIN = 0.1     # 반대 방향이라고 쓰려면 그 구간 중앙값이 ±0.1% 이상 (±0.03% 같은 보합은 제외)
+HISTORY_NOTE = "과거 패턴이 반복된다는 보장은 없습니다."
+
+
+def history_rows(path: Path | None = None) -> list[dict]:
+    return json.loads((path or HISTORY_FILE).read_text(encoding="utf-8"))["rows"]
+
+
+def _median_of(rows: list[dict], k: str) -> float:
+    import statistics
+    return statistics.median(r[k] for r in rows if r.get(k) is not None)
+
+
+def history_stats(surprise: str, rows: list[dict] | None = None) -> dict | None:
+    """그 결과(상회·하회)가 나온 발표일들의 중앙값·상승/하락 횟수, 구간별 중앙값 (표본 5회 미만 구간은 None)."""
+    rows = [r for r in (rows if rows is not None else history_rows())
+            if r.get("s") == surprise and r.get("spx") is not None]
+    if len(rows) < HISTORY_MIN:
+        return None
+    out = {"n": len(rows), "since": min(r["day"] for r in rows)[:4], "spx": _median_of(rows, "spx"),
+           "ndx": _median_of(rows, "ndx"), "tnx": _median_of(rows, "tnx"),
+           "up": sum(r["spx"] > 0 for r in rows), "down": sum(r["spx"] < 0 for r in rows), "periods": {}}
+    for a, b in HISTORY_PERIODS:
+        g = [r for r in rows if a <= int(r["day"][:4]) <= b]
+        out["periods"][f"{a}~{b}"] = ({"n": len(g), "spx": _median_of(g, "spx")} if len(g) >= HISTORY_MIN else None)
+    return out
+
+
+def history_period_line(st: dict, surprise: str) -> str:
+    """구간 결과로 확인될 때만 한 줄: 전체와 부호가 반대인 구간이 있으면 그 사실, 아니면 전체의 2배 이상인 구간."""
+    whole = st["spx"]
+    opp = [(p, v) for p, v in st["periods"].items()
+           if v and whole and (v["spx"] > 0) != (whole > 0) and abs(v["spx"]) >= HISTORY_OPPOSITE_MIN]
+    if opp:
+        p, v = opp[0]
+        return f"{p}년에는 {surprise} 때 S&P500 중앙값이 {v['spx']:+.2f}%로 반대였습니다."
+    big = [(p, v) for p, v in st["periods"].items() if v and whole and abs(v["spx"]) >= 2 * abs(whole)]
+    if big:
+        p, _ = max(big, key=lambda x: abs(x[1]["spx"]))
+        return f"{p}년 영향이 큽니다."
+    return ""
+
+
+def history_text(surprise: str, rows: list[dict] | None = None) -> str:
+    """'📊 과거 사례 (2019년 이후 CPI 전년비 예상 상회 37회)…'. 부합·표본 부족이면 ''."""
+    if surprise not in ("상회", "하회"):
+        return ""
+    st = history_stats(surprise, rows)
+    if not st:
+        return ""
+    lines = [f"📊 과거 사례 ({st['since']}년 이후 CPI 전년비 예상 {surprise} {st['n']}회)",
+             f"발표일 S&P500 중앙값 {st['spx']:+.2f}% · 상승 {st['up']}회 / 하락 {st['down']}회 · "
+             f"미국 10년물 중앙값 {st['tnx']:+.1f}bp"]
+    extra = history_period_line(st, surprise)
+    if extra:
+        lines.append(extra)
+    lines.append(HISTORY_NOTE)
+    return "\n".join(lines)
+
+
+def history_for(sent_rows: list[dict]) -> tuple[str, str]:
+    """① 행에서 ③ 대상(미국 CPI 전년비)의 결과 → (본문, 결과). 대상 아님·부합이면 본문 ''."""
+    for g in sent_rows or []:
+        label = HISTORY_ITEMS.get(g.get("name"))
+        if not label:
+            continue
+        for r in g.get("rows") or []:
+            res = str(r.get("surprise") or "").replace("예상", "").strip()      # '예상 상회' → '상회'
+            if r.get("label") == label and r.get("actual") and res:
+                return history_text(res), res
+    return "", ""
