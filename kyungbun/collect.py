@@ -344,6 +344,24 @@ def tonight_us(items: list[dict], now: datetime) -> list[str]:
     return out
 
 
+TONIGHT_EVENT_WORDS = ("FOMC", "파월", "CPI", "PCE", "고용보고서", "비농업", "점도표", "기준금리")
+US_ONLY_WORDS = ("FOMC", "파월", "점도표")
+
+
+def drop_tonight_dups(tomorrow: list, upcoming: list, tonight: list[str]) -> tuple[list, list]:
+    """마감시황: '오늘 밤 미국장 미리보기'에 나온 이벤트(FOMC 등)는 '내일 체크포인트' 일정에서 뺀다."""
+    words = {w for w in TONIGHT_EVENT_WORDS if any(w in t for t in tonight)}
+    if not words:
+        return tomorrow, upcoming
+
+    def text(x):
+        return x if isinstance(x, str) else str(x.get("text") or x.get("name") or "")
+    def dup(t):   # CPI·고용 같은 이름은 다른 나라 지표(중국 CPI 등)와 겹치므로 미국 일정일 때만
+        return any(w in t and (w in US_ONLY_WORDS or "🇺🇸" in t or "미국" in t) for w in words)
+    keep = lambda xs: [x for x in xs if not dup(text(x))]   # noqa: E731
+    return keep(tomorrow), keep(upcoming)
+
+
 def morning_events(settings: Settings, errors, today: date, week_start: bool, next_day: date | None = None,
                    now: datetime | None = None) -> dict:
     """아침 일정.
@@ -641,6 +659,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         ev = morning_events(settings, errors, now.date(), week_start=False, next_day=nxt, now=now)
         snap.update({k: ev.get(k) for k in ("tomorrow_events", "tomorrow_label", "upcoming_key",
                                             "calendar_rows", "calendar_warnings", "tonight_us")})
+        snap["tomorrow_events"], snap["upcoming_key"] = drop_tonight_dups(
+            snap.get("tomorrow_events") or [], snap.get("upcoming_key") or [], snap.get("tonight_us") or [])
         snap["basis"]["tonight"] = f"{now:%H:%M} 기준"
         snap["tomorrow_title"] = f"다음 거래일({ev.get('tomorrow_label', '')}) 일정"
     elif kind == "weekly":

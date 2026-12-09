@@ -437,6 +437,9 @@ class BriefingBot:
         msg = update.message
         d = self.store.by_admin_message(msg.reply_to_message.message_id)
         if not d:
+            if (msg.text or "").strip().startswith("!"):
+                await self._bang_without_draft(update, context)
+                return
             await msg.reply_text("어떤 초안인지 못 찾았다옹. 초안 메시지에 '답장'으로 보내주세요.")
             return
         if d.status != PENDING:
@@ -452,6 +455,29 @@ class BriefingBot:
             return
         d.text = finalize(text)
         await self._send_preview(context.bot, d, meter=meter)
+
+    BANG_GUIDE = "✏️ 수정하려면 고칠 초안 메시지를 길게 눌러 '답장'으로 보내 주세요"
+
+    async def on_text(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """답장이 아닌 일반 메시지. '!'로 시작하면 무시하지 않고 안내하거나, 검수 대기 초안이 하나뿐이면 거기에 적용."""
+        if not self._is_admin(update):
+            return
+        if (update.message.text or "").strip().startswith("!"):
+            await self._bang_without_draft(update, context)
+
+    async def _bang_without_draft(self, update, context):
+        msg = update.message
+        pend = [d for d in self.store.pending() if d.status == PENDING]
+        if len(pend) != 1:
+            extra = f" (검수 대기 초안 {len(pend)}개)" if pend else " (지금 검수 대기 초안이 없어요)"
+            await msg.reply_text(self.BANG_GUIDE + extra)
+            return
+        d = pend[0]
+        if d.revising:
+            await msg.reply_text("✏️ 아직 AI 수정 중이다옹. 수정본이 온 뒤에 다시 보내 주세요.")
+            return
+        await msg.reply_text(f"#{d.id} 초안에 적용했다옹")
+        await self._start_revise(context, d, msg.text.strip()[1:].strip(), msg.reply_text)
 
     async def _start_revise(self, context, d: Draft, instruction: str, reply):
         """AI 수정 시작: 요청을 먼저 저장(revising) → 수정 중에는 승인 버튼이 막힘.
@@ -817,6 +843,8 @@ class BriefingBot:
         app.add_handler(CallbackQueryHandler(self.on_button))
         app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.REPLY & filters.TEXT & ~filters.COMMAND,
                                        self.on_reply))
+        app.add_handler(MessageHandler(filters.ChatType.PRIVATE & ~filters.REPLY & filters.TEXT & ~filters.COMMAND,
+                                       self.on_text))
         app.add_error_handler(self.on_error)
 
         for kind in KINDS:

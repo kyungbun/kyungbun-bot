@@ -35,9 +35,10 @@ def test_theme_outcome_ranks_and_groups_peers():
                 "KB금융": {"pct": 1.0, "slot": "12:30"}}                 # [임의]
     closes = {"LG에너지솔루션": 7.95, "빅웨이브로보틱스": 11.0, "KB금융": 1.5}   # LG엔솔 [실제: 마감 원문] / 나머지 [임의]
     out = cc.theme_outcome(mentions, closes, peers={"삼성SDI": 7.47, "에코프로": None})  # 삼성SDI [실제: 마감 원문]
-    assert out["lines"][0] == "2차전지: LG에너지솔루션 10:00 +4.47% → 마감 +7.95% · 삼성SDI 마감 +7.47%"
+    # 12/9 피드백 8번: 그날 처음 나온 같은 테마 종목(삼성SDI)은 묶지 않음 → 다룬 종목만, 변화 폭 순
+    assert out["lines"][0] == "LG에너지솔루션 10:00 +4.47% → 마감 +7.95%"
     assert out["lines"][1].startswith("빅웨이브로보틱스")
-    assert len(out["lines"]) == 3 and "삼성SDI" in out["names"]
+    assert len(out["lines"]) == 3 and "삼성SDI" not in out["names"]
 
 
 def test_peer_alone_not_added_without_mention():
@@ -52,8 +53,8 @@ def test_stocks_in_multi_stock_line():
 
 
 def test_theme_priority_and_no_overlap_with_bigcaps():
-    to = cc.theme_outcome({"LG에너지솔루션": {"pct": 4.47, "slot": "10:00"}}, {"LG에너지솔루션": 7.95},
-                          peers={"삼성SDI": 7.47})
+    to = cc.theme_outcome({"LG에너지솔루션": {"pct": 4.47, "slot": "10:00"}, "삼성SDI": {"pct": 3.0, "slot": "12:30"}},
+                          {"LG에너지솔루션": 7.95, "삼성SDI": 7.47})               # 삼성SDI 12:30 3.0 [임의]
     snap = {"kind": "closing", "theme_outcome": to}
     bad = ("🔔 마감\n😺 인사\n\n🧩 오늘 테마의 결말\n• 빅웨이브로보틱스 마감 +11.00%\n\n🏢 대형주 흐름\n"
            "• LG에너지솔루션 +7.95% · 삼성SDI +7.47%")

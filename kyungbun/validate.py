@@ -544,6 +544,33 @@ def check_theme_outcome(text: str, snap: dict) -> list[str]:
     return fails
 
 
+EVENT_WORDS = ("FOMC", "파월", "CPI", "소비자물가", "PCE", "고용보고서", "비농업", "금통위", "점도표", "기준금리")
+
+
+def check_closing_dups(text: str, snap: dict) -> list[str]:
+    """마감시황: 12:30(·10:00)에 다룬 종목·테마의 결말 종목이 특징주로 따로 나오면 실패,
+    '오늘 밤 미국장 미리보기'에 있는 이벤트(FOMC 등)를 '내일 체크포인트'에서 또 쓰면 실패."""
+    if snap.get("kind") != "closing":
+        return []
+    secs = _sections(text)
+    fails = []
+    feat = "\n".join(sum((b for h, b in secs.items() if "특징주" in h), []))
+    sent = (snap.get("already_sent") or {}).get("stocks") or {}
+    earlier = {n for n, v in sent.items() if v.get("kind") in ("early", "midday")}
+    earlier |= set((snap.get("theme_outcome") or {}).get("names") or [])
+    dup = sorted(n for n in earlier if n and n in feat)
+    if dup:
+        fails.append(f"특징주에 오늘 앞서 다룬 종목: {', '.join(dup)} (테마의 결말에서만)")
+    preview = " ".join(sum(([h] + b for h, b in secs.items() if "오늘 밤 미국장" in h), []))
+    preview += " " + " ".join(snap.get("tonight_us") or [])
+    tomorrow = sum((b for h, b in secs.items() if "내일 체크포인트" in h), [])
+    again = sorted({w for w in EVENT_WORDS for b in tomorrow if w in b and w in preview
+                    and (w in ("FOMC", "파월", "점도표") or "미국" in b or "🇺🇸" in b)})
+    if again:
+        fails.append(f"내일 체크포인트가 미국장 미리보기 이벤트를 반복: {', '.join(again)} (미리보기에만)")
+    return fails
+
+
 US_CALL = re.compile(r"(?:상승|하락|강세|약세|반등|오름세|내림세)[^.,·]{0,8}?(?:예상|전망|점쳐|기대)|"
                      r"(?:오를|내릴|상승할|하락할|반등할)\s*(?:것|전망|가능성이\s*크)")
 
@@ -618,6 +645,9 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     out += usnews.check_moves(text, snap)[1]
     out += snap.get("release_warnings") or []
     out += forecast_previous_warnings(text, snap)
+    miss = (snap.get("theme_outcome") or {}).get("missing") or []
+    if miss:
+        out.append(f"테마의 결말: 마감 등락률을 못 구해 빠진 종목 - {', '.join(miss)}")
     limit = ROLE_MAX_CHARS.get(snap.get("kind", ""))
     body = len(text.replace("⚠️ 정보 제공 목적이며 투자 권유가 아닙니다.", "").strip()) if limit else 0
     if limit and body > limit:
@@ -640,6 +670,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_since_morning(text, snap)
     fails += check_flow_lead(text, snap)
     fails += check_theme_outcome(text, snap)
+    fails += check_closing_dups(text, snap)
     fails += check_repro_block(text, snap)
     fails += check_tonight_preview(text)
     from . import releases, usnews

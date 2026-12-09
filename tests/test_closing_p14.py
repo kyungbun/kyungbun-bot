@@ -23,8 +23,24 @@ def test_estimated_other_from_three_actors():
 def test_other_streak_two_days():
     st = cc.other_streak(DAY, FLOWS_1208, load=lambda d: FLOWS_1207 if d == date(2026, 12, 7) else None)
     assert st["KOSPI"]["days"] == 2
-    assert st["KOSPI"]["text"] == "코스피 기타법인 2거래일 연속 큰 순매수 (12/07 +8,918억, 12/08 +9,143억)"
+    assert st["KOSPI"]["text"] == "코스피 기타법인 2거래일 연속 큰 순매수, 누적 +1조 8,061억 (12/07 +8,918억 · 12/08 +9,143억)"
     assert cc.other_streak(DAY, FLOWS_1208, load=lambda d: None) == {}         # 하루만이면 표시 안 함
+
+
+def test_other_streak_cumulative_three_days():
+    """[실제: 12/7·12/8·12/9 마감시황 값] 기타법인 +8,918억 · +9,143억 · +9,492억 → 누적 +2조 7,553억."""
+    f1209 = {"KOSPI": {"기타법인(억원)": 9492.0}}
+    past = {date(2026, 12, 8): FLOWS_1208, date(2026, 12, 7): FLOWS_1207}
+    st = cc.other_streak(date(2026, 12, 9), f1209, load=past.get)["KOSPI"]
+    assert st["text"] == "코스피 기타법인 3거래일 연속 큰 순매수, 누적 +2조 7,553억 (12/07 +8,918억 · 12/08 +9,143억 · 12/09 +9,492억)"
+    assert st["total"] == 27553.0
+
+
+def test_other_streak_net_sell_and_fmt():
+    past = {date(2026, 12, 7): {"KOSPI": {"기타법인(억원)": -6000.0}}}                      # [임의]
+    st = cc.other_streak(DAY, {"KOSPI": {"기타법인(억원)": -5500.0}}, load=past.get)["KOSPI"]  # [임의]
+    assert st["text"] == "코스피 기타법인 2거래일 연속 큰 순매도, 누적 -1조 1,500억 (12/07 -6,000억 · 12/08 -5,500억)"
+    assert cc.fmt_eok(20000) == "+2조" and cc.fmt_eok(-950.4) == "-950억"                     # [임의]
 
 
 def test_theme_outcome_groups_and_formats():
@@ -96,3 +112,46 @@ def test_real_closing_opening_flagged_once():
     assert len(fails) == 1 and "'기관' 중심" in fails[0]                        # '외국인이 팔았지만'은 오탐 아님
     fixed = REAL_OPENING.replace("기관 매수가 지수를 받친", "기타법인(9,143억)과 기관 매수가 지수를 끌어올린")  # 사용자 수정 요청 문장
     assert validate.check_flow_lead(fixed, snap) == []
+
+
+def test_theme_outcome_1209_rules():
+    """12/9 피드백 8번: 그날 다룬 종목만(처음 나온 같은 테마 종목 제외), 한 줄 3종목 이하.
+    종목명 현대약품·NHN [실제: 12/9 사용자 피드백], 등락률은 모두 [임의]."""
+    mentions = {"LG에너지솔루션": {"pct": 2.0, "slot": "10:00"}, "삼성SDI": {"pct": 1.0, "slot": "12:30"},
+                "에코프로": {"pct": 3.0, "slot": "10:00"}, "포스코퓨처엠": {"pct": 1.5, "slot": "12:30"},
+                "현대약품": {"pct": 10.0, "slot": "10:00"}, "NHN": {"pct": None, "slot": "12:30"}}
+    closes = {"LG에너지솔루션": 5.0, "삼성SDI": 4.0, "에코프로": 3.1, "포스코퓨처엠": 2.0, "현대약품": 20.0, "NHN": None}
+    out = cc.theme_outcome(mentions, closes, peers={"엘앤에프": 9.0})
+    assert out["lines"][0] == "현대약품 10:00 +10.00% → 마감 +20.00%"
+    battery = next(l for l in out["lines"] if l.startswith("2차전지"))
+    assert battery.count("마감") == 3 and "엘앤에프" not in battery and "에코프로 " not in battery  # 변화 작은 에코프로 탈락
+    assert "에코프로" not in [l.split()[0] for l in out["lines"]]          # 따로 줄도 만들지 않음
+    assert out["missing"] == ["NHN"]
+
+
+def test_mentions_keep_code_for_close_lookup(tmp_path, monkeypatch):
+    """10:00·12:30 순위 목록에서 기록한 종목 코드로 마감 등락률 조회 (현대약품처럼 KR_STOCK_CODES 에 없는 종목). 코드·값 [임의]."""
+    from kyungbun import state
+    monkeypatch.setattr(state, "load", lambda d: {"sent": {"stocks": {"현대약품": {"pct": 10.0, "kind": "early", "code": "004310"}}}})
+    m = cc.mentions_today(DAY, [{"type": "stock", "name": "한미약품", "change_pct": 5.0, "code": "128940"}])
+    assert m["현대약품"] == {"pct": 10.0, "slot": "10:00", "code": "004310"}
+    assert m["한미약품"]["slot"] == "속보"
+
+
+def test_closing_dup_checks():
+    snap = {"kind": "closing", "already_sent": {"stocks": {"NHN": {"pct": -3.0, "kind": "midday"}}},      # [임의]
+            "theme_outcome": {"lines": [], "names": []}, "tonight_us": ["FOMC 금리 결정 12/10(목) 04:00"]}  # [실제: 나스닥 일정]
+    t = ("🔥 오늘의 특징주\n• NHN -4.00% - 신작 출시 (한국경제)\n\n"
+         "🌙 오늘 밤 미국장 미리보기\n• FOMC 금리 결정 12/10(목) 04:00\n\n"
+         "👀 내일 체크포인트\n• FOMC 결과 확인\n• 10:30 🇨🇳 중국 CPI")
+    fails = validate.check_closing_dups(t, snap)
+    assert any("NHN" in f for f in fails) and any("FOMC" in f for f in fails)
+    ok = t.replace("• NHN -4.00% - 신작 출시 (한국경제)", "• 한미반도체 +3.00% - 수주 (연합뉴스)").replace("• FOMC 결과 확인\n", "")
+    assert validate.check_closing_dups(ok, snap) == []
+
+
+def test_drop_tonight_dups_keeps_other_country():
+    from kyungbun.collect import drop_tonight_dups
+    tm, up = drop_tonight_dups(["04:00 🇺🇸 FOMC 금리 결정", "10:30 🇨🇳 중국 소비자물가지수(CPI)"],
+                               ["12/11(금) 🇺🇸 미국 CPI (D-2)"], ["FOMC 금리 결정 12/10(목) 04:00"])
+    assert tm == ["10:30 🇨🇳 중국 소비자물가지수(CPI)"] and up == ["12/11(금) 🇺🇸 미국 CPI (D-2)"]

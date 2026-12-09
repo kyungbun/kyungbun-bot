@@ -88,26 +88,41 @@ def _closing_flows(day: date, snap_dir: Path | None) -> dict | None:
         return None
 
 
+def fmt_eok(v: float) -> str:
+    """억원 → '+2조 7,553억' / '-9,143억'."""
+    sign = "+" if v >= 0 else "-"
+    n = int(round(abs(v)))
+    jo, eok = divmod(n, 10000)
+    if jo:
+        return f"{sign}{jo}조" + (f" {eok:,}억" if eok else "")
+    return f"{sign}{eok:,}억"
+
+
 def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holidays=(),
                  load=None) -> dict:
-    """{code: {"days": N, "amounts": [(날짜, 억원), ...]}} 기타법인 OTHER_BIG 이상 순매수가 오늘까지 N거래일 연속 (N>=2만)."""
+    """{code: {"days": N, "side": 순매수|순매도, "amounts": [(날짜, 억원), ...], "total": 누적}}
+    기타법인 OTHER_BIG 이상 순매수(또는 순매도)가 오늘까지 N거래일 연속 (N>=2만). 누적 합계와 날짜별 값을 함께."""
     load = load or (lambda d: _closing_flows(d, snap_dir))
     out = {}
     for code, f in (flows or {}).items():
         v = _other(f)
-        if v is None or v < OTHER_BIG:
+        if v is None or abs(v) < OTHER_BIG:
             continue
+        sign = 1 if v > 0 else -1
         amounts = [(today.isoformat(), v)]
         for d in _prev_days(today, STREAK_LOOKBACK, holidays):
             pf = (load(d) or {}).get(code)
             pv = _other(pf) if pf else None
-            if pv is None or pv < OTHER_BIG:
+            if pv is None or pv * sign < OTHER_BIG:
                 break
             amounts.append((d.isoformat(), pv))
         if len(amounts) >= 2:
-            out[code] = {"days": len(amounts), "amounts": amounts,
-                         "text": f"{INDEX_NAME.get(code, code)} 기타법인 {len(amounts)}거래일 연속 큰 순매수 ("
-                                 + ", ".join(f"{d[5:].replace('-', '/')} {a:+,.0f}억" for d, a in reversed(amounts)) + ")"}
+            side = "순매수" if sign > 0 else "순매도"
+            total = round(sum(a for _, a in amounts), 1)
+            days = " · ".join(f"{d[5:].replace('-', '/')} {fmt_eok(a)}" for d, a in reversed(amounts))
+            out[code] = {"days": len(amounts), "side": side, "amounts": amounts, "total": total,
+                         "text": f"{INDEX_NAME.get(code, code)} 기타법인 {len(amounts)}거래일 연속 큰 {side}, "
+                                 f"누적 {fmt_eok(total)} ({days})"}
     return out
 
 
@@ -159,6 +174,7 @@ def _theme_of(name: str) -> str | None:
 
 
 THEME_MAX_LINES = 3
+THEME_MAX_STOCKS = 3      # 한 줄에 3종목 이하
 
 
 def _move(i: dict) -> float:
@@ -168,14 +184,12 @@ def _move(i: dict) -> float:
 
 def theme_outcome(mentions: dict[str, dict], closes: dict[str, float], peers: dict[str, float] | None = None) -> dict:
     """mentions: {종목: {"pct": 처음 소개한 등락률, "slot": '10:00'}} / closes: {종목: 마감 등락률}
-    peers: 그날 다룬 종목과 같은 테마의 다른 종목 마감 등락률 (예: LG에너지솔루션을 다뤘으면 삼성SDI)
-    → {"items", "themes", "lines", "names"} 줄 순서 = 변화 폭이 큰 순 (같은 테마는 한 줄, 최대 3줄)"""
+    peers: (12/9 피드백으로 쓰지 않음) 그날 처음 나온 같은 테마 종목은 테마 묶음에 넣지 않는다
+    → {"items", "themes", "lines", "names", "missing"} 줄 순서 = 변화 폭이 큰 순 (같은 테마는 한 줄·3종목 이하, 최대 3줄)
+    그날 10:00·12:30·속보에서 다룬 종목만 대상."""
     items = [{"name": n, "slot": m.get("slot", ""), "pct": m.get("pct"), "close": closes[n], "theme": _theme_of(n)}
              for n, m in mentions.items() if closes.get(n) is not None]
-    mentioned_themes = {i["theme"] for i in items if i["theme"]}
-    for n, c in (peers or {}).items():
-        if c is not None and n not in mentions and _theme_of(n) in mentioned_themes:
-            items.append({"name": n, "slot": "", "pct": None, "close": c, "theme": _theme_of(n), "peer": True})
+    missing = [n for n in mentions if closes.get(n) is None]       # 마감 등락률을 못 구한 종목 (검수 경고용)
     groups: dict[str, list] = {}
     for it in items:
         if it["theme"]:
@@ -187,16 +201,17 @@ def theme_outcome(mentions: dict[str, dict], closes: dict[str, float], peers: di
         return f"{i['name']} {first}마감 {i['close']:+.2f}%"
     units = []          # (점수, 줄, 종목들)
     for t, g in groups.items():
-        g = sorted(g, key=lambda i: (i.get("peer", False), -_move(i)))      # 다룬 종목 먼저, 변화 큰 순
-        score = max(_move(i) for i in g if not i.get("peer")) + 0.5        # 같은 테마로 묶이면 우선
+        g = sorted(g, key=lambda i: -_move(i))[:THEME_MAX_STOCKS]          # 변화 큰 순, 3종목 이하
+        groups[t] = g
+        score = max(_move(i) for i in g) + 0.5                              # 같은 테마로 묶이면 우선
         units.append((score, f"{t}: " + " · ".join(one(i) for i in g), [i["name"] for i in g]))
-    grouped = {n for _, _, ns in units for n in ns}
-    units += [(_move(i), one(i), [i["name"]]) for i in items if i["name"] not in grouped and not i.get("peer")]
+    grouped = {i["name"] for i in items if i["theme"] in groups}      # 4번째 이후 같은 테마 종목도 따로 줄 만들지 않음
+    units += [(_move(i), one(i), [i["name"]]) for i in items if i["name"] not in grouped]
     units.sort(key=lambda u: -u[0])
     units = units[:THEME_MAX_LINES]
     themes = [{"theme": t, "stocks": [i["name"] for i in g]} for t, g in groups.items()]
     return {"items": items, "themes": themes, "lines": [u[1] for u in units],
-            "names": [n for u in units for n in u[2]]}
+            "names": [n for u in units for n in u[2]], "missing": missing}
 
 
 def morning_vs_close(morning_rows: list[dict], kr_indexes: list[dict], semis_close: dict[str, float]) -> dict | None:
@@ -228,12 +243,15 @@ def alert_outcome(hist: list[dict], kr_indexes: list[dict]) -> list[dict]:
 
 
 def mentions_today(day: date, hist: list[dict]) -> dict[str, dict]:
-    """10:00·12:30 발송본과 속보에서 다룬 종목 → {종목: {pct, slot}} (처음 소개한 값)."""
+    """10:00·12:30 발송본과 속보에서 다룬 종목 → {종목: {pct, slot, code}} (처음 소개한 값)."""
     sent = state.load(day).get("sent") or {}
     out: dict[str, dict] = {}
     for name, v in (sent.get("stocks") or {}).items():
         if v.get("kind") in ("early", "midday"):
-            out[name] = {"pct": v.get("pct"), "slot": SLOT_LABEL[v["kind"]]}
+            out[name] = {"pct": v.get("pct"), "slot": SLOT_LABEL[v["kind"]], "code": v.get("code")}
+    for h in hist or []:                                    # 종목 속보 (있을 때)
+        if h.get("type") == "stock" and h.get("name") and h["name"] not in out:
+            out[h["name"]] = {"pct": h.get("change_pct"), "slot": SLOT_LABEL["alert"], "code": h.get("code")}
     return out
 
 
@@ -274,7 +292,8 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
     def close_of(name):
         if name in rows and rows[name].get("change_pct") is not None:
             return rows[name]["change_pct"]
-        code = KR_STOCK_CODES.get(name) or (rows.get(name) or {}).get("code")
+        code = (KR_STOCK_CODES.get(name) or (rows.get(name) or {}).get("code")
+                or (mentions.get(name) or {}).get("code"))          # 10:00·12:30 순위 목록에서 기록한 코드 (현대약품·NHN 등)
         if code and fetch_stock:
             try:
                 return (fetch_stock(code) or {}).get("change_pct")
@@ -284,9 +303,7 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
     mentions = mentions_today(day, hist)
     for n in mentions:
         closes[n] = close_of(n)
-    themes = {_theme_of(n) for n in mentions} - {None}
-    peers = {n: close_of(n) for t in themes for n in THEMES[t] if n not in mentions}
-    out["theme_outcome"] = theme_outcome(mentions, closes, peers)
+    out["theme_outcome"] = theme_outcome(mentions, closes)
     from . import regen
     sp = regen.find_snapshot(day, "morning", None, folder=snap_dir, settings=settings)
     morning_rows = []

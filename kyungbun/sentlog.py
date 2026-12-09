@@ -77,8 +77,10 @@ def events_in(text: str) -> list[str]:
 def record(day: date, kind: str, text: str, snap: dict) -> dict:
     """채널로 나간 브리핑을 기록 (발송 성공 뒤 호출)."""
     sent = load(day)
+    codes = {r.get("name"): r.get("code") for rows in (snap.get("rankings") or {}).values() for r in rows
+             if r.get("name") and r.get("code")}
     for name, pct in stocks_in(text, snap).items():
-        sent["stocks"][name] = {"pct": pct, "kind": kind}
+        sent["stocks"][name] = {"pct": pct, "kind": kind, **({"code": codes[name]} if name in codes else {})}
     views = experts_in(text, snap)
     for v in views:
         if v["name"] not in sent["experts"]:

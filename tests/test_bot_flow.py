@@ -689,3 +689,35 @@ def test_approve_blocked_while_revising_and_failure_choices(setup):
     press(f"ok:{d.id}:{d.version}")
     assert b.store.get(d.id).status == PUBLISHED
     assert [m.text for m in fbot.sent if m.chat_id == CHANNEL][-1].startswith("다시 고친 마감시황")
+
+
+def test_bang_message_not_reply(setup):
+    """'!' 메시지가 초안 답장이 아닐 때: 대기 초안 1개면 그 초안에 적용, 아니면 안내. 문장은 [임의]."""
+    b, fbot, jq = setup
+    b._now = lambda: datetime(2026, 12, 8, 16, 1, tzinfo=ZoneInfo("Asia/Seoul"))
+    b.s.briefings["closing"] = BriefingSchedule(time(16, 0), time(17, 30), False)
+    say = lambda t, **k: fbot.send_message(ADMIN, t)   # noqa: E731
+    msg = SimpleNamespace(text="! 첫 줄 짧게", reply_text=say)
+    asyncio.run(b.on_text(update_for(ADMIN, message=msg), SimpleNamespace(bot=fbot)))
+    assert "길게 눌러 '답장'" in fbot.sent[-1].text and "대기 초안이 없어요" in fbot.sent[-1].text
+
+    asyncio.run(b.produce("closing", fbot, jq))
+    d = b.store.pending()[0]
+    b.writer.revise = lambda text, ins, snap: f"고친 본문 ({ins})"
+    asyncio.run(b.on_text(update_for(ADMIN, message=msg), SimpleNamespace(bot=fbot)))
+    assert any(m.text == f"#{d.id} 초안에 적용했다옹" for m in fbot.sent)
+    assert b.store.get(d.id).text.startswith("고친 본문 (첫 줄 짧게)")
+
+    # 초안이 아닌 메시지에 답장한 '!' 도 같은 처리
+    reply = SimpleNamespace(text="! 다시", reply_to_message=SimpleNamespace(message_id=1), reply_text=say)
+    asyncio.run(b.on_reply(update_for(ADMIN, message=reply), SimpleNamespace(bot=fbot)))
+    assert b.store.get(d.id).text.startswith("고친 본문 (다시)")
+
+    # 대기 초안 2개면 안내만
+    asyncio.run(b.produce("closing", fbot, jq, manual=True))
+    n = len(fbot.sent)
+    asyncio.run(b.on_text(update_for(ADMIN, message=msg), SimpleNamespace(bot=fbot)))
+    assert "길게 눌러 '답장'" in fbot.sent[-1].text and "2개" in fbot.sent[-1].text and len(fbot.sent) == n + 1
+    # '!' 아닌 일반 메시지는 그대로 무시
+    asyncio.run(b.on_text(update_for(ADMIN, message=SimpleNamespace(text="안녕", reply_text=say)), SimpleNamespace(bot=fbot)))
+    assert len(fbot.sent) == n + 1
