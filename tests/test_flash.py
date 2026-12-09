@@ -425,3 +425,9 @@ def test_bls_one_request_per_check_and_budget(monkeypatch):
     assert flash.official_sources(items()[:2], post_json=post, get_text=lambda u: "") == [] and len(calls) == 2
     txt = flash.source_check_text([], T)
     assert "BLS 오늘" in txt and "요청 22회 / 한도 25회" in txt and txt.splitlines()[-1].startswith("참고: ❌로 표시된")
+
+
+def test_status_shows_start_by_tier(fb):
+    b, fbot, ctx, mp = fb
+    assert flash.start_text(C) == "시작: 1등급 12/10 03:50 · 2등급 12/10 12:00"
+    assert "시작: 1등급 12/10 03:50 · 2등급 12/10 12:00" in b._flash_status(T)

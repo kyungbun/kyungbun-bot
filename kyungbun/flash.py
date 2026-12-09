@@ -452,6 +452,12 @@ def start_of(c: dict, t: int) -> datetime:
     return datetime.fromisoformat(c.get("start_at_tier1") or c["start_at"]) if t == 1 else datetime.fromisoformat(c["start_at"])
 
 
+def start_text(c: dict) -> str:
+    """'시작: 1등급 12/10 03:50 · 2등급 12/10 12:00'."""
+    a, b = start_of(c, 1), start_of(c, 2)
+    return f"시작: 1등급 {a:%m/%d %H:%M} · 2등급 {b:%m/%d %H:%M}"
+
+
 def first_start(c: dict) -> datetime:
     return min(start_of(c, 1), start_of(c, 2))
 

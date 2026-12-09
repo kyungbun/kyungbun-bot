@@ -606,7 +606,7 @@ class BriefingBot:
             return "• 지표 자동 속보: 꺼짐 (config)"
         day = flash.day_state(st, now.date())
         return (f"• 지표 자동 속보: {'⏸ 멈춤(/autoresume)' if st['paused'] else '▶️ 켜짐(/autopause)'} · "
-                f"시작 {c['start_at'][:16].replace('T', ' ')} · 오늘 {day['count']}/{c['max_per_day']}건")
+                f"{flash.start_text(c)} · 오늘 {day['count']}/{c['max_per_day']}건")
 
     async def job_flash(self, context: ContextTypes.DEFAULT_TYPE):
         c, now = flash.cfg(self.s), self._now()
@@ -929,7 +929,7 @@ class BriefingBot:
             st["paused"] = False
             flash.save_state(st)
             c = flash.cfg(self.s)
-            await update.message.reply_text(f"▶️ 주요 지표 자동 속보를 켰다옹. (시작 {c['start_at'][:16].replace('T', ' ')}, "
+            await update.message.reply_text(f"▶️ 주요 지표 자동 속보를 켰다옹. ({flash.start_text(c)}, "
                                             f"하루 최대 {c['max_per_day']}건)")
 
     async def cmd_pause(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
