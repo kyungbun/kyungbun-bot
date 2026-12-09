@@ -517,7 +517,8 @@ def articles_for(items: list[dict], settings, search=None, max_age_hours: float 
 FED_FEED = "https://www.federalreserve.gov/feeds/press_monetary.xml"
 FED_PAGE = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{d:%Y%m%d}a.htm"
 OFFICIAL_NAMES = {"연준 성명", "BLS", "미국 노동부", "한국은행"}
-FED_RANGE = re.compile(r"target range for the federal funds rate (?:at|to) (\d+(?:-\d/\d)?|\d/\d) to (\d+(?:-\d/\d)?|\d/\d) percent")
+# 동결 "…rate at 3-3/4 to 4 percent", 변경 "…rate by 1/4 percentage point to 4 to 4-1/4 percent" (12/9 성명 [실제])
+FED_RANGE = re.compile(r"target range for the federal funds rate (?:at|(?:by [^,.]{0,40}?point )?to) (\d+(?:-\d/\d)?|\d/\d) to (\d+(?:-\d/\d)?|\d/\d) percent")
 
 
 def _frac(s: str) -> float:
@@ -541,7 +542,8 @@ def official_sources(items: list[dict], get_text=None, post_json=None, get_bytes
     import requests
     from email.utils import parsedate_to_datetime
     ua = {"User-Agent": "Mozilla/5.0"}
-    get_text = get_text or (lambda url: requests.get(url, headers=ua, timeout=15).text)
+    # 연준 서버는 charset 없이 text/html 을 줘 requests 가 latin-1 로 읽음 → 좁은 공백(U+202F)이 깨짐. 바이트를 UTF-8 로
+    get_text = get_text or (lambda url: requests.get(url, headers=ua, timeout=15).content.decode("utf-8", "replace"))
     get_bytes = get_bytes or (lambda url: requests.get(url, headers=ua, timeout=20).content)
     post_json = post_json or (lambda url, body: requests.post(url, json=body, headers=ua, timeout=20).json())
     out = []

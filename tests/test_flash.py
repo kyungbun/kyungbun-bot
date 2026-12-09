@@ -491,3 +491,14 @@ def test_bot_history_off_then_review(fb):
 def test_history_skipped_when_in_line():
     sent = [{"name": "미국 소비자물가지수(CPI)", "rows": [{"label": "전년비", "actual": "3.7%", "surprise": "예상 부합"}]}]
     assert flash.history_for(sent)[0] == ""
+
+
+def test_fed_range_hike_sentence_and_utf8():
+    # [실제: 연준 성명 12/9 (monetary20261209a.htm)·10/28 원문 문장]
+    hike = ("The Committee decided to raise the target range for the federal funds rate by 1/4 percentage point "
+            "to 4 to 4-1/4 percent, in support of")
+    assert flash.fed_statement_range(hike) == (4.0, 4.25)
+    hold = "decided to maintain the target range for the federal funds rate at 3-3/4 to 4 percent."
+    assert flash.fed_statement_range(hold) == (3.75, 4.0)
+    cut = "decided to lower the target range for the federal funds rate by 1/2 percentage point to 3-1/4 to 3-1/2 percent"
+    assert flash.fed_statement_range(cut) == (3.25, 3.5)                      # 인하 문장 [임의 수치]
