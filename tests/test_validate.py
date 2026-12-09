@@ -143,3 +143,17 @@ def test_forecast_values_have_no_arrows():
     assert normalize_arrows("• 코스피 5,000 -1.20% (예상 -0.1%)") == "• 코스피 5,000 🔽-1.20% (예상 -0.1%)"
     assert validate.check_forecast_arrows("• CPI (예상 🔽-0.1%)")
     assert validate.check_forecast_arrows(line) == []
+
+
+def test_old_fed_chair_name_warns_and_calendar_uses_title():
+    # 12/10 아침: 일정에 '파월 의장 기자회견'으로 나감 [실제: 텔레그램 #5c9ee3f6], 현재 의장 = 케빈 워시 [실제: 사용자 확인]
+    from kyungbun import validate
+    from kyungbun.sources import econcal
+    snap = {"people": {"fed_chair": "케빈 워시"}}
+    assert validate.person_warnings("• 04:30 🇺🇸 파월 의장 기자회견", snap)
+    assert validate.person_warnings("• 04:30 🇺🇸 연준 의장 기자회견", snap) == []
+    names = {pat: name for c, pat, name in econcal.KEY_EVENTS if c == "United States"}
+    assert names[r"^FOMC Press Conference$"] == "연준 의장 기자회견"
+    import re
+    speaks = next(n for p, n in names.items() if re.search(p, "Fed Chair Warsh Speaks"))
+    assert speaks == "연준 의장 발언" and re.search(next(p for p, n in names.items() if n == speaks), "Powell Speaks")

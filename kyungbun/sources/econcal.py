@@ -36,15 +36,15 @@ LOCAL_TZ = {"United States": ZoneInfo("America/New_York"), "China": ZoneInfo("As
             "Euro Zone": ZoneInfo("Europe/Berlin")}
 LOCAL_ABBR = {"United States": "ET", "China": "CST", "South Korea": "KST", "Japan": "JST", "Euro Zone": "CET"}
 # 중요도(작을수록 중요): 일정이 많으면 이 순서로 남깁니다
-TOP_EVENTS = ("FOMC", "파월", "소비자물가", "비농업", "PCE", "한국은행", "ECB", "일본은행")
+TOP_EVENTS = ("FOMC", "연준 의장", "소비자물가", "비농업", "PCE", "한국은행", "ECB", "일본은행")
 
 FLAG = {"United States": "🇺🇸", "China": "🇨🇳", "Japan": "🇯🇵", "Euro Zone": "🇪🇺", "South Korea": "🇰🇷"}
 # (나라, 지표 이름 정규식) -> 한국어 이름.  위에서부터 처음 맞는 것을 씁니다.
 KEY_EVENTS = [
     ("United States", r"^Fed Interest Rate Decision$", "미국 FOMC 금리 결정"),
-    ("United States", r"^FOMC Press Conference$", "파월 의장 기자회견"),
+    ("United States", r"^FOMC Press Conference$", "연준 의장 기자회견"),
     ("United States", r"^FOMC (Meeting )?Minutes$", "FOMC 의사록 공개"),
-    ("United States", r"Powell Speaks", "파월 연준 의장 발언"),
+    ("United States", r"(?:Fed Chair|Powell|Warsh)\b.*(?:Speaks|Testifies|Testimony)", "연준 의장 발언"),   # 사람 이름 대신 직함 (12/10: 의장 교체 뒤에도 '파월'이 나감)
     ("United States", r"^Core CPI$", "미국 근원 소비자물가지수(CPI)"),
     ("United States", r"^CPI$", "미국 소비자물가지수(CPI)"),
     ("United States", r"^Core PPI$", "미국 근원 생산자물가지수(PPI)"),
@@ -184,7 +184,7 @@ def _econ_item(it: dict) -> dict:
             "same_forecast_previous": same}
 
 
-FOMC_NAMES = {"미국 FOMC 금리 결정": (14, 0), "파월 의장 기자회견": (14, 30)}
+FOMC_NAMES = {"미국 FOMC 금리 결정": (14, 0), "연준 의장 기자회견": (14, 30)}
 
 
 def check_fomc(items: list[dict], decision_days: set[date], et_start: date, et_end: date) -> list[dict]:

@@ -352,7 +352,7 @@ TONIGHT_UNTIL = (8, 0)        # '오늘 밤 미국장': 지금부터 다음 날 
 
 
 def tonight_us(items: list[dict], now: datetime) -> list[str]:
-    """그날 밤~다음 날 새벽 주요 미국 이벤트 → ['FOMC 금리 결정 12/10(목) 04:00', '파월 의장 기자회견 04:30']
+    """그날 밤~다음 날 새벽 주요 미국 이벤트 → ['FOMC 금리 결정 12/10(목) 04:00', '연준 의장 기자회견 04:30']
     (날짜가 앞 항목과 같으면 시각만)."""
     until = datetime.combine(now.date() + timedelta(days=1), time(*TONIGHT_UNTIL), tzinfo=now.tzinfo)
     picked = sorted([i for i in items if i.get("kst") and now <= i["kst"] < until and (i.get("flag") == "🇺🇸" or "🇺🇸" in i.get("text", ""))
@@ -368,8 +368,8 @@ def tonight_us(items: list[dict], now: datetime) -> list[str]:
     return out
 
 
-TONIGHT_EVENT_WORDS = ("FOMC", "파월", "CPI", "PCE", "고용보고서", "비농업", "점도표", "기준금리")
-US_ONLY_WORDS = ("FOMC", "파월", "점도표")
+TONIGHT_EVENT_WORDS = ("FOMC", "연준 의장", "파월", "CPI", "PCE", "고용보고서", "비농업", "점도표", "기준금리")
+US_ONLY_WORDS = ("FOMC", "연준 의장", "파월", "점도표")
 
 
 def drop_tonight_dups(tomorrow: list, upcoming: list, tonight: list[str]) -> tuple[list, list]:
@@ -554,7 +554,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
     now = now or datetime.now(settings.tz)
     errors: list[str] = []
     snap: dict = {"kind": kind, "as_of": now.strftime("%Y-%m-%d %H:%M KST"), "as_of_ts": now.timestamp(),
-                  "weekday": "월화수목금토일"[now.weekday()]}
+                  "weekday": "월화수목금토일"[now.weekday()],
+                  "people": dict((getattr(settings, "raw", {}) or {}).get("people") or {})}   # 현재 연준 의장 등 (이름은 이 값만)
     nq = settings.news.get(kind, [])
     max_news = int(settings.news.get("max_items", 15))
 
@@ -712,7 +713,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
             snap["releases"], snap["release_warnings"] = [], []
             errors.append(f"발표 결과: {type(e).__name__}: {e}")
         if any(r.get("fomc") for r in snap["releases"]):     # 점도표·성명·회견은 기사 근거가 있을 때만
-            snap["releases_news"], errs = news.collect(["FOMC 점도표", "파월 기자회견", "FOMC 성명"], 6, max_age_hours=8)
+            snap["releases_news"], errs = news.collect(["FOMC 점도표", "연준 의장 기자회견", "FOMC 성명"], 6, max_age_hours=8)
             errors += errs
     if kind != "weekly":           # 오늘 이미 채널로 보낸 전문가·기사는 빼고, 종목·이벤트 이력은 글쓴이·검증에 넘김
         from . import sentlog

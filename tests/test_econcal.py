@@ -48,7 +48,7 @@ def test_econ_converts_to_kst_and_filters():
     texts = {i["text"]: i["kst_date"] for i in thu}
     # 미국 12/9(수) 14:00(동부) = 한국 12/10(목) 04:00
     assert texts["04:00 🇺🇸 미국 FOMC 금리 결정 (예상 4.25%, 이전 4.00%)"] == date(2026, 12, 10)
-    assert texts["04:30 🇺🇸 파월 의장 기자회견"] == date(2026, 12, 10)
+    assert texts["04:30 🇺🇸 연준 의장 기자회견"] == date(2026, 12, 10)
     assert not any("Crude" in t or "PPI" in t for t in texts)          # 주요 지표만
     fri = econcal.parse_econ(ECON_FRI, date(2026, 12, 11))
     t = [i["text"] for i in fri]
@@ -84,7 +84,7 @@ def test_collect_and_group(monkeypatch):
     assert errors == []
     thu = days["2026-12-10"]
     assert thu[0].startswith("04:00 🇺🇸 미국 FOMC")                       # 시각순
-    assert thu.index("04:30 🇺🇸 파월 의장 기자회견") < thu.index("22:30 🇺🇸 미국 소비자물가지수(CPI) (예상 -0.1%·3.7%, 이전 0.4%·3.7%)")
+    assert thu.index("04:30 🇺🇸 연준 의장 기자회견") < thu.index("22:30 🇺🇸 미국 소비자물가지수(CPI) (예상 -0.1%·3.7%, 이전 0.4%·3.7%)")
     assert "🇰🇷 국내 선물·옵션 동시만기일" in thu
     assert "🇺🇸 Big Bank(BIGC) 실적 발표 (저녁, 미국 장 시작 전, 예상 EPS $2.00)" in thu
     fri = days["2026-12-11"]
@@ -98,8 +98,8 @@ def test_fomc_cross_check_with_fed(monkeypatch):
               "consensus": "", "previous": ""}]
     monkeypatch.setattr(econcal, "_get", lambda url, day: wrong if (url, day) == (econcal.ECON_URL, date(2026, 12, 12)) else [])
     items, _ = econcal.collect(date(2026, 12, 7), date(2026, 12, 13), is_trading_day, fomc_days={date(2026, 12, 9)})
-    fomc = sorted((i["kst_date"], i["text"]) for i in items if "FOMC" in i["text"] or "파월" in i["text"])
-    assert fomc == [(date(2026, 12, 10), "04:00 🇺🇸 미국 FOMC 금리 결정"), (date(2026, 12, 10), "04:30 🇺🇸 파월 의장 기자회견")]
+    fomc = sorted((i["kst_date"], i["text"]) for i in items if "FOMC" in i["text"] or "연준 의장" in i["text"])
+    assert fomc == [(date(2026, 12, 10), "04:00 🇺🇸 미국 FOMC 금리 결정"), (date(2026, 12, 10), "04:30 🇺🇸 연준 의장 기자회견")]
 
 
 def test_fed_calendar_parse():

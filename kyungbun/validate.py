@@ -544,7 +544,7 @@ def check_theme_outcome(text: str, snap: dict) -> list[str]:
     return fails
 
 
-EVENT_WORDS = ("FOMC", "파월", "CPI", "소비자물가", "PCE", "고용보고서", "비농업", "금통위", "점도표", "기준금리")
+EVENT_WORDS = ("FOMC", "연준 의장", "파월", "CPI", "소비자물가", "PCE", "고용보고서", "비농업", "금통위", "점도표", "기준금리")
 
 
 def check_closing_dups(text: str, snap: dict) -> list[str]:
@@ -565,7 +565,7 @@ def check_closing_dups(text: str, snap: dict) -> list[str]:
     preview += " " + " ".join(snap.get("tonight_us") or [])
     tomorrow = sum((b for h, b in secs.items() if "내일 체크포인트" in h), [])
     again = sorted({w for w in EVENT_WORDS for b in tomorrow if w in b and w in preview
-                    and (w in ("FOMC", "파월", "점도표") or "미국" in b or "🇺🇸" in b)})
+                    and (w in ("FOMC", "연준 의장", "파월", "점도표") or "미국" in b or "🇺🇸" in b)})
     if again:
         fails.append(f"내일 체크포인트가 미국장 미리보기 이벤트를 반복: {', '.join(again)} (미리보기에만)")
     return fails
@@ -634,6 +634,18 @@ def forecast_previous_warnings(text: str, snap: dict) -> list[str]:
     return out
 
 
+OLD_FED_CHAIRS = ("파월", "Powell")
+
+
+def person_warnings(text: str, snap: dict | None) -> list[str]:
+    """예전 연준 의장 이름(파월)이 본문에 나오면 경고 (12/10: 의장 교체 뒤 '파월 의장 기자회견'이 나감)."""
+    chair = str(((snap or {}).get("people") or {}).get("fed_chair") or "")
+    hits = [n for n in OLD_FED_CHAIRS if n in text and n not in chair]
+    if not hits:
+        return []
+    return [f"본문에 '{hits[0]}'이 있음: 현재 연준 의장은 {chair or 'config people.fed_chair 미설정'} → '연준 의장'으로 바꾸기"]
+
+
 def warnings(text: str, snap: dict | None) -> list[str]:
     """발송을 막지 않는 경고 (검수 요청에 ⚠️ 로만 표시)."""
     if not snap:
@@ -641,6 +653,7 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     from . import repeat, sentlog
     out = repeat.check(text, snap) + repeat.self_check(text, snap) + sentlog.check(text, snap)[1]
     out += core_theme_warnings(snap)
+    out += person_warnings(text, snap)
     from . import usnews
     out += usnews.check_moves(text, snap)[1]
     out += snap.get("release_warnings") or []

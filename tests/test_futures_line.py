@@ -48,13 +48,13 @@ def test_closing_tonight_preview_section():
     kst = ZoneInfo("Asia/Seoul")
     now = datetime(2026, 12, 9, 16, 0, tzinfo=kst)
     # FOMC 12/10 04:00·기자회견 04:30 KST [실제: 사용자 예시, 연준 12/9 ET 결정일], 나머지 [임의]
-    items = [{"kst": datetime(2026, 12, 10, 4, 30, tzinfo=kst), "name": "파월 의장 기자회견", "flag": "🇺🇸", "priority": 1},
+    items = [{"kst": datetime(2026, 12, 10, 4, 30, tzinfo=kst), "name": "연준 의장 기자회견", "flag": "🇺🇸", "priority": 1},
              {"kst": datetime(2026, 12, 10, 4, 0, tzinfo=kst), "name": "미국 FOMC 금리 결정", "flag": "🇺🇸", "priority": 1},
              {"kst": datetime(2026, 12, 9, 22, 30, tzinfo=kst), "name": "미국 주간 원유 재고", "flag": "🇺🇸", "priority": 2},
              {"kst": datetime(2026, 12, 10, 10, 30, tzinfo=kst), "name": "중국 CPI", "flag": "🇨🇳", "priority": 1},
              {"kst": datetime(2026, 12, 10, 22, 30, tzinfo=kst), "name": "미국 소비자물가(CPI)", "flag": "🇺🇸", "priority": 1}]
     tonight = tonight_us(items, now)
-    assert tonight == ["FOMC 금리 결정 12/10(목) 04:00", "파월 의장 기자회견 04:30"]
+    assert tonight == ["FOMC 금리 결정 12/10(목) 04:00", "연준 의장 기자회견 04:30"]
     vs = "전일 미국 정규장 마감 대비"
     snap = {"kind": "closing", "as_of": "2026-12-09 16:00 KST", "weekday": "수",
             "basis": {"live": "12/9 16:00 기준", "tonight": "16:00 기준"},
@@ -63,7 +63,7 @@ def test_closing_tonight_preview_section():
     text = TemplateWriter().write(snap, "up")
     assert ("🌙 오늘 밤 미국장 미리보기 (16:00 기준)\n"
             "• 나스닥100 선물 26,533 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% (전일 미국 정규장 마감 대비)\n"
-            "• FOMC 금리 결정 12/10(목) 04:00 · 파월 의장 기자회견 04:30") in text
+            "• FOMC 금리 결정 12/10(목) 04:00 · 연준 의장 기자회견 04:30") in text
     assert validate.check_tonight_preview(text) == []
 
 
