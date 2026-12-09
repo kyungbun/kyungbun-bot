@@ -911,7 +911,6 @@ def flashlog_text(st: dict, day: date) -> str:
 # ---------- ③ 과거 사례 (12/9 결정: 미국 CPI 전년비만, 중앙값, 부합은 생략) ----------
 HISTORY_FILE = Path(__file__).with_name("history_cpi_yoy.json")
 HISTORY_ITEMS = {"미국 소비자물가지수(CPI)": "전년비"}
-HISTORY_PERIODS = ((2019, 2021), (2022, 2023), (2024, 2026))
 HISTORY_MIN = 5
 HISTORY_OPPOSITE_MIN = 0.1     # 반대 방향이라고 쓰려면 그 구간 중앙값이 ±0.1% 이상 (±0.03% 같은 보합은 제외)
 HISTORY_NOTE = "과거 패턴이 반복된다는 보장은 없습니다."
@@ -926,51 +925,53 @@ def _median_of(rows: list[dict], k: str) -> float:
     return statistics.median(r[k] for r in rows if r.get(k) is not None)
 
 
-def history_stats(surprise: str, rows: list[dict] | None = None) -> dict | None:
-    """그 결과(상회·하회)가 나온 발표일들의 중앙값·상승/하락 횟수, 구간별 중앙값 (표본 5회 미만 구간은 None)."""
-    rows = [r for r in (rows if rows is not None else history_rows())
-            if r.get("s") == surprise and r.get("spx") is not None]
-    if len(rows) < HISTORY_MIN:
+HISTORY_RECENT = 2022             # 12/9 결정: 2022년 이후를 첫 줄로 (그 전과 반응이 달라짐)
+HISTORY_EARLY = (2019, 2021)
+
+
+def _group(rows: list[dict], surprise: str, a: int, b: int = 9999) -> dict | None:
+    """그 결과가 나온 발표일 중 a~b년: 표본·상승/하락·중앙값 (5회 미만이면 None)."""
+    g = [r for r in rows if r.get("s") == surprise and r.get("spx") is not None and a <= int(r["day"][:4]) <= b]
+    if len(g) < HISTORY_MIN:
         return None
-    out = {"n": len(rows), "since": min(r["day"] for r in rows)[:4], "spx": _median_of(rows, "spx"),
-           "ndx": _median_of(rows, "ndx"), "tnx": _median_of(rows, "tnx"),
-           "up": sum(r["spx"] > 0 for r in rows), "down": sum(r["spx"] < 0 for r in rows), "periods": {}}
-    for a, b in HISTORY_PERIODS:
-        g = [r for r in rows if a <= int(r["day"][:4]) <= b]
-        out["periods"][f"{a}~{b}"] = ({"n": len(g), "spx": _median_of(g, "spx")} if len(g) >= HISTORY_MIN else None)
-    return out
-
-
-def history_period_line(st: dict, surprise: str) -> str:
-    """구간 결과로 확인될 때만 한 줄: 전체와 부호가 반대인 구간이 있으면 그 사실, 아니면 전체의 2배 이상인 구간."""
-    whole = st["spx"]
-    opp = [(p, v) for p, v in st["periods"].items()
-           if v and whole and (v["spx"] > 0) != (whole > 0) and abs(v["spx"]) >= HISTORY_OPPOSITE_MIN]
-    if opp:
-        p, v = opp[0]
-        return f"{p}년에는 {surprise} 때 S&P500 중앙값이 {v['spx']:+.2f}%로 반대였습니다."
-    big = [(p, v) for p, v in st["periods"].items() if v and whole and abs(v["spx"]) >= 2 * abs(whole)]
-    if big:
-        p, _ = max(big, key=lambda x: abs(x[1]["spx"]))
-        return f"{p}년 영향이 큽니다."
-    return ""
+    return {"n": len(g), "up": sum(r["spx"] > 0 for r in g), "down": sum(r["spx"] < 0 for r in g),
+            "spx": _median_of(g, "spx"), "ndx": _median_of(g, "ndx"), "tnx": _median_of(g, "tnx"),
+            "since": min(r["day"] for r in g)[:4]}
 
 
 def history_text(surprise: str, rows: list[dict] | None = None) -> str:
-    """'📊 과거 사례 (2019년 이후 CPI 전년비 예상 상회 37회)…'. 부합·표본 부족이면 ''."""
+    """③ 문구 (12/9 결정 형식). 부합·표본 부족이면 ''.
+    📊 과거 사례: CPI 전년비 예상 상회
+    2022년 이후 19회: 발표일 S&P500 상승 4회 / 하락 15회 (중앙값 -0.40%) · 10년물 중앙값 +5.1bp
+    2019년 이후 전체 37회: 상승 16회 / 하락 21회 (중앙값 -0.16%)
+    (2019~2021년이 실제로 반대 방향일 때만) 물가 걱정이 적었던 2019~2021년에는 반대로 오르는 경우가 많았습니다.
+    과거 패턴이 반복된다는 보장은 없습니다."""
     if surprise not in ("상회", "하회"):
         return ""
-    st = history_stats(surprise, rows)
-    if not st:
+    rows = rows if rows is not None else history_rows()
+    recent, whole = _group(rows, surprise, HISTORY_RECENT), _group(rows, surprise, 0)
+    early = _group(rows, surprise, *HISTORY_EARLY)
+    if not whole:
         return ""
-    lines = [f"📊 과거 사례 ({st['since']}년 이후 CPI 전년비 예상 {surprise} {st['n']}회)",
-             f"발표일 S&P500 중앙값 {st['spx']:+.2f}% · 상승 {st['up']}회 / 하락 {st['down']}회 · "
-             f"미국 10년물 중앙값 {st['tnx']:+.1f}bp"]
-    extra = history_period_line(st, surprise)
-    if extra:
-        lines.append(extra)
+    lines = [f"📊 과거 사례: CPI 전년비 예상 {surprise}"]
+    if recent:
+        lines.append(f"{HISTORY_RECENT}년 이후 {recent['n']}회: 발표일 S&P500 상승 {recent['up']}회 / 하락 {recent['down']}회 "
+                     f"(중앙값 {recent['spx']:+.2f}%) · 10년물 중앙값 {recent['tnx']:+.1f}bp")
+    lines.append(f"{whole['since']}년 이후 전체 {whole['n']}회: 상승 {whole['up']}회 / 하락 {whole['down']}회 "
+                 f"(중앙값 {whole['spx']:+.2f}%)")
+    if recent and early and _opposite(recent, early):
+        word = "오르는" if early["up"] > early["down"] else "내리는"
+        lines.append(f"물가 걱정이 적었던 {HISTORY_EARLY[0]}~{HISTORY_EARLY[1]}년에는 반대로 {word} 경우가 많았습니다.")
     lines.append(HISTORY_NOTE)
     return "\n".join(lines)
+
+
+def _opposite(recent: dict, early: dict) -> bool:
+    """2019~2021 이 실제로 반대 방향: 상승/하락 다수 쪽이 반대이고, 중앙값 부호도 반대이며 ±0.1% 이상."""
+    def side(g):
+        return 1 if g["up"] > g["down"] else -1 if g["down"] > g["up"] else 0
+    return (side(recent) * side(early) == -1 and (recent["spx"] > 0) != (early["spx"] > 0)
+            and abs(early["spx"]) >= HISTORY_OPPOSITE_MIN)
 
 
 def history_for(sent_rows: list[dict]) -> tuple[str, str]:
