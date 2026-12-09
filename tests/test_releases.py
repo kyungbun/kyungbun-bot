@@ -205,3 +205,45 @@ def test_calendar_cpi_labels_fixed_order():
     it = {"name": "미국 소비자물가지수(CPI)", "flag": "🇺🇸", "kst": None, "rows": rows, "text": "그대로"}
     releases.label_calendar([it], [])                                         # 기준 모르면 그대로
     assert it["text"] == "그대로"
+
+
+# ---- 12/10 요청 4: 아침 브리핑은 자동 속보 ② 저장값 + 미국장 하루 반응(종가 기준) ----
+FOMC_K = datetime(2026, 12, 10, 4, 0, tzinfo=KST)        # [실제: 나스닥 일정 FOMC 12/10 04:00 KST]
+# ② 값 [실제: 관리자 DM 12/10 04:15 - 나스닥100 선물 -0.47% · 10년물 +0.8bp · 달러인덱스 +0.38%]
+STORED = {"days": {"2026-12-10": {"events": {FOMC_K.isoformat(): {"reaction": {
+    "text": "📊 미국 12월 FOMC 기준금리 발표 15분 뒤 시장 (발표 직전 04:00 → 04:15)\n"
+            "• 나스닥100 선물 -0.47% · 미국 10년물 +0.8bp · 달러인덱스 +0.38%"}}}}}}
+
+
+def test_stored_reaction_line():
+    assert releases.stored_reaction(FOMC_K, STORED) == \
+        "시장 반응(발표 직전 04:00 → 04:15, 자동 속보 기준): 나스닥100 선물 -0.47% · 미국 10년물 +0.8bp · 달러인덱스 +0.38%"
+    assert releases.stored_reaction(FOMC_K, {"days": {}}) == ""
+
+
+def test_session_reaction_close_based():
+    # 일봉 종가 [임의]: S&P500 6000 → 6024 (+0.40%), 10년물 4.150 → 4.101 (-4.9bp)
+    daily = {"^GSPC": [(datetime(2026, 12, 8).date(), 6000.0), (datetime(2026, 12, 9).date(), 6024.0)],
+             "^TNX": [(datetime(2026, 12, 8).date(), 4.150), (datetime(2026, 12, 9).date(), 4.101)]}
+    got = releases.session_reaction(FOMC_K, datetime(2026, 12, 10, 7, 40, tzinfo=KST), lambda s: daily[s])
+    assert got == "미국장 하루 반응(12/09 종가, 전일 종가 대비): S&P500 +0.40% · 미국 10년물 -4.9bp"
+    # 장 마감(06:00 KST) 전이면 없음
+    assert releases.session_reaction(FOMC_K, datetime(2026, 12, 10, 5, 0, tzinfo=KST), lambda s: daily[s]) == ""
+    # 그날 일봉이 아직 없으면 없음
+    old = {k: v[:1] for k, v in daily.items()}
+    assert releases.session_reaction(FOMC_K, datetime(2026, 12, 10, 7, 40, tzinfo=KST), lambda s: old[s]) == ""
+
+
+def test_collect_uses_stored_reaction_and_session(monkeypatch):
+    monkeypatch.setattr(releases, "_daily_closes", lambda s: {
+        "^GSPC": [(datetime(2026, 12, 8).date(), 6000.0), (datetime(2026, 12, 9).date(), 6024.0)],
+        "^TNX": [(datetime(2026, 12, 8).date(), 4.150), (datetime(2026, 12, 9).date(), 4.101)]}[s])   # [임의]
+    from kyungbun import flash
+    flash.save_state(STORED)
+    items = [_item(releases.FOMC, FOMC_K, [{"actual": "4.25%", "consensus": "4.25%", "previous": "4.00%"}])]  # [실제: 나스닥 12/10]
+    out, _ = run_at(datetime(2026, 12, 10, 7, 45, tzinfo=KST), items)
+    assert out[0]["reaction"].startswith("시장 반응(발표 직전 04:00 → 04:15, 자동 속보 기준)")
+    assert out[0]["session"].startswith("미국장 하루 반응(12/09 종가")
+    lines = releases.section_lines(out)
+    text = "📢 발표 결과\n" + "\n".join(lines)
+    assert releases.check(text, {"releases": out}) == []

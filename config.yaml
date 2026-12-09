@@ -41,7 +41,7 @@ alerts:
 #   /autopause · /autoresume 으로 즉시 끄고 켜기
 release_flash:
   enabled: true
-  start_at_tier1: "2026-12-10T03:50:00+09:00"   # 1등급: 12/10 04:00 FOMC 부터 (점도표·파월 회견은 자동 발송 없이 아침 브리핑에서)
+  start_at_tier1: "release"   # 1등급: 발표 시각 기준 (발표 정각부터 확인, 발표 1분 전 시세는 ② 기준값으로만 저장)
   start_at: "2026-12-10T12:00:00+09:00"         # 2등급: 12/10 12:00 부터
   quiet_hours: [0, 7]      # 00:00~07:00 자동 속보는 무음 발송, 게이트 실패 시 검수 요청 대신 07:45 아침 브리핑으로
   max_per_day: 10

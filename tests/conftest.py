@@ -74,3 +74,14 @@ def _no_intraday_network(monkeypatch):
 def _isolated_busy(tmp_path, monkeypatch):
     from kyungbun import bot
     monkeypatch.setattr(bot, "BUSY_FILE", tmp_path / "producing")
+
+
+@pytest.fixture(autouse=True)
+def _isolated_flash(tmp_path, monkeypatch):
+    """자동 속보 상태(② 저장값)·미국장 일봉: 실제 data/flash_state.json·인터넷을 건드리지 않게."""
+    from kyungbun import flash, releases
+    monkeypatch.setattr(flash, "STATE_FILE", tmp_path / "flash_state.json")
+
+    def blocked(sym):
+        raise RuntimeError("테스트 중 일봉 접속 차단")
+    monkeypatch.setattr(releases, "_daily_closes", blocked)

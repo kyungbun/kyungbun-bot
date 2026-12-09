@@ -121,7 +121,7 @@ def test_fomc_with_fed_statement_no_dots():
     res = flash.evaluate([fomc()], FOMC_T + timedelta(minutes=2), C, [], [fed_src()])
     assert res["ok"], res["gates"]
     assert res["text"] == ("🚨 FOMC 기준금리 4.00~4.25%(상단 기준 0.25%p 인상) · 예상 4.00~4.25% · 이전 3.75~4.00% → 예상 부합\n"
-                           "(12/10 04:00 발표 · 출처: 나스닥 경제지표 일정, 연준 성명)")
+                           "(12/10 04:00 발표 · 출처: 연준 성명, 나스닥 경제지표 일정)")
     assert "점도표" not in res["text"]
 
 
@@ -429,8 +429,8 @@ def test_bls_one_request_per_check_and_budget(monkeypatch):
 
 def test_status_shows_start_by_tier(fb):
     b, fbot, ctx, mp = fb
-    assert flash.start_text(C) == "시작: 1등급 12/10 03:50 · 2등급 12/10 12:00"
-    assert "시작: 1등급 12/10 03:50 · 2등급 12/10 12:00" in b._flash_status(T)
+    assert flash.start_text(C) == "시작: 1등급 발표 시각 기준 · 2등급 12/10 12:00"
+    assert "시작: 1등급 발표 시각 기준 · 2등급 12/10 12:00" in b._flash_status(T)
 
 
 # ---------- ③ 과거 사례 (12/9 결정: CPI 전년비만, 중앙값, 부합 생략, 처음 2주 검수 요청) ----------
@@ -502,3 +502,70 @@ def test_fed_range_hike_sentence_and_utf8():
     assert flash.fed_statement_range(hold) == (3.75, 4.0)
     cut = "decided to lower the target range for the federal funds rate by 1/2 percentage point to 3-1/4 to 3-1/2 percent"
     assert flash.fed_statement_range(cut) == (3.25, 3.5)                      # 인하 문장 [임의 수치]
+
+
+
+# ---------- 12/10 FOMC 뒤 보완: G1 = 서로 다른 2곳 일치, 발표 정각 기준 ----------
+def test_fomc_articles_two_sources_pass_when_nasdaq_and_fed_empty():
+    # 예상 4.25%·이전 4.00% [실제: 나스닥], 기사 문구 형식 [실제: 12/10 기사 '연 4.00~4.25%'], 언론사·시각 [임의]
+    it = fomc()
+    it["rows"][0]["actual"] = ""
+    arts = [{"source": "노컷뉴스", "title": "美 연준 기준금리 0.25%p 인상…연 4.00~4.25%", "summary": "",
+             "published_ts": FOMC_T.timestamp() + 210},
+            {"source": "한국경제TV", "title": "연준, 기준금리 4.00~4.25%로 인상", "summary": "",
+             "published_ts": FOMC_T.timestamp() + 210}]
+    res = flash.evaluate([it], FOMC_T + timedelta(minutes=4), C, [], arts)
+    assert res["ok"], res["gates"]
+    assert res["text"].startswith("🚨 FOMC 기준금리 4.00~4.25%(상단 기준 0.25%p 인상)")
+    assert "출처: 노컷뉴스, 한국경제TV" in res["text"]
+    one = flash.evaluate([dict(it, rows=[dict(it["rows"][0], actual="")])], FOMC_T + timedelta(minutes=4), C, [], arts[:1])
+    assert not one["ok"] and "기사 2곳 일치 없음" in dict((g, w) for g, _, w in one["gates"])["G1"]
+
+
+def test_cpi_articles_split_headline_and_core():
+    # 예상치 [실제: 나스닥·FF], 발표치·기사 [임의]
+    blank = items(cpi=("", ""), core=("", ""))[:2]
+    arts = [art("연합뉴스", "美 11월 CPI 전년 대비 3.8%, 전월 대비 0.0%…근원 CPI 전년 대비 3.0%·전월 대비 0.2%"),
+            art("뉴시스", "미국 11월 소비자물가 전년비 3.8% 전월비 0.0%, 근원 소비자물가 전년비 3.0% 전월비 0.2%")]
+    res = flash.evaluate(blank, T + timedelta(minutes=3), C, FF, arts)
+    assert res["ok"], res["gates"]
+    lines = res["text"].splitlines()
+    assert lines[0].startswith("🚨 미국 11월 CPI(전년비) 3.8%") and lines[2].startswith("🚨 미국 11월 근원 CPI(전년비) 3.0%")
+
+
+def test_g2_says_actual_missing_not_consensus():
+    it = fomc()
+    it["rows"][0]["actual"] = ""
+    res = flash.evaluate([it], FOMC_T + timedelta(minutes=1), C, [], [])
+    g2 = dict((g, w) for g, _, w in res["gates"])["G2"]
+    assert "발표치 없음" in g2 and "예상치 없음" not in g2
+
+
+def test_checks_from_release_minute_and_tier1_any_date():
+    st = {"paused": False, "days": {}}
+    assert flash.due_groups([fomc()], FOMC_T, C, st)                          # 발표 정각부터
+    old = dict(fomc(), kst=datetime(2026, 1, 28, 4, 0, tzinfo=KST))           # 날짜 제한 없음 [임의 날짜]
+    assert flash.due_groups([old], old["kst"], C, st)
+
+
+# ---- 12/10 요청 3: 발표 1분 전 시세 내부 저장 → ② 기준값 ----
+def test_pre_due_and_reaction_uses_pre():
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo as _Z
+    kst = _Z("Asia/Seoul")
+    k = _dt(2026, 12, 10, 22, 30, tzinfo=kst)        # [실제: 나스닥 일정 미국 CPI 12/10 22:30]
+    c = dict(flash.DEFAULTS, start_at_tier1="release")
+    items = [{"name": n, "kst": k, "rows": []} for n in c["tier1"][:1]]
+    st = {"paused": False, "days": {}}
+    assert flash.pre_due(items, _dt(2026, 12, 10, 22, 28, tzinfo=kst), c, st) == []
+    assert flash.pre_due(items, _dt(2026, 12, 10, 22, 29, 10, tzinfo=kst), c, st) == [k]
+    assert flash.pre_due(items, k, c, st) == []
+    flash.day_state(st, k.date())["events"][k.isoformat()] = {"pre": {"prices": {}}}
+    assert flash.pre_due(items, _dt(2026, 12, 10, 22, 29, 10, tzinfo=kst), c, st) == []
+    # 분봉에 발표 직전 값이 없을 때 저장값 사용. 가격 [임의]
+    after = [(k.timestamp() + 600, 101.0)]
+    text, missing = flash.reaction_text(items, _dt(2026, 12, 10, 22, 45, tzinfo=kst), lambda s: after,
+                                        {"NQ=F": 100.0, "^TNX": 100.0, "DX-Y.NYB": 100.0})
+    assert "나스닥100 선물 +1.00%" in text and not missing
+    text2, missing2 = flash.reaction_text(items, _dt(2026, 12, 10, 22, 45, tzinfo=kst), lambda s: after)
+    assert text2 == "" and len(missing2) == 3

@@ -640,6 +640,17 @@ class BriefingBot:
             except Exception as e:  # noqa: BLE001
                 log.warning("flash schedule: %s", e)
                 return
+        pre_keys = flash.pre_due(self._flash_sched[1], now, c, st)
+        if pre_keys:                               # 발표 1분 전: ② 기준값(발표 직전 시세)만 내부 저장
+            try:
+                for k in pre_keys:
+                    group = [it for it in self._flash_sched[1] if it["kst"] == k]
+                    prices = await asyncio.to_thread(flash.pre_prices, group, now, lambda s: yahoo._bars(s, "5d"))
+                    flash.day_state(st, k.date())["events"].setdefault(k.isoformat(), {})["pre"] = {
+                        "at": now.isoformat(), "prices": prices}
+                flash.save_state(st)
+            except Exception as e:  # noqa: BLE001
+                log.warning("flash pre prices: %s", e)
         if not flash.due_groups(self._flash_sched[1], now, c, st):
             return
         try:                                       # 발표 시간대: 매분 새로 받아 발표치 확인
@@ -734,7 +745,8 @@ class BriefingBot:
                 await self._flash_review(context, fix, {"kind": "flash", "stage": "정정", "reason": "보낸 발표치와 지금 나스닥 값이 다름",
                                                         "gates": [], "nums": [fix]}, now)
         if tier1:                                                 # ② 시장 반응 (1등급만)
-            text, missing = await asyncio.to_thread(flash.reaction_text, group, now, lambda s: yahoo._bars(s, "5d"))
+            text, missing = await asyncio.to_thread(flash.reaction_text, group, now, lambda s: yahoo._bars(s, "5d"),
+                                                    (ev.get("pre") or {}).get("prices"))
             if not text:
                 await self._tell_admin(context.bot, f"⚠️ {title} 시장 반응 값을 못 받아 보내지 않았다옹 ({', '.join(missing)})",
                                        disable_notification=silent)

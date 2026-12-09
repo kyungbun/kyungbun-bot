@@ -44,13 +44,13 @@ RATE_DECISIONS = {"미국 FOMC 금리 결정", "한국은행 기준금리 결정
 DEFAULTS = {
     "enabled": True,
     "start_at": "2026-12-10T12:00:00+09:00",          # 2등급 시작
-    "start_at_tier1": "2026-12-10T03:50:00+09:00",    # 1등급 시작 (12/10 04:00 FOMC 부터, 12/9 저녁 요청)
+    "start_at_tier1": "release",                     # 1등급: 발표 시각 기준 (12/10 요청, 이전엔 날짜 03:50)
     "quiet_hours": [0, 7],                            # 00:00~07:00 자동 속보는 무음 발송
     "tier1": ["미국 FOMC 금리 결정", "미국 소비자물가지수(CPI)", "미국 근원 소비자물가지수(CPI)", "미국 비농업 고용",
               "미국 실업률", "한국은행 기준금리 결정"],
     "tier2": ["미국 신규 실업수당 청구건수", "미국 PCE 물가", "미국 근원 PCE 물가", "미국 GDP", "한국 소비자물가지수"],
     "max_per_day": 10,
-    "first_check_minutes": 1,        # 발표 1분 뒤부터 확인
+    "first_check_minutes": 0,        # 발표 정각부터 확인 (12/10 요청)
     "wait_minutes": 6,               # 이때까지 G1(출처 2곳)이 안 맞으면 검수 요청으로
     "reaction_minutes": 15,
     "history_auto": False,           # (예전 키, 안 씀) → history_mode
@@ -230,6 +230,60 @@ def fill_from_official(item: dict, rows: list[dict], articles: list[dict]) -> No
                 r["surprise"] = releases.surprise(v, r["consensus"])
 
 
+# 나스닥·공식 출처가 비었을 때 기사 2곳(서로 다른 언론사)이 같은 값이면 그 값으로 (12/10 요청: G1 = 서로 다른 2곳 일치)
+_YOY = r"(?:전년\s?(?:동월|동기|같은\s?달)?\s?(?:대비|比)|전년비|1년\s?전(?:보다|대비))[^\d\n%]{0,10}?(-?\d+\.\d)\s?%"
+_MOM = r"(?:전월\s?(?:대비|比)|전월비|한\s?달\s?전(?:보다|대비))[^\d\n%]{0,10}?(-?\d+\.\d)\s?%"
+ART_VALUE = {   # 표시 이름 → {라벨: (정규식, 값 그룹)}
+    "FOMC 기준금리": {"": (re.compile(r"(\d\.\d{2})\s?[~∼\-]\s?(\d\.\d{2})\s?%"), 2)},     # 범위의 상단
+    "미국 CPI": {"전년비": (re.compile(_YOY), 1), "전월비": (re.compile(_MOM), 1)},
+    "미국 근원 CPI": {"전년비": (re.compile(_YOY), 1), "전월비": (re.compile(_MOM), 1)},
+    "미국 실업률": {"": (re.compile(r"실업률[^\d\n%]{0,8}?(\d\.\d)\s?%"), 1)},
+}
+
+
+def _fresh_articles(item: dict, articles: list[dict]) -> list[tuple[str, str]]:
+    """발표 뒤 나온, 지표 단어·같은 기준 기간이 든 기사 [(언론사, 제목+요약)] (공식 출처 제외)."""
+    disp, _, rx = INDICATORS[item["name"]]
+    per = period(disp, item["kst"])
+    after = item["kst"].timestamp() - 60
+    out = []
+    for a in articles:
+        t = f"{a.get('title', '')} {a.get('summary', '')}"
+        if a.get("official") or (a.get("published_ts") or 0) < after or not re.search(rx, t) or (per and per not in t):
+            continue
+        out.append((a.get("source") or t[:15], t))
+    return out
+
+
+def fill_from_articles(item: dict, rows: list[dict], articles: list[dict]) -> None:
+    """빈 발표치를 기사 2곳 이상(서로 다른 언론사) 일치 값으로. 값이 갈리면 채우지 않음.
+    헤드라인 CPI 는 바로 앞 20자에 '근원'이 없는 값만, 근원 CPI 는 '근원'이 있는 값만."""
+    disp = INDICATORS[item["name"]][0]
+    specs = ART_VALUE.get(disp)
+    if not specs or all(r["actual"] for r in rows):
+        return
+    texts = _fresh_articles(item, articles)
+    for r in rows:
+        spec = specs.get(r["label"])
+        if r["actual"] or not spec:
+            continue
+        rx, grp = spec
+        seen: dict[str, set[str]] = {}
+        for src, t in texts:
+            for m in rx.finditer(t):
+                near = t[max(0, m.start() - 20): m.start() + 4]
+                if disp == "미국 근원 CPI" and "근원" not in near:
+                    continue
+                if disp == "미국 CPI" and "근원" in near:
+                    continue
+                seen.setdefault(m.group(grp), set()).add(src)
+        ok = {v: s for v, s in seen.items() if len(s) >= 2}
+        if len(ok) == 1:
+            v, s = next(iter(ok.items()))
+            r["actual"], r["filled_from"], r["filled_by"] = f"{v}%", sorted(s)[0], sorted(s)
+            r["surprise"] = releases.surprise(r["actual"], r["consensus"])
+
+
 def corroborate(item: dict, rows: list[dict], articles: list[dict]) -> list[list[str]]:
     """행마다 같은 값을 쓴 기사 언론사들 (발표 뒤 발행, 지표 단어·기준 기간 포함)."""
     disp, _, rx = INDICATORS[item["name"]]
@@ -287,8 +341,9 @@ def render(group: list[dict], extra: list[str] | None = None) -> str:
     first = ["나스닥 경제지표 일정"] if any(r["actual"] and not r.get("filled_from") for g in group for r in g["rows"]) else []
     first += sorted({r["filled_from"] for g in group for r in g["rows"] if r.get("filled_from")})
     srcs = [s for s in dict.fromkeys(s for g in group for ss in g.get("sources", []) for s in ss) if s not in first]
-    srcs.sort(key=lambda s: (s not in OFFICIAL_NAMES, s))                # 공식 출처 먼저
-    body.append(f"({k.month}/{k.day} {k:%H:%M} 발표 · 출처: {', '.join(first + srcs[:2])})")
+    shown = list(dict.fromkeys(first + srcs[:2]))
+    shown.sort(key=lambda s: s not in OFFICIAL_NAMES)                     # 공식 출처(연준 성명·BLS 등) 맨 앞
+    body.append(f"({k.month}/{k.day} {k:%H:%M} 발표 · 출처: {', '.join(shown)})")
     return "\n".join(body)
 
 
@@ -302,7 +357,7 @@ def gates(group: list[dict], text: str, c: dict, now: datetime) -> tuple[list[tu
         for r, ss in zip(g["rows"], g["sources"]):
             lab = f" {r['label']}" if r["label"] else ""
             if not r["actual"]:
-                miss.append(f"{disp}{lab} 나스닥·공식 출처 발표치 없음")
+                miss.append(f"{disp}{lab} 발표치 없음 (나스닥·공식 출처 없음, 기사 2곳 일치 없음)")
             elif len(ss) < 1:
                 first = r.get("filled_from") or "나스닥"
                 miss.append(f"{disp}{lab} {r['actual']}: 두 번째 출처(공식·기사) 없음 ({first} 1곳뿐)")
@@ -320,8 +375,9 @@ def gates(group: list[dict], text: str, c: dict, now: datetime) -> tuple[list[tu
         lim = c["range_limit"].get(disp)
         for r in g["rows"]:
             d = gap(r["actual"], r["consensus"]) if r["actual"] and r["consensus"] else None
-            if d is None:
-                notes.append(f"{disp} {r['label']} 예상치 없음")
+            if d is None:      # 12/10: 발표치가 비었는데 '예상치 없음'으로 표시됐음 → 무엇이 없는지 구분
+                why = "발표치 없음" if not r["actual"] else "예상치 없음"
+                notes.append(f"{disp}{' ' + r['label'] if r['label'] else ''} {why}(비교 못 함)")
             elif lim is not None and d > lim:
                 bad.append(f"{disp} {r['label']} 발표 {r['actual']} vs 예상 {r['consensus']} (차이 {d:g}, 기준 {lim:g})")
     res.append(("G2", not bad, "; ".join(bad) if bad else ("범위 안" + (f" ({'; '.join(notes)})" if notes else ""))))
@@ -385,7 +441,8 @@ def evaluate(items: list[dict], now: datetime, c: dict, ff_rows: list[dict], art
     group = []
     for it in items:
         rows, labels_ok = rows_of(it, ff_rows)
-        fill_from_official(it, rows, articles)
+        fill_from_official(it, rows, articles)          # 1순위: 공식 출처 (FOMC 연준 성명, CPI·고용 BLS …)
+        fill_from_articles(it, rows, articles)          # 그래도 비면: 기사 2곳 일치
         group.append({"item": it, "rows": rows, "labels_ok": labels_ok, "sources": corroborate(it, rows, articles)})
     if group:
         group[0]["extra_nums"] = list(extra or [])
@@ -404,8 +461,39 @@ def reaction_symbols(items: list[dict]) -> tuple:
     return (("NQ=F", "나스닥100 선물", "%"), ("^TNX", "미국 10년물", "bp"), fx)
 
 
-def reaction_text(items: list[dict], now: datetime, bars_of) -> tuple[str, list[str]]:
-    """'📊 미국 11월 CPI 발표 15분 뒤 (22:30 직전 → 22:45)\n• 나스닥100 선물 -0.45% · ...' 와 못 구한 항목."""
+PRE_MINUTES = 1        # 발표 이 분 전부터 '발표 직전 시세'를 내부 저장 (12/10: 자동 속보는 발표 정각부터, ② 기준값은 미리)
+
+
+def pre_due(items: list[dict], now: datetime, c: dict, st: dict) -> list[datetime]:
+    """지금 '발표 직전 시세'를 저장할 발표 시각들 (발표 PRE_MINUTES 분 전 ~ 발표 전, 아직 저장 안 한 것)."""
+    out = set()
+    for it in items:
+        k, t = it["kst"], tier(it["name"], c)
+        if t and k >= start_of(c, t) and k - timedelta(minutes=PRE_MINUTES) <= now < k:
+            if "pre" not in (day_state(st, k.date())["events"].get(k.isoformat()) or {}):
+                out.add(k)
+    return sorted(out)
+
+
+def pre_prices(items: list[dict], now: datetime, bars_of) -> dict:
+    """{종목: 지금 가격} - 발표 직전 시세 (채널에 안 보냄, ② 계산 기준값으로만)."""
+    from .sources import yahoo
+    out = {}
+    for sym, _, _ in reaction_symbols(items) + (("KRW=X", "원/달러", "원"), ("DX-Y.NYB", "달러인덱스", "%")):
+        if sym in out:
+            continue
+        try:
+            v = yahoo.price_at(bars_of(sym), now.timestamp() + 1, max_gap=20 * 60)
+        except Exception:  # noqa: BLE001
+            v = None
+        if v is not None:
+            out[sym] = v
+    return out
+
+
+def reaction_text(items: list[dict], now: datetime, bars_of, pre: dict | None = None) -> tuple[str, list[str]]:
+    """'📊 미국 11월 CPI 발표 15분 뒤 (22:30 직전 → 22:45)\n• 나스닥100 선물 -0.45% · ...' 와 못 구한 항목.
+    pre: 발표 1분 전에 저장한 {종목: 가격} - 분봉에서 발표 직전 값을 못 찾으면 이것을 씀."""
     from .sources import yahoo
     k = items[0]["kst"]
     parts, missing = [], []
@@ -416,6 +504,8 @@ def reaction_text(items: list[dict], now: datetime, bars_of) -> tuple[str, list[
             missing.append(label)
             continue
         before = yahoo.price_at(bars, k.timestamp(), max_gap=20 * 60)
+        if before is None and pre and pre.get(sym) is not None:
+            before = float(pre[sym])
         after = yahoo.price_at(bars, now.timestamp() + 1, max_gap=20 * 60)
         if before is None or after is None:
             missing.append(label)
@@ -453,14 +543,22 @@ def schedule(now: datetime, get=None) -> list[dict]:
     return out
 
 
+RELEASE = "release"          # 시작 설정값: 날짜 대신 '발표 시각 기준' (12/10 요청: 발표 정각부터 확인)
+EPOCH = datetime(2000, 1, 1, tzinfo=econcal.KST)
+
+
 def start_of(c: dict, t: int) -> datetime:
-    return datetime.fromisoformat(c.get("start_at_tier1") or c["start_at"]) if t == 1 else datetime.fromisoformat(c["start_at"])
+    """등급별로 켜지는 날짜. 'release' 면 제한 없음 (각 발표를 발표 시각부터 처리)."""
+    v = (c.get("start_at_tier1") or c["start_at"]) if t == 1 else c["start_at"]
+    return EPOCH if str(v) == RELEASE else datetime.fromisoformat(v)
 
 
 def start_text(c: dict) -> str:
-    """'시작: 1등급 12/10 03:50 · 2등급 12/10 12:00'."""
-    a, b = start_of(c, 1), start_of(c, 2)
-    return f"시작: 1등급 {a:%m/%d %H:%M} · 2등급 {b:%m/%d %H:%M}"
+    """'시작: 1등급 발표 시각 기준 · 2등급 12/10 12:00'."""
+    def one(t):
+        s = start_of(c, t)
+        return "발표 시각 기준" if s == EPOCH else f"{s:%m/%d %H:%M}"
+    return f"시작: 1등급 {one(1)} · 2등급 {one(2)}"
 
 
 def first_start(c: dict) -> datetime:

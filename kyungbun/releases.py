@@ -318,13 +318,63 @@ def reaction(release: datetime, now: datetime, bars_of=None) -> str:
     return f"시장 반응(발표 직전 → {now:%H:%M}): " + " · ".join(parts) if parts else ""
 
 
+STORED_RX = re.compile(r"발표 (\d+)분 뒤 시장 \(발표 직전 (\d{1,2}:\d{2}) → (\d{1,2}:\d{2})\)\s*•\s*(.+)", re.S)
+
+
+def stored_reaction(release: datetime, state: dict | None = None) -> str:
+    """자동 속보 ②(발표 15분 뒤)로 저장해 둔 시장 반응을 아침 브리핑 줄로 (12/10: 같은 값을 그대로 쓰기).
+    '시장 반응(발표 직전 04:00 → 04:15, 자동 속보 기준): 나스닥100 선물 -0.47% · ...'. 없으면 ''."""
+    if state is None:
+        try:
+            from .flash import load_state
+            state = load_state()
+        except Exception:  # noqa: BLE001
+            return ""
+    ev = (((state.get("days") or {}).get(release.date().isoformat()) or {}).get("events") or {}).get(release.isoformat()) or {}
+    m = STORED_RX.search(((ev.get("reaction") or {}).get("text")) or "")
+    if not m:
+        return ""
+    return f"시장 반응(발표 직전 {m[2]} → {m[3]}, 자동 속보 기준): {m[4].strip()}"
+
+
+SESSION = (("^GSPC", "S&P500", "%"), ("^TNX", "미국 10년물", "bp"))
+
+
+def _daily_closes(sym: str) -> list[tuple]:
+    data = yahoo.get_json(yahoo.URL.format(symbol=sym), params={"range": "1mo", "interval": "1d"})
+    return yahoo._daily(data["chart"]["result"][0], econcal.ET)
+
+
+def session_reaction(release: datetime, now: datetime, daily_of=None) -> str:
+    """발표가 있던 미국 정규장 하루 반응 (12/10 요청: 종가 기준을 밝혀서).
+    '미국장 하루 반응(12/09 종가, 전일 종가 대비): S&P500 -0.40% · 미국 10년물 +5.1bp'.
+    그 장이 아직 안 끝났거나 값이 없으면 ''."""
+    et = release.astimezone(econcal.ET)
+    sess = et.date()
+    close = datetime(sess.year, sess.month, sess.day, 16, 0, tzinfo=econcal.ET)
+    if et >= close or now < close + timedelta(minutes=20):
+        return ""
+    daily_of = daily_of or _daily_closes
+    parts = []
+    for sym, label, unit in SESSION:
+        try:
+            rows = [(d, c) for d, c in daily_of(sym) if d <= sess]
+        except Exception:  # noqa: BLE001
+            continue
+        if len(rows) < 2 or rows[-1][0] != sess:
+            continue
+        prev, last = rows[-2][1], rows[-1][1]
+        parts.append(f"{label} {(last - prev) * 100:+.1f}bp" if unit == "bp" else f"{label} {(last - prev) / prev * 100:+.2f}%")
+    return f"미국장 하루 반응({sess:%m/%d} 종가, 전일 종가 대비): " + " · ".join(parts) if parts else ""
+
+
 def wants_reaction(name: str, sups: list[str]) -> bool:
     """시장 반응 줄: 핵심 지표(FOMC·미국 CPI·고용)이거나 예상과 다를 때만 (예상 부합 일반 지표엔 원인처럼 읽혀서 안 붙임)."""
     return name in CORE or any(s in ("예상 상회", "예상 하회") for s in sups)
 
 
 def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None, bars_of=None,
-            texts_of=None) -> tuple[list[dict], list[str]]:
+            texts_of=None, state=None, daily_of=None) -> tuple[list[dict], list[str]]:
     """(이번 브리핑에 넣을 발표 결과 [{name, title, time, lines, reaction, ...}], 검수 메시지용 경고)
     발표치를 못 구한 지표는 채널 본문에서 빼고 경고로만."""
     start = window_start(now, settings)
@@ -369,20 +419,23 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
             if dots:
                 extra.append(dots)
                 warns.append(f"발표 결과 확인 필요: {src}")
-        rx = ""
+        rx, day_rx = "", ""
         if wants_reaction(it["name"], sups):
-            if k not in reactions:
-                reactions[k] = reaction(k, now, bars_of)
-            rx = reactions[k]
+            if k not in reactions:     # 자동 속보 ② 저장값이 있으면 그대로, 없으면 지금 계산
+                reactions[k] = (stored_reaction(k, state) or reaction(k, now, bars_of),
+                                session_reaction(k, now, daily_of))
+            rx, day_rx = reactions[k]
         out.append({"name": it["name"], "display": disp, "title": title(disp, k), "kst": k.isoformat(), "time": when,
-                    "lines": lines + extra, "reaction": rx, "surprise": sups, "fomc": it["name"] == FOMC})
+                    "lines": lines + extra, "reaction": rx, "session": day_rx, "surprise": sups,
+                    "fomc": it["name"] == FOMC})
     # 같은 시각 발표가 여럿이면 시장 반응 줄은 마지막 하나에만
-    seen = set()
-    for r in reversed(out):
-        if r["reaction"] in seen:
-            r["reaction"] = ""
-        elif r["reaction"]:
-            seen.add(r["reaction"])
+    for key in ("reaction", "session"):
+        seen = set()
+        for r in reversed(out):
+            if r[key] in seen:
+                r[key] = ""
+            elif r[key]:
+                seen.add(r[key])
     return out, warns
 
 
@@ -391,8 +444,9 @@ def section_lines(rels: list[dict]) -> list[str]:
     out = []
     for r in rels:
         out += [f"• {ln} ({r['time']} 발표)" if i == 0 else f"• {ln}" for i, ln in enumerate(r["lines"])]
-        if r.get("reaction"):
-            out.append(f"• {r['reaction']}")
+        for key in ("reaction", "session"):
+            if r.get(key):
+                out.append(f"• {r[key]}")
     return out
 
 
@@ -433,7 +487,7 @@ def check(text: str, snap: dict) -> list[str]:
     if not lines:
         return pre
     fails = pre
-    arrows = [l for l in lines[1:] if re.search(r"[🔺🔽🔼🔻]", l) and "시장 반응" not in l]
+    arrows = [l for l in lines[1:] if re.search(r"[🔺🔽🔼🔻]", l) and "반응" not in l]
     if arrows:
         fails.append(f"발표 결과: 지표 값에 등락 화살표 금지 '{arrows[0][:40]}'")
     bad = [l for l in lines if ADVICE.search(l)]
@@ -441,7 +495,7 @@ def check(text: str, snap: dict) -> list[str]:
         fails.append(f"발표 결과: 전망·권유 표현 금지 '{bad[0][:50]}'")
     news_txt = [f"{n.get('title', '')} {n.get('summary', '')} {n.get('description', '')}"
                 for n in snap.get("releases_news") or []]
-    allowed = _numset([ln for r in rels for ln in r.get("lines", [])] + [r.get("reaction", "") for r in rels]
+    allowed = _numset([ln for r in rels for ln in r.get("lines", [])] + [r.get("reaction", "") for r in rels] + [r.get("session", "") for r in rels]
                       + [r.get("time", "") for r in rels] + news_txt)
     extra = sorted(_numset(lines[1:]) - allowed - {"0"})
     if extra:
