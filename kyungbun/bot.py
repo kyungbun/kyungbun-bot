@@ -41,6 +41,7 @@ HELP = """🐱 경분이 비서 사용법
 /log [분] — 최근 N분(기본 30분) 봇 로그 중 시작·중지·수정·오류 줄 (키·토큰은 가림)
 /alertlog [날짜] [시작] [끝] — 장중 속보 점검 기록 (시각·지수 등락률·점검 간격·속보 감지 시간. 예: /alertlog 12/9 15:00 15:25)
 /autopause    — 주요 지표 자동 속보 즉시 끄기 (/autoresume 으로 다시 켜기)
+/sourcecheck  — 지표 속보 출처(연준·BLS·노동부·한국은행·나스닥) 응답 여부와 응답 시간
 /pause        — 자동 일정 잠시 멈춤 (휴가 등)
 /resume       — 자동 일정 다시 시작
 /id           — 내 텔레그램 ID 확인
@@ -55,16 +56,6 @@ HELP = """🐱 경분이 비서 사용법
 • 느낌표(!)로 시작하면 → AI에게 수정 요청
   예) !더 짧게 줄여줘
   예) !삼성전자 내용은 빼줘"""
-
-
-def releases_news_texts(queries, settings):
-    from . import releases
-    return releases.news_texts(queries, settings)
-
-
-def releases_dots(texts):
-    from . import releases
-    return releases.dots_from_news(texts)
 
 
 def parse_day(arg: str, today: date) -> date | None:
@@ -618,7 +609,7 @@ class BriefingBot:
 
     async def job_flash(self, context: ContextTypes.DEFAULT_TYPE):
         c, now = flash.cfg(self.s), self._now()
-        if not c["enabled"] or now < datetime.fromisoformat(c["start_at"]):
+        if not c["enabled"] or now < flash.first_start(c):
             return
         st = flash.load_state()
         if st["paused"]:
@@ -669,28 +660,31 @@ class BriefingBot:
         except Exception:  # noqa: BLE001
             ff_rows = []
         title = " · ".join(dict.fromkeys(flash.name_with_period(flash.INDICATORS[i["name"]][0], k) for i in group))
-        if "first" not in ev:                                     # ① 숫자 속보
+        silent = flash.quiet(now, c)                              # 00:00~07:00 무음
+        if "first" not in ev:                                     # ① 숫자 속보 (점도표·회견은 아침 브리핑에서)
             articles = await asyncio.to_thread(flash.articles_for, group, self.s)
-            extra = []
-            if any(i["name"] == "미국 FOMC 금리 결정" for i in group):
-                texts = await asyncio.to_thread(releases_news_texts, ["FOMC 점도표", "점도표 내년 말 금리"], self.s)
-                dots, _src = releases_dots(texts)
-                extra = [dots] if dots else []
-            res = flash.evaluate(group, now, c, ff_rows, articles, extra)
+            res = flash.evaluate(group, now, c, ff_rows, articles)
+            flash.log_check(ev, k, now, res, articles)
             if res["pending"]:
-                return                                            # 기사가 아직: 다음 분에 다시
-            report = flash.gate_report(f"🧾 {title} 검증 게이트", res["gates"])
+                return                                            # 출처가 아직: 다음 분에 다시
+            report = flash.gate_report(f"🧾 {title} 검증 게이트", res["gates"]) + "\n" + flash.timeline_text(ev, k)
             sent_rows = [{"name": g["item"]["name"], "kst": k.isoformat(), "rows": g["rows"]} for g in res["group"]]
             if res["ok"] and day["count"] < int(c["max_per_day"]):
-                await context.bot.send_message(self.s.channel_kr, res["text"], link_preview_options=NO_PREVIEW)
+                await context.bot.send_message(self.s.channel_kr, res["text"], link_preview_options=NO_PREVIEW,
+                                               disable_notification=silent)
                 day["count"] += 1
-                ev.update(first="sent", sent_rows=sent_rows, text=res["text"])
-                await self._tell_admin(context.bot, "📣 지표 속보를 채널에 보냈다옹:\n\n" + res["text"] + "\n\n" + report)
+                ev.update(first="sent", sent_rows=sent_rows, text=res["text"], sent_at=now.isoformat(), silent=silent)
+                await self._tell_admin(context.bot, f"📣 지표 속보를 채널에 보냈다옹{' (새벽 무음)' if silent else ''}:\n\n"
+                                       + res["text"] + "\n\n" + report, disable_notification=silent)
             else:
                 reason = ("게이트 실패: " + ", ".join(g for g, ok, _ in res["gates"] if not ok)) if not res["ok"] \
                     else f"하루 최대 {c['max_per_day']}건 도달"
-                ev.update(first="review", sent_rows=sent_rows)
-                if res["text"]:
+                ev.update(first="review", sent_rows=sent_rows, reason=reason)
+                if silent:                                        # 새벽: 검수 요청 대신 07:45 아침 브리핑으로
+                    ev["first"] = "morning"
+                    await self._tell_admin(context.bot, f"🌙 {title}: 자동 발송 안 함 ({reason}) → 07:45 아침 브리핑에서 다룬다옹.\n\n"
+                                           + report, disable_notification=True)
+                elif res["text"]:
                     await self._flash_review(context, res["text"], {"kind": "flash", "stage": "①", "reason": reason,
                                                                     "gates": res["gates"], "rows": sent_rows,
                                                                     "nums": [res["text"]]}, now)
@@ -704,22 +698,30 @@ class BriefingBot:
         # 정정 점검: 보낸 값 vs 지금 나스닥 값
         if ev.get("first") == "sent":
             fix = flash.correction(ev.get("sent_rows") or [], group, ff_rows)
+            ev["correction"] = fix
             if fix:
                 await self._flash_review(context, fix, {"kind": "flash", "stage": "정정", "reason": "보낸 발표치와 지금 나스닥 값이 다름",
                                                         "gates": [], "nums": [fix]}, now)
         if tier1:                                                 # ② 시장 반응 (1등급만)
             text, missing = await asyncio.to_thread(flash.reaction_text, group, now, lambda s: yahoo._bars(s, "5d"))
             if not text:
-                await self._tell_admin(context.bot, f"⚠️ {title} 시장 반응 값을 못 받아 보내지 않았다옹 ({', '.join(missing)})")
+                await self._tell_admin(context.bot, f"⚠️ {title} 시장 반응 값을 못 받아 보내지 않았다옹 ({', '.join(missing)})",
+                                       disable_notification=silent)
             else:
                 g2 = flash.reaction_gates(text, [text])
                 ok = all(o for _, o, _ in g2) and ev.get("first") == "sent" and day["count"] < int(c["max_per_day"])
                 note = (f"\n(못 구한 항목: {', '.join(missing)})" if missing else "")
+                ev["reaction"] = {"text": text, "ok": ok, "at": now.isoformat(), "silent": silent}
                 if ok:
-                    await context.bot.send_message(self.s.channel_kr, text, link_preview_options=NO_PREVIEW)
+                    await context.bot.send_message(self.s.channel_kr, text, link_preview_options=NO_PREVIEW,
+                                                   disable_notification=silent)
                     day["count"] += 1
-                    await self._tell_admin(context.bot, "📣 시장 반응을 채널에 보냈다옹:\n\n" + text + note + "\n\n"
-                                           + flash.gate_report("🧾 검증 게이트", g2))
+                    await self._tell_admin(context.bot, f"📣 시장 반응을 채널에 보냈다옹{' (새벽 무음)' if silent else ''}:\n\n"
+                                           + text + note + "\n\n" + flash.gate_report("🧾 검증 게이트", g2),
+                                           disable_notification=silent)
+                elif silent:
+                    await self._tell_admin(context.bot, f"🌙 {title} 시장 반응: 자동 발송 안 함 → 아침 브리핑에서 다룬다옹.\n\n{text}",
+                                           disable_notification=True)
                 else:
                     reason = ("① 숫자 속보가 자동 발송되지 않음" if ev.get("first") != "sent" else
                               f"하루 최대 {c['max_per_day']}건 도달" if day["count"] >= int(c["max_per_day"]) else "게이트 실패")
@@ -900,6 +902,13 @@ class BriefingBot:
             await update.message.reply_text(f"🚨 배포 서비스를 시작하지 못했습니다: {type(e).__name__}. "
                                             "서버에서 install_autodeploy.sh 를 실행했는지 확인해주세요.")
 
+    async def cmd_sourcecheck(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not self._is_admin(update):
+            return
+        await update.message.reply_text("🔌 출처 점검 중이다옹… (최대 1분)")
+        rows = await asyncio.to_thread(flash.source_check)
+        await update.message.reply_text(flash.source_check_text(rows, self._now()))
+
     async def cmd_autopause(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if self._is_admin(update):
             st = flash.load_state()
@@ -1017,6 +1026,7 @@ class BriefingBot:
         app.add_handler(CommandHandler("alertlog", self.cmd_alertlog))
         app.add_handler(CommandHandler("log", self.cmd_log))
         app.add_handler(CommandHandler("deploy", self.cmd_deploy))
+        app.add_handler(CommandHandler("sourcecheck", self.cmd_sourcecheck))
         app.add_handler(CommandHandler("autopause", self.cmd_autopause))
         app.add_handler(CommandHandler("autoresume", self.cmd_autoresume))
         app.add_handler(CommandHandler("pause", self.cmd_pause))

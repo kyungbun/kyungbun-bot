@@ -94,18 +94,56 @@ def test_g4_g5_on_edited_text():
     assert not dict((g, ok) for g, ok, _ in flash.reaction_gates("📊 발표치 수집 전", []))["G4"]
 
 
-def test_fomc_line_and_start_at_excludes_tonight():
-    fomc = {"name": "미국 FOMC 금리 결정", "kst": datetime(2026, 12, 10, 4, 0, tzinfo=KST), "flag": "🇺🇸",
-            "rows": [{"consensus": "4.25%", "previous": "4.00%", "actual": "4.25%"}]}          # 발표치 [임의]
-    # 오늘 밤(12/10 04:00) FOMC 는 시작 시각(12/10 12:00) 전이라 대상 아님
-    assert flash.due_groups([fomc], fomc["kst"] + timedelta(minutes=2), C, {"paused": False, "days": {}}) == []
-    cpi = items()
-    assert len(flash.due_groups(cpi, T + timedelta(minutes=2), C, {"paused": False, "days": {}})[0]) == 3   # 내일 22:30 CPI 는 대상
-    arts = [{"source": "뉴시스", "title": "연준 기준금리 4.00~4.25%로 인상", "summary": "",
-             "published_ts": (fomc["kst"] + timedelta(minutes=3)).timestamp()}]
-    res = flash.evaluate([fomc], fomc["kst"] + timedelta(minutes=3), C, [], arts, ["점도표 내년 말 중간값 4.00%"])
-    assert res["text"].splitlines()[0] == "🚨 FOMC 기준금리 4.25% · 예상 4.25% · 이전 4.00% → 인상, 예상 부합"
-    assert res["text"].splitlines()[1] == "• 점도표 내년 말 중간값 4.00%" and res["ok"]
+FOMC_T = datetime(2026, 12, 10, 4, 0, tzinfo=KST)                              # [실제: 나스닥 일정]
+
+
+def fomc(actual="4.25%"):
+    """예상 4.25%·이전 4.00% [실제: 나스닥], 발표치 [임의]."""
+    return {"name": "미국 FOMC 금리 결정", "kst": FOMC_T, "flag": "🇺🇸",
+            "rows": [{"consensus": "4.25%", "previous": "4.00%", "actual": actual}]}
+
+
+def fed_src(upper="4.25"):
+    return {"source": "연준 성명", "official": True, "indicator": "미국 FOMC 금리 결정", "summary": "",
+            "published_ts": FOMC_T.timestamp(), "title": f"FOMC 기준금리 4.00~{upper}%", "values": {"": f"{upper}%"}}
+
+
+def test_tonight_fomc_is_in_scope_tier2_waits_until_noon():
+    """12/9 저녁 요청: 1등급은 12/10 03:50부터 (오늘 밤 FOMC 포함), 2등급은 12/10 12:00부터."""
+    st = {"paused": False, "days": {}}
+    assert len(flash.due_groups([fomc()], FOMC_T + timedelta(minutes=2), C, st)) == 1
+    claims_am = dict(items()[2], kst=datetime(2026, 12, 10, 8, 30, tzinfo=KST))          # [임의] 오전 2등급
+    assert flash.due_groups([claims_am], claims_am["kst"] + timedelta(minutes=2), C, st) == []
+    assert len(flash.due_groups(items(), T + timedelta(minutes=2), C, st)[0]) == 3       # 22:30 은 둘 다
+
+
+def test_fomc_with_fed_statement_no_dots():
+    res = flash.evaluate([fomc()], FOMC_T + timedelta(minutes=2), C, [], [fed_src()])
+    assert res["ok"], res["gates"]
+    assert res["text"] == ("🚨 FOMC 기준금리 4.25% · 예상 4.25% · 이전 4.00% → 인상, 예상 부합\n"
+                           "(12/10 04:00 발표 · 출처: 나스닥 경제지표 일정, 연준 성명)")
+    assert "점도표" not in res["text"]
+
+
+def test_fomc_nasdaq_late_filled_from_fed_needs_article():
+    """나스닥이 늦으면 연준 성명 값 + 기사 1곳으로 G1 통과, 기사도 없으면 기다렸다가 실패."""
+    only_fed = flash.evaluate([fomc("")], FOMC_T + timedelta(minutes=2), C, [], [fed_src()])
+    assert not only_fed["ok"] and only_fed["pending"]
+    assert "연준 성명 1곳뿐" in dict((g, w) for g, _, w in only_fed["gates"])["G1"]
+    news = {"source": "연합뉴스", "title": "연준 기준금리 4.00~4.25%로 인상", "summary": "",
+            "published_ts": (FOMC_T + timedelta(minutes=3)).timestamp()}                      # [임의]
+    res = flash.evaluate([fomc("")], FOMC_T + timedelta(minutes=4), C, [], [fed_src(), news])
+    assert res["ok"] and res["text"].endswith("(12/10 04:00 발표 · 출처: 연준 성명, 연합뉴스)")
+    # 성명 접속 실패 → 나스닥 + 기사
+    assert flash.evaluate([fomc()], FOMC_T + timedelta(minutes=4), C, [], [news])["ok"]
+    # 성명·기사 다 없으면 시간 지나 실패
+    late = flash.evaluate([fomc()], FOMC_T + timedelta(minutes=7), C, [], [])
+    assert not late["ok"] and not late["pending"]
+
+
+def test_quiet_hours():
+    assert flash.quiet(FOMC_T + timedelta(minutes=2), C) and flash.quiet(datetime(2026, 12, 10, 0, 0, tzinfo=KST), C)
+    assert not flash.quiet(datetime(2026, 12, 10, 7, 0, tzinfo=KST), C) and not flash.quiet(T, C)
 
 
 def test_count_forms_and_value_in():
@@ -273,8 +311,43 @@ def test_fed_statement_as_second_source():
     page = "<p>The Committee decided to raise the target range for the federal funds rate to 4 to 4-1/4 percent.</p>"
     src = flash.official_sources([{"name": "미국 FOMC 금리 결정", "kst": k}],
                                  get_text=lambda url: feed if url == flash.FED_FEED else page)
-    assert src == [{"source": "연준 성명", "published_ts": k.timestamp(), "summary": "", "title": "FOMC 기준금리 4.00~4.25%"}]
+    assert len(src) == 1 and src[0]["title"] == "FOMC 기준금리 4.00~4.25%" and src[0]["values"] == {"": "4.25%"}
     fomc = {"name": "미국 FOMC 금리 결정", "kst": k, "flag": "🇺🇸",
             "rows": [{"consensus": "4.25%", "previous": "4.00%", "actual": "4.25%"}]}
     res = flash.evaluate([fomc], k + timedelta(minutes=2), C, [], src)
     assert res["ok"] and "연준 성명" in dict((g, w) for g, _, w in res["gates"])["G1"]
+
+
+def test_bot_fomc_night_silent_auto(fb):
+    """새벽 04:00 FOMC: 연준 성명이 잡히면 자동 발송, 무음(disable_notification). 발표치·시세 [임의]."""
+    b, fbot, ctx, mp = fb
+    mp.setattr(flash, "schedule", lambda now: [fomc()])
+    mp.setattr(flash, "articles_for", lambda g, s: [fed_src()])
+    run_at(b, fbot, ctx, FOMC_T + timedelta(minutes=2))
+    ch = [m for m in fbot.sent if m.chat_id == "@test_channel"]
+    assert len(ch) == 1 and ch[0].kw.get("disable_notification") is True
+    assert ch[0].text.startswith("🚨 FOMC 기준금리 4.25%") and "점도표" not in ch[0].text
+    rep = next(m for m in fbot.sent if m.chat_id == 111)
+    assert "새벽 무음" in rep.text and "G1: 2분" in rep.text and "[공식] 연준 성명: 2분 / 0분" in rep.text
+    ev = flash.load_state()["days"]["2026-12-10"]["events"][FOMC_T.isoformat()]
+    assert ev["silent"] is True and ev["checks"][0]["gates"]["G1"]
+
+
+def test_bot_fomc_night_fail_goes_to_morning_not_review(fb):
+    b, fbot, ctx, mp = fb
+    mp.setattr(flash, "schedule", lambda now: [fomc()])
+    mp.setattr(flash, "articles_for", lambda g, s: [])                    # 성명 접속 실패 + 기사 없음
+    for m in range(1, 8):
+        run_at(b, fbot, ctx, FOMC_T + timedelta(minutes=m))
+    assert not [m for m in fbot.sent if m.chat_id == "@test_channel"]
+    assert b.store.pending() == []                                           # 새벽엔 검수 요청 안 만듦
+    note = [m for m in fbot.sent if m.chat_id == 111]
+    assert len(note) == 1 and "07:45 아침 브리핑" in note[0].text and note[0].kw.get("disable_notification") is True
+    assert "G1: 통과 못 함" in note[0].text
+
+
+def test_sourcecheck_text():
+    rows = flash.source_check(get=lambda url: SimpleNamespace(
+        status_code=200, content=b"<rss>" if "federalreserve" in url else b"x"))
+    txt = flash.source_check_text(rows, T)
+    assert "✅ 연준 성명 (RSS)" in txt and "❌ BLS API" in txt and "ms" in txt

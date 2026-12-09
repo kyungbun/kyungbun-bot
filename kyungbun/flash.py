@@ -43,7 +43,9 @@ RATE_DECISIONS = {"미국 FOMC 금리 결정", "한국은행 기준금리 결정
 
 DEFAULTS = {
     "enabled": True,
-    "start_at": "2026-12-10T12:00:00+09:00",     # 12/10 04:00 FOMC 는 제외 (첫 실전: 12/10 22:30 미국 CPI)
+    "start_at": "2026-12-10T12:00:00+09:00",          # 2등급 시작
+    "start_at_tier1": "2026-12-10T03:50:00+09:00",    # 1등급 시작 (12/10 04:00 FOMC 부터, 12/9 저녁 요청)
+    "quiet_hours": [0, 7],                            # 00:00~07:00 자동 속보는 무음 발송
     "tier1": ["미국 FOMC 금리 결정", "미국 소비자물가지수(CPI)", "미국 근원 소비자물가지수(CPI)", "미국 비농업 고용",
               "미국 실업률", "한국은행 기준금리 결정"],
     "tier2": ["미국 신규 실업수당 청구건수", "미국 PCE 물가", "미국 근원 PCE 물가", "미국 GDP", "한국 소비자물가지수"],
@@ -206,6 +208,18 @@ def rows_of(item: dict, ff_rows: list[dict]) -> tuple[list[dict], bool]:
     return out, len(raw) < 2 or all(labels)
 
 
+def fill_from_official(item: dict, rows: list[dict], articles: list[dict]) -> None:
+    """나스닥 발표치가 아직 비었으면 공식 출처 값으로 채움 (그 행은 공식 출처 + 기사 1곳 이상이어야 G1 통과)."""
+    for a in articles:
+        if not a.get("official") or a.get("indicator") != item["name"]:
+            continue
+        for r in rows:
+            v = (a.get("values") or {}).get(r["label"])
+            if not r["actual"] and v:
+                r["actual"], r["filled_from"] = v, a["source"]
+                r["surprise"] = releases.surprise(v, r["consensus"])
+
+
 def corroborate(item: dict, rows: list[dict], articles: list[dict]) -> list[list[str]]:
     """행마다 같은 값을 쓴 기사 언론사들 (발표 뒤 발행, 지표 단어·기준 기간 포함)."""
     disp, _, rx = INDICATORS[item["name"]]
@@ -220,9 +234,11 @@ def corroborate(item: dict, rows: list[dict], articles: list[dict]) -> list[list
                 continue
             if per and per not in t:                                   # G3: 같은 기준 기간
                 continue
+            if a.get("official") and a.get("indicator") not in (None, item["name"]):
+                continue
             if r["actual"] and value_in(t, r["actual"], item["name"] in RATE_DECISIONS):
                 s = a.get("source") or t[:15]
-                if s not in srcs:
+                if s not in srcs and s != r.get("filled_from"):
                     srcs.append(s)
         out.append(srcs)
     return out
@@ -250,8 +266,11 @@ def render(group: list[dict], extra: list[str] | None = None) -> str:
             if r["actual"]:
                 lines.append(_row_text(name, r, it["name"] in RATE_DECISIONS))
     body = [f"🚨 {ln}" for ln in lines] + [f"• {x}" for x in extra or []]
-    srcs = sorted({s for g in group for ss in g.get("sources", []) for s in ss})
-    body.append(f"({k.month}/{k.day} {k:%H:%M} 발표 · 출처: 나스닥 경제지표 일정" + (f", {', '.join(srcs[:2])}" if srcs else "") + ")")
+    first = ["나스닥 경제지표 일정"] if any(r["actual"] and not r.get("filled_from") for g in group for r in g["rows"]) else []
+    first += sorted({r["filled_from"] for g in group for r in g["rows"] if r.get("filled_from")})
+    srcs = [s for s in dict.fromkeys(s for g in group for ss in g.get("sources", []) for s in ss) if s not in first]
+    srcs.sort(key=lambda s: (s not in OFFICIAL_NAMES, s))                # 공식 출처 먼저
+    body.append(f"({k.month}/{k.day} {k:%H:%M} 발표 · 출처: {', '.join(first + srcs[:2])})")
     return "\n".join(body)
 
 
@@ -263,16 +282,18 @@ def gates(group: list[dict], text: str, c: dict, now: datetime) -> tuple[list[tu
     for g in group:
         disp = INDICATORS[g["item"]["name"]][0]
         for r, ss in zip(g["rows"], g["sources"]):
+            lab = f" {r['label']}" if r["label"] else ""
             if not r["actual"]:
-                miss.append(f"{disp}{' ' + r['label'] if r['label'] else ''} 나스닥 발표치 없음")
+                miss.append(f"{disp}{lab} 나스닥·공식 출처 발표치 없음")
             elif len(ss) < 1:
-                miss.append(f"{disp}{' ' + r['label'] if r['label'] else ''} {r['actual']}: 같은 값 기사 없음 (나스닥 1곳뿐)")
+                first = r.get("filled_from") or "나스닥"
+                miss.append(f"{disp}{lab} {r['actual']}: 두 번째 출처(공식·기사) 없음 ({first} 1곳뿐)")
     if miss:
         k = group[0]["item"]["kst"]
         pending = now < k + timedelta(minutes=c["wait_minutes"])
         res.append(("G1", False, "; ".join(miss)))
     else:
-        res.append(("G1", True, "; ".join(f"{INDICATORS[g['item']['name']][0]}{' ' + r['label'] if r['label'] else ''} {r['actual']}: 나스닥 + {', '.join(ss)}"
+        res.append(("G1", True, "; ".join(f"{INDICATORS[g['item']['name']][0]}{' ' + r['label'] if r['label'] else ''} {r['actual']}: {r.get('filled_from') or '나스닥'} + {', '.join(ss)}"
                                           for g in group for r, ss in zip(g["rows"], g["sources"]))))
     # G2
     bad, notes = [], []
@@ -303,6 +324,37 @@ def gates(group: list[dict], text: str, c: dict, now: datetime) -> tuple[list[tu
     return res, pending
 
 
+def log_check(ev: dict, k: datetime, now: datetime, res: dict, articles: list[dict]) -> None:
+    """06:40 보고용 기록: 확인할 때마다 게이트 결과(발표 뒤 몇 분), 출처가 처음 잡힌 시각."""
+    mins = round((now - k).total_seconds() / 60, 1)
+    ev.setdefault("checks", []).append({"min": mins, "gates": {g: ok for g, ok, _ in res["gates"]},
+                                        "why": {g: w for g, ok, w in res["gates"] if not ok}})
+    seen = ev.setdefault("seen", {})
+    for a in articles:
+        src = a.get("source") or "?"
+        if src not in seen and (a.get("published_ts") or 0) >= k.timestamp() - 60:
+            seen[src] = {"seen_min": mins, "published_min": round(((a.get("published_ts") or 0) - k.timestamp()) / 60, 1),
+                         "official": bool(a.get("official")), "title": (a.get("title") or "")[:60]}
+
+
+def timeline_text(ev: dict, k: datetime) -> str:
+    """게이트별 처음 통과(발표 뒤 분)와 출처가 잡힌 시각."""
+    checks = ev.get("checks") or []
+    lines = ["⏱ 게이트 통과 시각 (발표 뒤):"]
+    for g in ("G1", "G2", "G3", "G4", "G5"):
+        first = next((c["min"] for c in checks if c["gates"].get(g)), None)
+        lines.append(f"  {g}: " + (f"{first:g}분" if first is not None else
+                                   f"통과 못 함 (마지막 확인 {checks[-1]['min']:g}분)" if checks else "확인 없음"))
+    seen = ev.get("seen") or {}
+    if seen:
+        lines.append("⏱ 출처가 잡힌 시각 (발표 뒤, 잡힘/기사 발행):")
+        for src, v in sorted(seen.items(), key=lambda x: x[1]["seen_min"]):
+            lines.append(f"  {'[공식] ' if v['official'] else ''}{src}: {v['seen_min']:g}분 / {v['published_min']:g}분")
+    else:
+        lines.append("⏱ 발표 뒤 잡힌 공식 출처·기사 없음")
+    return "\n".join(lines)
+
+
 def gate_report(title: str, res: list[tuple[str, bool, str]]) -> str:
     return title + "\n" + "\n".join(f"{'✅' if ok else '🚫'} {g}: {why}" for g, ok, why in res)
 
@@ -313,6 +365,7 @@ def evaluate(items: list[dict], now: datetime, c: dict, ff_rows: list[dict], art
     group = []
     for it in items:
         rows, labels_ok = rows_of(it, ff_rows)
+        fill_from_official(it, rows, articles)
         group.append({"item": it, "rows": rows, "labels_ok": labels_ok, "sources": corroborate(it, rows, articles)})
     if group:
         group[0]["extra_nums"] = list(extra or [])
@@ -380,13 +433,27 @@ def schedule(now: datetime, get=None) -> list[dict]:
     return out
 
 
+def start_of(c: dict, t: int) -> datetime:
+    return datetime.fromisoformat(c.get("start_at_tier1") or c["start_at"]) if t == 1 else datetime.fromisoformat(c["start_at"])
+
+
+def first_start(c: dict) -> datetime:
+    return min(start_of(c, 1), start_of(c, 2))
+
+
+def quiet(now: datetime, c: dict) -> bool:
+    """00:00~07:00: 채널 자동 속보를 무음(disable_notification)으로, 실패하면 검수 요청 대신 아침 브리핑으로."""
+    a, b = c.get("quiet_hours") or [0, 7]
+    return a <= now.hour < b
+
+
 def due_groups(items: list[dict], now: datetime, c: dict, st: dict) -> list[list[dict]]:
     """지금 처리할 발표 묶음 (같은 시각끼리). 시작 시각 이전·등급 밖·이미 처리한 것 제외."""
-    start = datetime.fromisoformat(c["start_at"])
     groups: dict[datetime, list] = {}
     for it in items:
         k = it["kst"]
-        if not tier(it["name"], c) or k < start:
+        t = tier(it["name"], c)
+        if not t or k < start_of(c, t):
             continue
         if not (k + timedelta(minutes=c["first_check_minutes"]) <= now <= k + timedelta(minutes=c["reaction_minutes"] + 10)):
             continue
@@ -425,6 +492,8 @@ def articles_for(items: list[dict], settings, search=None, max_age_hours: float 
 
 
 FED_FEED = "https://www.federalreserve.gov/feeds/press_monetary.xml"
+FED_PAGE = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{d:%Y%m%d}a.htm"
+OFFICIAL_NAMES = {"연준 성명", "BLS", "미국 노동부", "한국은행"}
 FED_RANGE = re.compile(r"target range for the federal funds rate (?:at|to) (\d+(?:-\d/\d)?|\d/\d) to (\d+(?:-\d/\d)?|\d/\d) percent")
 
 
@@ -452,6 +521,15 @@ def official_sources(items: list[dict], get_text=None) -> list[dict]:
     for it in items:
         if it["name"] != "미국 FOMC 금리 결정":
             continue
+        # 1) 성명 주소는 날짜로 정해져 있음 (미국 동부 결정일): RSS 갱신을 기다리지 않고 바로
+        try:
+            page = get_text(FED_PAGE.format(d=it["kst"].astimezone(econcal.ET).date()))
+            rng = fed_statement_range(re.sub(r"<[^>]+>", " ", page or ""))
+        except Exception:  # noqa: BLE001
+            rng = None
+        if rng:
+            out.append(_fed_source(it, rng, it["kst"].timestamp()))
+            continue
         try:
             feed = get_text(FED_FEED)
         except Exception:  # noqa: BLE001
@@ -471,10 +549,15 @@ def official_sources(items: list[dict], get_text=None) -> list[dict]:
             except Exception:  # noqa: BLE001
                 rng = None
             if rng:
-                out.append({"source": "연준 성명", "published_ts": ts, "summary": "",
-                            "title": f"FOMC 기준금리 {rng[0]:.2f}~{rng[1]:.2f}%"})
+                out.append(_fed_source(it, rng, ts))
             break
     return out
+
+
+def _fed_source(it: dict, rng: tuple[float, float], ts: float) -> dict:
+    import time as _t
+    return {"source": "연준 성명", "official": True, "indicator": it["name"], "published_ts": ts, "seen_ts": _t.time(),
+            "summary": "", "title": f"FOMC 기준금리 {rng[0]:.2f}~{rng[1]:.2f}%", "values": {"": f"{rng[1]:.2f}%"}}
 
 
 def correction(sent_group: list[dict], fresh: list[dict], ff_rows: list[dict]) -> str:
@@ -514,19 +597,76 @@ def replay(settings, when: str, get=None, ff_fetch=None, search=None, bars_of=No
     check_at = k + timedelta(minutes=c["wait_minutes"])
     age = max(2.0, (datetime.now(k.tzinfo) - k).total_seconds() / 3600 + 1)
     arts = [a for a in articles_for(group, settings, search, age) if (a.get("published_ts") or 0) <= check_at.timestamp()]
-    extra = []
-    if any(i["name"] == "미국 FOMC 금리 결정" for i in group):
-        texts = releases.news_texts(["FOMC 점도표", "점도표 내년 말 금리"], settings, search)
-        dots, _src = releases.dots_from_news(texts)
-        extra = [dots] if dots else []
-    res = evaluate(group, check_at, c, ff_rows, arts, extra)
+    res = evaluate(group, check_at, c, ff_rows, arts)
+    ev: dict = {}
+    for m in range(c["first_check_minutes"], c["wait_minutes"] + 1):            # 분마다 그때까지 나온 출처로 다시 판정
+        t = k + timedelta(minutes=m)
+        part = [a for a in arts if (a.get("published_ts") or 0) <= t.timestamp()]
+        r = evaluate(group, t, c, ff_rows, part)
+        log_check(ev, k, t, r, part)
+        if r["ok"]:
+            res = r
+            break
     tiers = ", ".join(f"{INDICATORS[i['name']][0]} {tier(i['name'], c) or '대상 아님'}등급" for i in group)
     out = [f"[지표 속보 재현] {k:%m/%d %H:%M} 발표 · {tiers}",
            f"(발표치: 지금 나스닥 값 / 기사: 발표 뒤 {c['wait_minutes']}분 안에 나온 {len(arts)}건만 / 발송 안 함)", "",
            "① " + ("자동 발송" if res["ok"] else "검수 요청으로 전환"), res["text"] or "(발표치 없음 → 속보 안 만듦)", "",
-           gate_report("검증 게이트", res["gates"])]
+           gate_report("검증 게이트", res["gates"]), timeline_text(ev, k),
+           f"무음 발송 대상: {'예 (00:00~07:00)' if quiet(k + timedelta(minutes=1), c) else '아니오'}"]
     if any(tier(i["name"], c) == 1 for i in group):
         at = k + timedelta(minutes=c["reaction_minutes"])
         text, missing = reaction_text(group, at, bars_of or (lambda s: yahoo._bars(s, "5d")))
         out += ["", "② " + (text or "시장 반응 값 없음") + (f"\n(못 구한 항목: {', '.join(missing)})" if missing else "")]
     return "\n".join(out)
+
+
+# ---------- /sourcecheck ----------
+SOURCES = [
+    ("연준 성명 (RSS)", "FOMC", "https://www.federalreserve.gov/feeds/press_monetary.xml", lambda b: b"<rss" in b[:500]),
+    ("BLS API (CPI·고용)", "CPI·고용", "https://api.bls.gov/publicAPI/v1/timeseries/data/LNS14000000",
+     lambda b: b"REQUEST_SUCCEEDED" in b),
+    ("미국 노동부 DOL (실업수당 청구)", "실업수당", "https://www.dol.gov/ui/data.pdf", lambda b: b[:5] == b"%PDF-"),
+    ("한국은행 (보도자료)", "한국은행 금리", "https://www.bok.or.kr/portal/bbs/B0000245/list.do?menuNo=200761",
+     lambda b: "한국은행".encode() in b),
+    ("나스닥 경제지표 일정", "전체(1번째 출처)", "https://api.nasdaq.com/api/calendar/economicevents", lambda b: b"data" in b[:200]),
+]
+
+
+def _default_get(url):
+    import requests
+    return requests.get(url, headers={"User-Agent": "Mozilla/5.0 (kyungbun-bot sourcecheck)", "Accept": "*/*"}, timeout=15)
+
+
+def source_check(get=None) -> list[dict]:
+    """출처마다 응답 여부·HTTP 코드·응답 시간(ms)·내용 확인."""
+    import time as _t
+    import requests
+    get = get or _default_get
+    out = []
+    for name, use, url, looks_ok in SOURCES:
+        t0 = _t.monotonic()
+        try:
+            if "api.nasdaq.com" in url and get is _default_get:      # 나스닥은 브라우저 헤더·날짜가 있어야 응답
+                r = requests.get(url, params={"date": date.today().isoformat()},
+                                 headers={**econcal.HEADERS, "Connection": "close"}, timeout=15)
+            else:
+                r = get(url)
+            ms = int((_t.monotonic() - t0) * 1000)
+            body = r.content or b""
+            ok = r.status_code == 200 and looks_ok(body)
+            out.append({"name": name, "use": use, "ok": ok, "status": r.status_code, "ms": ms,
+                        "note": "" if ok else ("내용이 예상과 다름" if r.status_code == 200 else "")})
+        except Exception as e:  # noqa: BLE001
+            ms = int((_t.monotonic() - t0) * 1000)
+            out.append({"name": name, "use": use, "ok": False, "status": None, "ms": ms, "note": type(e).__name__})
+    return out
+
+
+def source_check_text(rows: list[dict], now: datetime) -> str:
+    lines = [f"🔌 지표 속보 출처 점검 ({now:%m/%d %H:%M})"]
+    for r in rows:
+        st = f"HTTP {r['status']}" if r["status"] is not None else "응답 없음"
+        lines.append(f"{'✅' if r['ok'] else '❌'} {r['name']} [{r['use']}] - {st}, {r['ms']:,}ms"
+                     + (f" ({r['note']})" if r["note"] else ""))
+    lines.append("❌ 인 공식 출처는 쓰지 않고 기사로 두 번째 출처를 확인합니다 (그래도 없으면 자동 발송 안 함).")
+    return "\n".join(lines)
