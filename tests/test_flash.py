@@ -362,6 +362,11 @@ def _bls(series: dict) -> dict:
         for sid, vals in series.items()]}}
 
 
+@pytest.fixture(autouse=True)
+def _bls_usage_tmp(tmp_path, monkeypatch):
+    monkeypatch.setattr(flash, "BLS_USAGE_FILE", tmp_path / "bls_usage.json")
+
+
 def test_bls_cpi_values_and_freshness():
     resp = _bls({"CUUR0000SA0": {("2025", 11): 300.0, ("2026", 10): 310.5, ("2026", 11): 311.4},
                  "CUSR0000SA0": {("2026", 10): 312.0, ("2026", 11): 312.0}})
@@ -396,3 +401,27 @@ def test_dol_and_bok_parsers():
     assert flash.dol_claims(txt) == ("December 6", 190000)
     assert flash.bok_rate("한국은행 금융통화위원회는 다음 통화정책방향 결정시까지 한국은행 기준금리를 현 수준(2.50%)에서 유지하여") == "2.50%"
     assert flash.bok_rate("한국은행 기준금리를 2.50%에서 2.25%로 하향 조정하여") == "2.25%"
+
+
+def test_bls_one_request_per_check_and_budget(monkeypatch):
+    """CPI+근원 CPI 를 한 번에 요청, 하루 한도(키 없음 25회) 직전엔 요청하지 않음. 응답 값 [임의]."""
+    calls = []
+    resp = _bls({"CUUR0000SA0": {("2025", 11): 300.0, ("2026", 11): 311.4}, "CUSR0000SA0": {("2026", 10): 312.0, ("2026", 11): 312.0},
+                 "CUUR0000SA0L1E": {("2025", 11): 300.0, ("2026", 11): 309.0},
+                 "CUSR0000SA0L1E": {("2026", 10): 300.0, ("2026", 11): 300.6}})
+
+    def post(url, body):
+        calls.append((url, body))
+        return resp
+    src = flash.official_sources(items()[:2], post_json=post, get_text=lambda u: "", get_bytes=lambda u: b"")
+    assert len(calls) == 1 and len(calls[0][1]["seriesid"]) == 4 and "registrationkey" not in calls[0][1]
+    assert {s["indicator"] for s in src} == {"미국 소비자물가지수(CPI)", "미국 근원 소비자물가지수(CPI)"}
+    assert flash.bls_usage()["count"] == 1
+    flash.official_sources(items()[:2], post_json=post, get_text=lambda u: "", bls_key="k")
+    assert calls[-1][0] == flash.BLS_URL_V2 and calls[-1][1]["registrationkey"] == "k"
+    u = flash.bls_usage()
+    u["count"] = 22
+    flash.BLS_USAGE_FILE.write_text(json.dumps(u))
+    assert flash.official_sources(items()[:2], post_json=post, get_text=lambda u: "") == [] and len(calls) == 2
+    txt = flash.source_check_text([], T)
+    assert "BLS 오늘" in txt and "요청 22회 / 한도 25회" in txt and txt.splitlines()[-1].startswith("참고: ❌로 표시된")

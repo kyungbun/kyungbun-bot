@@ -4,7 +4,7 @@ from kyungbun import setkey
 def test_setkey_replaces_and_appends(tmp_path):
     env = tmp_path / ".env"
     env.write_text("# 주석\nTELEGRAM_BOT_TOKEN=old:token\nCHANNEL_KR=@kyungbun_kr\nDART_API_KEY=\n", encoding="utf-8")
-    answers = iter(["new:token$&\\1", "", " 'naver-id' ", "naver-secret", ""])
+    answers = iter(["new:token$&\\1", "", " 'naver-id' ", "naver-secret", "", ""])
     out = []
     got = setkey.main(env, ask=lambda prompt: next(answers), say=out.append)
     text = env.read_text(encoding="utf-8")

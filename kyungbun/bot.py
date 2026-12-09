@@ -907,8 +907,8 @@ class BriefingBot:
         if not self._is_admin(update):
             return
         await update.message.reply_text("🔌 출처 점검 중이다옹… (최대 1분)")
-        rows = await asyncio.to_thread(flash.source_check)
-        await update.message.reply_text(flash.source_check_text(rows, self._now()))
+        rows = await asyncio.to_thread(flash.source_check, None, self.s.bls_api_key)
+        await update.message.reply_text(flash.source_check_text(rows, self._now(), bool(self.s.bls_api_key)))
 
     async def cmd_flashlog(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not self._is_admin(update):

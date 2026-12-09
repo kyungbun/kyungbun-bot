@@ -486,7 +486,8 @@ def articles_for(items: list[dict], settings, search=None, max_age_hours: float 
     """발표 직후 기사: 구글 뉴스(제목) + 네이버(요약, 키 있을 때)."""
     from .sources import experts, news
     qs = [q for it in items for q in INDICATORS[it["name"]][1]]
-    out = official_sources([it for it in items if it.get("kst")]) if search is None else []
+    out = official_sources([it for it in items if it.get("kst")], bls_key=getattr(settings, "bls_api_key", "")) \
+        if search is None else []
     for q in dict.fromkeys(qs):
         try:
             for r in (search or news.search)(q, max_age_hours):
@@ -527,7 +528,7 @@ def fed_statement_range(text: str) -> tuple[float, float] | None:
     return (_frac(m.group(1)), _frac(m.group(2))) if m else None
 
 
-def official_sources(items: list[dict], get_text=None, post_json=None, get_bytes=None) -> list[dict]:
+def official_sources(items: list[dict], get_text=None, post_json=None, get_bytes=None, bls_key: str = "") -> list[dict]:
     """공식 발표 기관 값 (기사와 같은 꼴 + values): FOMC → 연준 성명, CPI·고용 → BLS, 실업수당 → 미국 노동부(DOL),
     한국은행 금리 → 한국은행 보도자료. 접속·해석이 안 되면 빠짐 (그때는 기사로 두 번째 출처 확인)."""
     import requests
@@ -537,10 +538,17 @@ def official_sources(items: list[dict], get_text=None, post_json=None, get_bytes
     get_bytes = get_bytes or (lambda url: requests.get(url, headers=ua, timeout=20).content)
     post_json = post_json or (lambda url, body: requests.post(url, json=body, headers=ua, timeout=20).json())
     out = []
+    bls_items = [it for it in items if it["name"] in BLS_SERIES]
+    bls_res = None
+    if bls_items:
+        try:
+            bls_res = bls_fetch(bls_items, post_json, bls_key)
+        except Exception:  # noqa: BLE001
+            bls_res = None
     for it in items:
         try:
             if it["name"] in BLS_SERIES:
-                src = bls_source(it, post_json)
+                src = bls_source(it, res=bls_res) if bls_res else None
                 out += [src] if src else []
             elif it["name"] == "미국 신규 실업수당 청구건수":
                 src = dol_source(it, get_bytes)
@@ -616,12 +624,59 @@ def _bls_calc(data: list[dict], how: str, period: tuple[int, int]) -> str | None
     return None
 
 
-def bls_source(it: dict, post_json) -> dict | None:
+BLS_URL_V2 = "https://api.bls.gov/publicAPI/v2/timeseries/data/"
+BLS_LIMIT = {False: 25, True: 500}      # 하루 요청 한도: 키 없음(v1) 25회, 무료 등록 키(v2) 500회 (BLS API FAQ)
+BLS_RESERVE = 3                         # 한도 직전 이만큼은 남겨 둠 (/sourcecheck 등)
+BLS_USAGE_FILE = DATA_DIR / "bls_usage.json"
+
+
+def _bls_day() -> str:
+    return datetime.now(econcal.ET).date().isoformat()        # 하루 기준: 미국 동부 날짜 (BLS 서버 기준 추정)
+
+
+def bls_usage() -> dict:
+    try:
+        u = json.loads(BLS_USAGE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        u = {}
+    return u if u.get("date") == _bls_day() else {"date": _bls_day(), "count": 0, "limited": False}
+
+
+def bls_count(limited: bool = False) -> dict:
+    u = bls_usage()
+    u["count"] += 1
+    u["limited"] = u.get("limited") or limited
+    BLS_USAGE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    BLS_USAGE_FILE.write_text(json.dumps(u), encoding="utf-8")
+    return u
+
+
+def bls_fetch(items: list[dict], post_json, key: str = "") -> dict | None:
+    """묶음 안 BLS 지표를 한 번의 요청으로 (CPI+근원 CPI = 1회). 한도 직전이면 요청하지 않음 → 기사 기준."""
+    u = bls_usage()
+    if u.get("limited") or u["count"] >= BLS_LIMIT[bool(key)] - BLS_RESERVE:
+        return None
+    series, years = set(), set()
+    for it in items:
+        k = it["kst"].astimezone(econcal.ET)
+        y = k.year if k.month > 1 else k.year - 1
+        years |= {y - 1, y}
+        series |= {s for s, _ in BLS_SERIES[it["name"]].values()}
+    body = {"seriesid": sorted(series), "startyear": str(min(years)), "endyear": str(max(years))}
+    if key:
+        body["registrationkey"] = key
+    res = post_json(BLS_URL_V2 if key else BLS_URL, body)
+    msg = " ".join(map(str, (res or {}).get("message") or []))
+    bls_count(limited="threshold" in msg.lower())
+    return res
+
+
+def bls_source(it: dict, post_json=None, res: dict | None = None) -> dict | None:
     k = it["kst"].astimezone(econcal.ET)
     period = (k.year, k.month - 1) if k.month > 1 else (k.year - 1, 12)
     spec = BLS_SERIES[it["name"]]
-    body = {"seriesid": sorted({s for s, _ in spec.values()}), "startyear": str(period[0] - 1), "endyear": str(period[0])}
-    res = post_json(BLS_URL, body)
+    if res is None:
+        res = bls_fetch([it], post_json)
     if (res or {}).get("status") != "REQUEST_SUCCEEDED":
         return None
     by = {s["seriesID"]: s.get("data") or [] for s in res.get("Results", {}).get("series", [])}
@@ -777,7 +832,7 @@ def _default_get(url):
     return requests.get(url, headers={"User-Agent": "Mozilla/5.0 (kyungbun-bot sourcecheck)", "Accept": "*/*"}, timeout=15)
 
 
-def source_check(get=None) -> list[dict]:
+def source_check(get=None, bls_key: str = "") -> list[dict]:
     """출처마다 응답 여부·HTTP 코드·응답 시간(ms)·내용 확인."""
     import time as _t
     import requests
@@ -789,8 +844,14 @@ def source_check(get=None) -> list[dict]:
             if "api.nasdaq.com" in url and get is _default_get:      # 나스닥은 브라우저 헤더·날짜가 있어야 응답
                 r = requests.get(url, params={"date": date.today().isoformat()},
                                  headers={**econcal.HEADERS, "Connection": "close"}, timeout=15)
+            elif "api.bls.gov" in url and get is _default_get and bls_key:     # 등록 키가 있으면 v2 로 점검
+                r = requests.post(BLS_URL_V2, json={"seriesid": ["LNS14000000"], "registrationkey": bls_key},
+                                  headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+                bls_count(limited=b"threshold" in (r.content or b"").lower())
             else:
                 r = get(url)
+                if "api.bls.gov" in url and get is _default_get:
+                    bls_count(limited=b"threshold" in (r.content or b"").lower())
             ms = int((_t.monotonic() - t0) * 1000)
             body = r.content or b""
             ok = r.status_code == 200 and looks_ok(body)
@@ -802,13 +863,18 @@ def source_check(get=None) -> list[dict]:
     return out
 
 
-def source_check_text(rows: list[dict], now: datetime) -> str:
+def source_check_text(rows: list[dict], now: datetime, bls_key: bool = False) -> str:
     lines = [f"🔌 지표 속보 출처 점검 ({now:%m/%d %H:%M})"]
+    u, lim = bls_usage(), BLS_LIMIT[bool(bls_key)]
     for r in rows:
         st = f"HTTP {r['status']}" if r["status"] is not None else "응답 없음"
         lines.append(f"{'✅' if r['ok'] else '❌'} {r['name']} [{r['use']}] - {st}, {r['ms']:,}ms"
                      + (f" ({r['note']})" if r["note"] else ""))
-    lines.append("❌ 인 공식 출처는 쓰지 않고 기사로 두 번째 출처를 확인합니다 (그래도 없으면 자동 발송 안 함).")
+    lines.append(f"📊 BLS 오늘({u['date']} 미국 동부 기준) 요청 {u['count']}회 / 한도 {lim}회 "
+                 f"({'등록 키' if bls_key else '키 없음'}) · 남은 횟수 약 {max(lim - u['count'], 0)}회"
+                 + (" · ⚠️ BLS가 한도 초과로 응답함" if u.get("limited") else "")
+                 + " (BLS가 남은 횟수를 알려주지 않아 봇이 센 값)")
+    lines.append("참고: ❌로 표시된 출처는 쓰지 않고 기사로 확인합니다 (그래도 없으면 자동 발송 안 함).")
     return "\n".join(lines)
 
 

@@ -50,6 +50,7 @@ class Settings:
     dart_api_key: str = ""
     naver_client_id: str = ""
     naver_client_secret: str = ""
+    bls_api_key: str = ""     # BLS 무료 등록 키 (없으면 하루 25회, 있으면 500회)
     raw: dict = field(default_factory=dict)
 
 
@@ -85,5 +86,6 @@ def load_settings(config_path: Path | None = None) -> Settings:
         dart_api_key=os.getenv("DART_API_KEY", "").strip(),
         naver_client_id=os.getenv("NAVER_CLIENT_ID", "").strip(),
         naver_client_secret=os.getenv("NAVER_CLIENT_SECRET", "").strip(),
+        bls_api_key=os.getenv("BLS_API_KEY", "").strip(),
         raw=cfg,
     )

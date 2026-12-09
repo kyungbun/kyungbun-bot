@@ -17,6 +17,7 @@ KEYS = [
     ("NAVER_CLIENT_ID", "네이버 API HUB Client ID"),
     ("NAVER_CLIENT_SECRET", "네이버 API HUB Client Secret"),
     ("DART_API_KEY", "DART 공시 키"),
+    ("BLS_API_KEY", "BLS(미국 노동통계국) API 등록 키"),
 ]
 
 
