@@ -106,7 +106,7 @@ def test_fomc_line_and_dots():
     # 예상 4.25%·이전 4.00% [실제: 나스닥 12/9 FOMC], 발표 [임의]
     it = _item(releases.FOMC, datetime(2026, 12, 10, 4, 0, tzinfo=KST),
                [{"actual": "4.25%", "consensus": "4.25%", "previous": "4.00%"}])
-    assert releases.lines_for(it, [])[0] == ["FOMC 기준금리 4.25% · 예상 4.25% · 이전 4.00% → 인상, 예상 부합"]
+    assert releases.lines_for(it, [])[0] == ["FOMC 기준금리 4.00~4.25%(상단 기준 0.25%p 인상) · 예상 4.00~4.25% · 이전 3.75~4.00% → 예상 부합"]
     texts = [("연합뉴스", "연준 점도표 내년 말 금리 중간값 3.75%로 제시"), ("뉴스1", "점도표상 내년 말 기준금리 3.75%")]   # [임의]
     assert releases.dots_from_news(texts) == ("점도표 내년 말 중간값 3.75%", "점도표: 기사 2곳 일치 (뉴스1, 연합뉴스)")
 
@@ -118,7 +118,7 @@ def test_reaction_facts_and_missing_before():
     bars = {"^TNX": [(t0, 4.10), (t1, 4.132)], "NQ=F": [(t0, 26500.0), (t1, 26579.5)],
             "KRW=X": [(t1, 1320.0)]}                      # [임의] 원/달러는 발표 직전 값 없음 → 생략
     r = releases.reaction(rel, now, lambda s: bars[s])
-    assert r == "시장 반응(발표 직전 → 07:45): 미국 10년물 +3.2bp · 나스닥100 선물 +0.30%"
+    assert r == "시장 반응(발표 직전 → 07:45): 나스닥100 선물 +0.30% · 미국 10년물 +3.2bp"
     assert releases.reaction(rel, rel, lambda s: bars[s]) == ""
 
 
@@ -168,3 +168,40 @@ def test_partial_fill_shows_confirmed_only():
     rels, warns = run_at(datetime(2026, 12, 9, 10, 0, tzinfo=KST), [gdp], texts=texts)
     assert rels[0]["lines"] == ["한국 3분기 GDP 잠정: 전기비 1.1%(예상 1.0%) → 예상 상회"]
     assert any("일부 수집 실패" in w for w in warns)
+
+
+def test_fomc_reaction_keeps_last_value_after_close():
+    # 12/10 04:00 FOMC: 10년물은 04:55, 나스닥100 선물은 06:59 가 마지막 봉, 07:40 작성 [실제: 야후 5분봉 12/10 07:5x 조회 시각 구조]
+    # 값: 10년물 4.973→4.937, 달러인덱스 104.730→104.576 [실제: 야후], 선물·원/달러 [임의]
+    rel = datetime(2026, 12, 10, 4, 0, tzinfo=KST)
+    now = datetime(2026, 12, 10, 7, 40, tzinfo=KST)
+    at = lambda h, m: datetime(2026, 12, 10, h, m, tzinfo=KST).timestamp()
+    bars = {"NQ=F": [(at(3, 55), 26800.0), (at(6, 59), 26934.0)], "^TNX": [(at(3, 55), 4.973), (at(4, 55), 4.937)],
+            "DX-Y.NYB": [(at(3, 55), 104.730), (at(7, 35), 104.576)], "KRW=X": [(at(3, 55), 1320.0), (at(7, 35), 1324.1)]}
+    r = releases.reaction(rel, now, lambda s: bars[s])
+    assert r == ("시장 반응(발표 직전 → 07:40): 나스닥100 선물 +0.50%(06:59까지) · 미국 10년물 -3.6bp(04:55까지) · "
+                 "달러인덱스 -0.15% · 원/달러 +4.10원")
+
+
+def test_dots_count_from_real_titles():
+    # [실제: 구글 뉴스 12/10 07:5x 'FOMC 점도표' 검색 제목]
+    texts = [("SBS Biz", "[증시전략] 점도표상 내년에 추가 두 차례 인상…고금리 이어지나?"),
+             ("블루밍비트", "연준 점도표, 내년 두 차례 인상 시사…18명 중 17명 추가 긴축 전망"),
+             ("뉴스1", "워시, 연준 '점도표' 개편 예고…14년 만에 폐지 가능성")]
+    assert releases.dots_from_news(texts) == ("점도표: 내년 2차례 인상 시사", "점도표: 기사 2곳 일치 (SBS Biz, 블루밍비트)")
+    assert releases.dots_from_news(texts[1:]) == ("", "")                     # 1곳뿐이면 안 씀
+
+
+def test_calendar_cpi_labels_fixed_order():
+    # 예상·이전 [실제: 나스닥·ForexFactory 12/9 조회], 나스닥 행 순서가 바뀌어도 전년비 먼저
+    ff = [{"country": "USD", "title": "CPI m/m", "forecast": "-0.1%", "previous": "0.4%"},
+          {"country": "USD", "title": "CPI y/y", "forecast": "3.7%", "previous": "3.7%"}]
+    for rows in ([{"consensus": "-0.1%", "previous": "0.4%"}, {"consensus": "3.7%", "previous": "3.7%"}],
+                 [{"consensus": "3.7%", "previous": "3.7%"}, {"consensus": "-0.1%", "previous": "0.4%"}]):
+        it = {"name": "미국 소비자물가지수(CPI)", "flag": "🇺🇸", "kst": datetime(2026, 12, 10, 22, 30, tzinfo=KST), "rows": rows,
+              "text": "x"}
+        releases.label_calendar([it], ff)
+        assert it["text"] == "22:30 🇺🇸 미국 소비자물가지수(CPI) (전년비 예상 3.7%·이전 3.7%, 전월비 예상 -0.1%·이전 0.4%)"
+    it = {"name": "미국 소비자물가지수(CPI)", "flag": "🇺🇸", "kst": None, "rows": rows, "text": "그대로"}
+    releases.label_calendar([it], [])                                         # 기준 모르면 그대로
+    assert it["text"] == "그대로"

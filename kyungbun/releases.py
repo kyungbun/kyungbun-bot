@@ -32,7 +32,10 @@ FOMC = "미국 FOMC 금리 결정"
 FF_CUR = {"🇺🇸": "USD", "🇨🇳": "CNY", "🇰🇷": "KRW"}
 FF_BASE = {"미국 CPI": r"^CPI ", "미국 근원 CPI": r"^Core CPI ", "한국 GDP": r"GDP", "중국 CPI": r"^CPI "}
 SUFFIX = {"y/y": "전년비", "q/y": "전년비", "m/m": "전월비", "q/q": "전기비"}
-REACTION = (("^TNX", "미국 10년물", "bp"), ("NQ=F", "나스닥100 선물", "%"), ("KRW=X", "원/달러", "원"))
+# 1등급(FOMC·CPI 등) 반응: 나스닥100 선물·미국 10년물·달러인덱스·원/달러 (12/10: 아침엔 원/달러만 나왔음)
+REACTION = (("NQ=F", "나스닥100 선물", "%"), ("^TNX", "미국 10년물", "bp"), ("DX-Y.NYB", "달러인덱스", "%"),
+            ("KRW=X", "원/달러", "원"))
+STALE_MIN = 30                # 마지막 봉이 이보다 오래됐으면(장 마감·일일 휴장) '(HH:MM까지)'를 붙여 마지막 값 사용
 MIN_REACTION_MIN = 5          # 발표 뒤 5분이 안 됐으면 반응 줄 없음
 
 
@@ -120,13 +123,27 @@ def _labels(item: dict, disp: str, ff_rows: list[dict]) -> list[str]:
     return out if len(set(out)) == len(out) else [""] * len(rows)
 
 
+FED_WIDTH = 0.25              # 연준 목표 범위 폭 (상단 - 0.25 = 하단)
+
+
+def fed_range(v: str) -> str:
+    """'4.25%'(상단) → '4.00~4.25%'. 이미 범위면 그대로."""
+    if re.search(r"\d\s?[~∼]\s?\d", v or ""):
+        return v
+    u = num(v)
+    return f"{u - FED_WIDTH:.2f}~{u:.2f}%" if u is not None else (v or "")
+
+
 def _fomc_line(r: dict) -> str:
+    """'FOMC 기준금리 4.00~4.25%(상단 기준 0.25%p 인상) · 예상 4.00~4.25% · 이전 3.75~4.00% → 예상 부합' (12/10 요청)."""
     a, c, p = r.get("actual"), r.get("consensus"), r.get("previous")
     move = ""
     if num(a) is not None and num(p) is not None:
-        move = "동결" if num(a) == num(p) else "인상" if num(a) > num(p) else "인하"
-    tail = ", ".join(x for x in (move, surprise(a, c)) if x)
-    return f"FOMC 기준금리 {a}" + (f" · 예상 {c}" if c else "") + (f" · 이전 {p}" if p else "") + (f" → {tail}" if tail else "")
+        d = num(a) - num(p)
+        move = "동결" if abs(d) < 1e-9 else f"상단 기준 {abs(d):.2f}%p {'인상' if d > 0 else '인하'}"
+    sp = surprise(a, c)
+    return (f"FOMC 기준금리 {fed_range(a)}" + (f"({move})" if move else "") + (f" · 예상 {fed_range(c)}" if c else "")
+            + (f" · 이전 {fed_range(p)}" if p else "") + (f" → {sp}" if sp else ""))
 
 
 def lines_for(item: dict, ff_rows: list[dict], kst: datetime | None = None) -> tuple[list[str], bool, list[str]]:
@@ -181,6 +198,10 @@ LABEL_RX = {"전기비": re.compile(r"(?:전기|전\s?분기)\s?(?:대비|比)\s
             "전년비": re.compile(r"전년\s?(?:동기|동분기|같은\s?기간)?\s?(?:대비|比)\s?(-?\d+\.\d)\s?%")}
 FOMC_RX = re.compile(r"(\d\.\d{2})\s?[~∼\-]\s?(\d\.\d{2})\s?%")
 DOTS_RX = re.compile(r"점도표[^.\n]{0,40}?(?:내년|20\d\d년)\s?말?[^.\n]{0,20}?(\d\.\d{2})\s?%")
+# 기사가 금리 대신 횟수로 쓰는 경우: '점도표상 내년에 추가 두 차례 인상', '점도표, 내년 두 차례 인상 시사' (12/10 [실제])
+DOTS_COUNT_RX = re.compile(r"점도표[^.\n…]{0,20}?내년(?:에|도)?\s?(?:추가\s?)?(한|두|세|네|\d)\s?(?:차례|번|회)\s?"
+                           r"(?:추가\s?|더\s?)?(인상|인하)")
+KOR_NUM = {"한": "1", "두": "2", "세": "3", "네": "4"}
 
 
 def news_texts(queries: list[str], settings=None, search=None) -> list[tuple[str, str]]:
@@ -255,7 +276,17 @@ def fill_from_news(item: dict, disp: str, kst: datetime, texts_of) -> str:
 def dots_from_news(texts: list[tuple[str, str]]) -> tuple[str, str]:
     """(본문 줄, 검수 메시지용 출처) 점도표 내년 말 중간값 - 기사 2곳 이상 일치할 때만."""
     got = agreed(texts, DOTS_RX)
-    return (f"점도표 내년 말 중간값 {got[0]}%", f"점도표: 기사 {len(got[1])}곳 일치 ({', '.join(got[1][:3])})") if got else ("", "")
+    if got:
+        return f"점도표 내년 말 중간값 {got[0]}%", f"점도표: 기사 {len(got[1])}곳 일치 ({', '.join(got[1][:3])})"
+    seen: dict[str, set[str]] = {}
+    for src, t in texts:
+        for m in DOTS_COUNT_RX.finditer(t):
+            seen.setdefault(f"{KOR_NUM.get(m[1], m[1])}차례 {m[2]}", set()).add(src or t[:20])
+    ok = {v: s for v, s in seen.items() if len(s) >= 2}
+    if len(ok) != 1:
+        return "", ""
+    v, s = next(iter(ok.items()))
+    return f"점도표: 내년 {v} 시사", f"점도표: 기사 {len(s)}곳 일치 ({', '.join(sorted(s)[:3])})"
 
 
 def reaction(release: datetime, now: datetime, bars_of=None) -> str:
@@ -270,16 +301,20 @@ def reaction(release: datetime, now: datetime, bars_of=None) -> str:
         except Exception:  # noqa: BLE001
             continue
         before = yahoo.price_at(bars, release.timestamp(), max_gap=20 * 60)
-        after = yahoo.price_at(bars, now.timestamp() + 1, max_gap=30 * 60)
-        if before is None or after is None:
+        later = [(t, c) for t, c in bars if release.timestamp() < t < now.timestamp() + 1]
+        if before is None or not later:
             continue
+        t_last, after = later[-1]
+        # 장 마감(10년물 ~05:00)·일일 휴장(선물 07:00~08:00) 뒤면 마지막 값 + 그 시각 (12/10: 이 경우 빠졌음)
+        until = (f"({datetime.fromtimestamp(t_last, release.tzinfo):%H:%M}까지)"
+                 if now.timestamp() - t_last > STALE_MIN * 60 else "")
         d = after - before
         if unit == "bp":
-            parts.append(f"{label} {d * 100:+.1f}bp")
+            parts.append(f"{label} {d * 100:+.1f}bp{until}")
         elif unit == "%":
-            parts.append(f"{label} {d / before * 100:+.2f}%")
+            parts.append(f"{label} {d / before * 100:+.2f}%{until}")
         else:
-            parts.append(f"{label} {d:+.2f}원")
+            parts.append(f"{label} {d:+.2f}원{until}")
     return f"시장 반응(발표 직전 → {now:%H:%M}): " + " · ".join(parts) if parts else ""
 
 
@@ -412,3 +447,25 @@ def check(text: str, snap: dict) -> list[str]:
     if extra:
         fails.append(f"발표 결과: DATA 에 없는 숫자 {', '.join(extra[:5])}")
     return fails
+
+
+def label_calendar(items: list[dict], ff_rows: list[dict]) -> None:
+    """일정의 두 줄 지표(CPI 등)에 기준을 붙이고 순서 고정 (12/10: 날마다 '예상 -0.1%·3.7%' / '3.7%·-0.1%'로 바뀜).
+    '22:30 🇺🇸 미국 소비자물가지수(CPI) (전년비 예상 3.7%·이전 3.7%, 전월비 예상 -0.1%·이전 0.4%)'.
+    기준을 모르면(ForexFactory 는 이번 주만) 그대로."""
+    for it in items:
+        disp = TARGETS.get(it.get("name", ""))
+        rows = it.get("rows") or []
+        if not disp or len(rows) != 2:
+            continue
+        labels = _labels(it, disp, ff_rows)
+        if not all(labels):
+            continue
+        order = PAIR.get(disp, tuple(labels))
+        pairs = sorted(zip(labels, rows), key=lambda x: order.index(x[0]) if x[0] in order else 9)
+        parts = [f"{lab} " + "·".join(x for x in ((f"예상 {r['consensus']}" if r.get("consensus") else ""),
+                                                   (f"이전 {r['previous']}" if r.get("previous") else "")) if x)
+                 for lab, r in pairs]
+        when = it["kst"].strftime("%H:%M ") if it.get("kst") else ""
+        it["text"] = f"{when}{it.get('flag', '')} {it['name']} ({', '.join(parts)})".strip()
+        it["labels"] = [lab for lab, _ in pairs]

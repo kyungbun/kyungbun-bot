@@ -261,6 +261,8 @@ def corroborate(item: dict, rows: list[dict], articles: list[dict]) -> list[list
 
 
 def _row_text(disp_name: str, r: dict, rate: bool = False) -> str:
+    if disp_name == "FOMC 기준금리":          # 미국 기준금리는 범위로: '4.00~4.25%(상단 기준 0.25%p 인상)' (12/10 요청)
+        return releases._fomc_line({**r, "consensus": r.get("consensus") or "", "previous": r.get("previous") or ""})
     head = f"{disp_name}({r['label']})" if r["label"] else disp_name
     tail = r["surprise"]
     if rate and _fnum(r["actual"]) is not None and _fnum(r["previous"]) is not None:
@@ -334,7 +336,9 @@ def gates(group: list[dict], text: str, c: dict, now: datetime) -> tuple[list[tu
     # G5
     k = group[0]["item"]["kst"]
     allowed = releases._numset([f"{r['actual']} {r['consensus']} {r['previous']}" for g in group for r in g["rows"]]
-                               + [f"{k.month}/{k.day} {k:%H:%M}", per] + list(group[0].get("extra_nums", [])))
+                               + [f"{k.month}/{k.day} {k:%H:%M}", per] + list(group[0].get("extra_nums", []))
+                               + [releases._fomc_line(r) for g in group for r in g["rows"]
+                                  if INDICATORS[g["item"]["name"]][0] == "FOMC 기준금리" and r["actual"]])
     extra = sorted(releases._numset([text]) - allowed - {"0"})
     res.append(("G5", not extra, f"수집 값에 없는 숫자 {', '.join(extra)}" if extra else "본문 숫자 = 수집 값"))
     return res, pending

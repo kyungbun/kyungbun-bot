@@ -120,7 +120,7 @@ def test_tonight_fomc_is_in_scope_tier2_waits_until_noon():
 def test_fomc_with_fed_statement_no_dots():
     res = flash.evaluate([fomc()], FOMC_T + timedelta(minutes=2), C, [], [fed_src()])
     assert res["ok"], res["gates"]
-    assert res["text"] == ("🚨 FOMC 기준금리 4.25% · 예상 4.25% · 이전 4.00% → 인상, 예상 부합\n"
+    assert res["text"] == ("🚨 FOMC 기준금리 4.00~4.25%(상단 기준 0.25%p 인상) · 예상 4.00~4.25% · 이전 3.75~4.00% → 예상 부합\n"
                            "(12/10 04:00 발표 · 출처: 나스닥 경제지표 일정, 연준 성명)")
     assert "점도표" not in res["text"]
 
@@ -326,7 +326,7 @@ def test_bot_fomc_night_silent_auto(fb):
     run_at(b, fbot, ctx, FOMC_T + timedelta(minutes=2))
     ch = [m for m in fbot.sent if m.chat_id == "@test_channel"]
     assert len(ch) == 1 and ch[0].kw.get("disable_notification") is True
-    assert ch[0].text.startswith("🚨 FOMC 기준금리 4.25%") and "점도표" not in ch[0].text
+    assert ch[0].text.startswith("🚨 FOMC 기준금리 4.00~4.25%(상단 기준 0.25%p 인상)") and "점도표" not in ch[0].text
     rep = next(m for m in fbot.sent if m.chat_id == 111)
     assert "새벽 무음" in rep.text and "G1: 2분" in rep.text and "[공식] 연준 성명: 2분 / 0분" in rep.text
     ev = flash.load_state()["days"]["2026-12-10"]["events"][FOMC_T.isoformat()]

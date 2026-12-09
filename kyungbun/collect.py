@@ -334,6 +334,10 @@ def _calendar_items(settings: Settings, errors, start: date, end: date) -> tuple
                                   float(cfg.get("earnings_min_market_cap_billion", 100)),
                                   int(cfg.get("earnings_per_day", 6)), fomc_days=fomc_days)
     errors += errs
+    from . import releases
+    from .sources import ffcal
+    ff = _try(errors, "ForexFactory 일정(전년비·전월비 구분)", ffcal.fetch) or []
+    releases.label_calendar(items, ff)
     return items, manual
 
 
