@@ -428,10 +428,65 @@ def check_driver_lines(text: str) -> list[str]:
         body = SOURCE_TAIL.sub("", st.lstrip("• ")).strip()
         if inside and INDEX_SUBJECT.match(body) and INDEX_MOVE.search(body):
             fails.append(f"재료 섹션에 지수 움직임(결과)을 씀: {body[:40]} → 원인이 되는 사건만")
+        elif inside and STOCK_RESULT.search(body):
+            fails.append(f"재료 섹션에 종목 움직임(결과)을 씀: {body[:40]} → 원인이 되는 사건만")
     return fails
 
 
+# 종목이 오르내려 지수를 움직였다는 서술 = 결과 (예: '삼성전자와 SK하이닉스가 동반 약세를 보이며 코스피를 끌어내렸습니다')
+STOCK_RESULT = re.compile(r"(?:동반\s*)?(?:약세|강세|하락|상승|급락|급등|부진|매도세|매수세)[^.\n]{0,20}?"
+                          r"(?:코스피|코스닥|지수|증시)[를을가이]?\s*(?:끌어내|끌어올|견인|끌어|짓누|짓눌|발목|압박|이끌|밀어|떠받)")
+
+
 BUY_WORDS = re.compile(r"매수|받쳤|받친|받치|사들|떠받|힘입|주도|끌어올")
+
+
+MOVER_HEAD = re.compile(r"강세|약세|특징주|상승\s?종목|하락\s?종목")
+MOVER_WORD = re.compile(r"약세|강세|상승|하락|급등|급락|올랐|내렸|떨어|반등|밀렸")
+
+
+def check_mover_pcts(text: str) -> list[str]:
+    """강세·약세 종목 섹션: 종목마다 등락률 필수 (예: 'NHN도 약세' 처럼 숫자 없는 종목은 빼야 함)."""
+    fails, inside = [], False
+    for line in text.splitlines():
+        st = line.strip()
+        if not st:
+            continue
+        if not st.startswith(("•", "-", "·")):
+            inside = bool(MOVER_HEAD.search(st))
+            continue
+        if not inside:
+            continue
+        head = REASON_SPLIT.split(SOURCE_TAIL.sub("", st.lstrip("•-· ")), maxsplit=1)[0]   # '종목 등락률 - 이유' 의 앞쪽
+        for seg in re.split(r"[,·/]|\s와\s|\s과\s", head):
+            seg = seg.strip()
+            if seg and not re.search(r"\d+(?:\.\d+)?\s*%", seg) and (MOVER_WORD.search(seg) or seg == head.strip()):
+                fails.append(f"등락률 없는 종목: '{seg[:30]}' → 등락률을 쓰거나 빼기")
+    return fails
+
+
+SIGNAL_AGREE = re.compile(r"가리킨\s?대로|가리켰던\s?대로|예상대로|신호대로|예고한\s?대로|전망대로|시사한\s?대로|예고했던\s?대로")
+
+
+def check_since_morning(text: str, snap: dict) -> list[str]:
+    """12:30 '아침 이후 달라진 점': 아침 신호는 아침 브리핑의 국장 출발 신호(EWY·선물) 기준.
+    신호와 실제가 반대인데 '가리킨 대로'라고 쓰거나, 전문가 코멘트 속 지표(야간선물)를 신호로 쓰면 실패."""
+    sig = (snap.get("since_morning") or {}).get("signal")
+    fails, inside = [], False
+    for line in text.splitlines():
+        st = line.strip()
+        if not st:
+            continue
+        if not st.startswith(("•", "-", "·")):
+            inside = "아침 이후" in st
+            continue
+        if not inside:
+            continue
+        if "야간선물" in st:
+            fails.append("아침 이후 달라진 점: 아침 신호는 국장 출발 신호(EWY·선물) 기준 - 야간선물(전문가 코멘트 속 지표) 쓰지 않기")
+        if sig and not sig.get("agree") and SIGNAL_AGREE.search(st):
+            fails.append(f"아침 신호 해석 오류: {sig['text']} 인데 '{SIGNAL_AGREE.search(st).group()}'라고 씀")
+    return sorted(set(fails))
 
 
 def check_flow_lead(text: str, snap: dict) -> list[str]:
@@ -561,6 +616,7 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     out += core_theme_warnings(snap)
     from . import usnews
     out += usnews.check_moves(text, snap)[1]
+    out += snap.get("release_warnings") or []
     out += forecast_previous_warnings(text, snap)
     limit = ROLE_MAX_CHARS.get(snap.get("kind", ""))
     body = len(text.replace("⚠️ 정보 제공 목적이며 투자 권유가 아닙니다.", "").strip()) if limit else 0
@@ -580,6 +636,8 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_core_theme(text, snap)
     fails += check_stock_reasons(text)
     fails += check_driver_lines(text)
+    fails += check_mover_pcts(text)
+    fails += check_since_morning(text, snap)
     fails += check_flow_lead(text, snap)
     fails += check_theme_outcome(text, snap)
     fails += check_repro_block(text, snap)

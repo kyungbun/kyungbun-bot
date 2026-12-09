@@ -75,7 +75,35 @@ def since_morning(day: date, snap: dict, settings: Settings) -> dict | None:
     us = [f"{r.get('name')} {r.get('change_pct'):+.2f}%" for r in m.get("global_markets") or []
           if r.get("basis") == "미국 종가" and r.get("change_pct") is not None][:4]
     out["morning_topics"] = ([f"미국장: {', '.join(us)}"] if us else []) + [n.get("title", "") for n in (m.get("news") or [])[:6]]
+    sig = morning_signal(m, snap)
+    if sig:
+        out["signal"] = sig
     return out
+
+
+SIGNAL_FLAT = 0.3      # EWY 등락이 ±0.3% 안이면 '뚜렷한 방향 없음'
+
+
+def morning_signal(morning: dict, snap: dict) -> dict | None:
+    """아침 브리핑의 국장 출발 신호(EWY, 그 아래 미국 지수 선물)와 지금 코스피 비교.
+    전문가 코멘트 속 지표(야간선물 등)는 쓰지 않는다 - 아침 스냅샷 kr_open 블록 값만."""
+    rows = [r for r in morning.get("global_markets") or []
+            if r.get("symbol") in KR_OPEN_SYMBOLS | FUTURES_SYMBOLS and r.get("change_pct") is not None]
+    ewy = next((r for r in rows if r.get("symbol") == "EWY"), None)
+    kospi = next((r for r in snap.get("kr_indexes") or [] if r.get("code") == "KOSPI"), None)
+    if not ewy or not kospi or kospi.get("change_pct") is None:
+        return None
+    e, k = ewy["change_pct"], kospi["change_pct"]
+    direction = "상승" if e >= SIGNAL_FLAT else "하락" if e <= -SIGNAL_FLAT else "보합"
+    futs = [f"{r.get('name') or r['symbol']} {r['change_pct']:+.2f}%" for r in rows if r.get("symbol") in FUTURES_SYMBOLS]
+    if direction == "보합":
+        agree, word = None, "뚜렷한 방향 없던 신호 뒤"
+    else:
+        agree = (k > 0) == (direction == "상승") and k != 0
+        word = f"{direction} 신호대로" if agree else f"{direction} 신호와 달리"
+    sig_txt = f"EWY {e:+.2f}%({direction} 신호)" if direction != "보합" else f"EWY {e:+.2f}%"
+    return {"ewy": round(e, 2), "futures": futs, "direction": direction, "kospi": round(k, 2), "agree": agree,
+            "text": f"아침 국장 출발 신호 {sig_txt} → {word} 코스피 {k:+.2f}%"}
 
 
 SEMI_MOVE = 2.0                                     # 간밤 필라델피아 반도체가 ±2% 넘게 움직이면 10:00에 반도체 대형주 한 줄
@@ -633,9 +661,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
     if kind != "weekly":           # 📢 발표 결과: 직전 브리핑 이후 발표된 주요 지표
         from . import releases
         try:
-            snap["releases"] = releases.collect(settings, now, errors)
+            snap["releases"], snap["release_warnings"] = releases.collect(settings, now, errors)
         except Exception as e:  # noqa: BLE001
-            snap["releases"] = []
+            snap["releases"], snap["release_warnings"] = [], []
             errors.append(f"발표 결과: {type(e).__name__}: {e}")
         if any(r.get("fomc") for r in snap["releases"]):     # 점도표·성명·회견은 기사 근거가 있을 때만
             snap["releases_news"], errs = news.collect(["FOMC 점도표", "파월 기자회견", "FOMC 성명"], 6, max_age_hours=8)

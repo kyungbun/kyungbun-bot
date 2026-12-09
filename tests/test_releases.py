@@ -20,14 +20,14 @@ def _item(name, kst, rows, flag="🇺🇸"):
     return {"name": name, "kst": kst, "flag": flag, "rows": rows}
 
 
-def run_at(now, items, ff=(), bars=None):
+def run_at(now, items, ff=(), bars=None, texts=None):
     def fake_parse(rows, qd):
-        return items
+        return [dict(i, rows=[dict(r) for r in i["rows"]]) for i in items]
     orig = econcal.parse_econ
     econcal.parse_econ = fake_parse
     try:
         return releases.collect(SETTINGS, now, [], get=lambda url, d: [], ff_fetch=lambda: list(ff),
-                                bars_of=bars or (lambda s: []))
+                                bars_of=bars or (lambda s: []), texts_of=lambda qs: list(texts or []))
     finally:
         econcal.parse_econ = orig
 
@@ -39,45 +39,76 @@ def run_at(now, items, ff=(), bars=None):
     (datetime(2026, 12, 10, 22, 30, tzinfo=KST), datetime(2026, 12, 11, 7, 45, tzinfo=KST)),   # 미국 CPI → 다음 날 아침
 ])
 def test_first_briefing_after_release(release, first_briefing):
-    # 발표 시각 [실제: 나스닥 일정 12/8 조회 - FOMC 12/10 04:00, 한국 GDP 12/9 08:00, 미국 CPI 12/10 22:30], 중국 CPI 10:30 [실제: 사용자 예시]
-    items = [_item("한국 GDP", release, [{"event": "GDP", "actual": "1.1%", "consensus": "1.0%", "previous": "0.6%"}])]  # actual [임의]
+    # 발표 시각 [실제: 나스닥 일정 - FOMC 12/10 04:00, 한국 GDP 12/9 08:00, 중국 CPI 12/9 10:30(=20:30 ET), 미국 CPI 12/10 22:30]
+    items = [_item("미국 실업률", release, [{"actual": "4.3%", "consensus": "4.2%", "previous": "4.2%"}])]   # [임의]
     slots = [datetime.combine(first_briefing.date(), t, tzinfo=KST) for t in (time(7, 45), time(10), time(12, 30), time(16))]
-    hits = [s for s in slots if run_at(s, items)]
-    assert first_briefing in hits
-    assert all(s >= first_briefing for s in hits)
+    hits = [s for s in slots if run_at(s, items)[0]]
+    assert first_briefing in hits and all(s >= first_briefing for s in hits)
     nxt = [s for s in slots if s > first_briefing]
     if nxt:
-        assert run_at(nxt[0], items) == []           # 그다음 브리핑에는 다시 안 나옴
+        assert run_at(nxt[0], items)[0] == []
 
 
-def test_lines_labels_from_ff_and_surprise():
-    # 예상·이전 [실제: 나스닥 12/10 미국 CPI '예상 -0.1%·3.7%, 이전 0.4%·3.7%'], 발표치 3.9%·0.2% [임의], FF 제목 [실제 형식]
-    it = _item("미국 소비자물가지수(CPI)", datetime(2026, 12, 10, 22, 30, tzinfo=KST),
-               [{"actual": "0.2%", "consensus": "-0.1%", "previous": "0.4%"},
-                {"actual": "3.9%", "consensus": "3.7%", "previous": "3.7%"}])
-    ff = [{"country": "USD", "title": "CPI m/m", "forecast": "-0.1%"}, {"country": "USD", "title": "CPI y/y", "forecast": "3.7%"}]
-    lines, pending = releases.lines_for(it, ff)
-    assert lines == ["미국 CPI(전월비) 0.2% · 예상 -0.1% · 이전 0.4% → 예상 상회",
-                     "미국 CPI(전년비) 3.9% · 예상 3.7% · 이전 3.7% → 예상 상회"] and not pending
+# 12/9 실제 값 [실제: 나스닥 일정 12/9 12:4x 조회 - 한국 GDP 1.1%·3.5% / 예상 1.0%·3.4% / 이전 0.6%·3.7%,
+#  중국 CPI 0.6%·-0.2% / 예상 0.6%·-0.2% / 이전 0.7%·0.0%, FF 'CPI y/y' 예상 0.6%]
+KR_GDP = _item("한국 GDP", datetime(2026, 12, 9, 8, 0, tzinfo=KST),
+               [{"actual": "1.1%", "consensus": "1.0%", "previous": "0.6%"},
+                {"actual": "3.5%", "consensus": "3.4%", "previous": "3.7%"}], flag="🇰🇷")
+CN_CPI = _item("중국 소비자물가지수", datetime(2026, 12, 9, 10, 30, tzinfo=KST),
+               [{"actual": "0.6%", "consensus": "0.6%", "previous": "0.7%"},
+                {"actual": "-0.2%", "consensus": "-0.2%", "previous": "0.0%"}], flag="🇨🇳")
+FF_CN = [{"country": "CNY", "title": "CPI y/y", "forecast": "0.6%", "previous": "0.7%"}]
 
 
-def test_unlabeled_duplicate_rows_and_pending():
-    # [실제: 나스닥 12/9 한국 GDP 예상 1.0%·3.4%, 이전 0.6%·3.7%, 발표치 아직 없음]
-    it = _item("한국 GDP", datetime(2026, 12, 9, 8, 0, tzinfo=KST),
-               [{"actual": "", "consensus": "1.0%", "previous": "0.6%"}, {"actual": "", "consensus": "3.4%", "previous": "3.7%"}],
-               flag="🇰🇷")
-    lines, pending = releases.lines_for(it, [])
-    assert pending and lines[0] == "한국 GDP 발표치 수집 전 (예상 1.0%, 이전 0.6%)"
-    assert lines[-1].startswith("(출처 일정에 한국 GDP의 전기비·전년비 구분이 없어")
+def test_titles_and_merged_lines():
+    assert releases.title("한국 GDP", KR_GDP["kst"]) == "한국 3분기 GDP 잠정"
+    assert releases.title("중국 CPI", CN_CPI["kst"]) == "중국 11월 CPI"
+    assert releases.title("한국 GDP", datetime(2027, 1, 22, 8, 0, tzinfo=KST)) == "한국 4분기 GDP 속보"
+    lines, missing, _ = releases.lines_for(CN_CPI, FF_CN)
+    assert lines == ["중국 11월 CPI: 전년비 0.6%(예상 0.6%) · 전월비 -0.2%(예상 -0.2%) → 예상 부합"] and not missing
+    lines, _, _ = releases.lines_for(KR_GDP, [])          # FF 에 한국 GDP 없음 → 예상치 절댓값 작은 쪽이 전기비
+    assert lines == ["한국 3분기 GDP 잠정: 전기비 1.1%(예상 1.0%) · 전년비 3.5%(예상 3.4%) → 예상 상회"]
 
 
-def test_fomc_line():
-    # 예상 4.25%·이전 4.00% [실제: 나스닥 12/9 FOMC], 발표 4.25% [임의]
+def test_missing_actual_dropped_with_warning():
+    gdp = _item("한국 GDP", KR_GDP["kst"], [dict(r, actual="") for r in KR_GDP["rows"]], flag="🇰🇷")   # 10:00 상황
+    rels, warns = run_at(datetime(2026, 12, 9, 10, 0, tzinfo=KST), [gdp])
+    assert rels == [] and any("발표치 수집 실패: 한국 3분기 GDP 잠정" in w for w in warns)
+
+
+def test_news_fallback_needs_two_sources():
+    gdp = _item("한국 GDP", KR_GDP["kst"], [dict(r, actual="") for r in KR_GDP["rows"]], flag="🇰🇷")
+    # 기사 문장 [임의: 형식만], 값은 12/9 실제 발표치와 같게
+    two = [("연합뉴스", "3분기 GDP 잠정치 전기 대비 1.1% 성장…전년 동기 대비 3.5%"),
+           ("뉴시스", "한국은행 3분기 실질 GDP 전기 대비 1.1% 성장, 전년 동기 대비 3.5%")]
+    rels, warns = run_at(datetime(2026, 12, 9, 10, 0, tzinfo=KST), [gdp], texts=two)
+    assert rels[0]["lines"][0] == "한국 3분기 GDP 잠정: 전기비 1.1%(예상 1.0%) · 전년비 3.5%(예상 3.4%) → 예상 상회"
+    assert any("기사 2곳 일치" in w for w in warns)
+    one = two[:1]
+    assert run_at(datetime(2026, 12, 9, 10, 0, tzinfo=KST), [gdp], texts=one)[0] == []       # 1곳뿐 → 안 씀
+    split = [("연합뉴스", "전기 대비 1.1%"), ("뉴시스", "전기 대비 1.1%"), ("한경", "전기 대비 1.2%"), ("매경", "전기 대비 1.2%")]
+    assert releases.agreed(split, releases.LABEL_RX["전기비"]) is None                             # 값이 갈리면 안 씀
+
+
+def test_reaction_only_core_or_surprise():
+    bars = {"^TNX": [(0, 4.1)], "NQ=F": [(0, 26500.0)], "KRW=X": [(0, 1320.0)]}   # [임의]
+    now = datetime(2026, 12, 9, 12, 30, tzinfo=KST)
+    base = datetime(2026, 12, 9, 7, 0, tzinfo=KST).timestamp()
+    t = lambda s: [(base + i * 300, bars[s][0][1] * (1 + i * 0.0001)) for i in range(70)]   # 07:00~12:45 5분봉 [임의]
+    rels, _ = run_at(now, [CN_CPI], ff=FF_CN, bars=t)
+    assert rels[0]["reaction"] == ""                                  # 중국 CPI 예상 부합 → 반응 줄 없음
+    rels, _ = run_at(datetime(2026, 12, 9, 10, 0, tzinfo=KST), [KR_GDP], bars=t)
+    assert rels[0]["reaction"].startswith("시장 반응")                # 예상 상회 → 붙임
+    assert releases.wants_reaction(releases.FOMC, ["예상 부합"])       # FOMC 는 핵심
+
+
+def test_fomc_line_and_dots():
+    # 예상 4.25%·이전 4.00% [실제: 나스닥 12/9 FOMC], 발표 [임의]
     it = _item(releases.FOMC, datetime(2026, 12, 10, 4, 0, tzinfo=KST),
                [{"actual": "4.25%", "consensus": "4.25%", "previous": "4.00%"}])
     assert releases.lines_for(it, [])[0] == ["FOMC 기준금리 4.25% · 예상 4.25% · 이전 4.00% → 인상, 예상 부합"]
-    it["rows"][0]["actual"] = ""
-    assert releases.lines_for(it, [])[0] == ["FOMC 기준금리 발표치 수집 전 (예상 4.25%, 이전 4.00%)"]
+    texts = [("연합뉴스", "연준 점도표 내년 말 금리 중간값 3.75%로 제시"), ("뉴스1", "점도표상 내년 말 기준금리 3.75%")]   # [임의]
+    assert releases.dots_from_news(texts) == ("점도표 내년 말 중간값 3.75%", "점도표: 기사 2곳 일치 (뉴스1, 연합뉴스)")
 
 
 def test_reaction_facts_and_missing_before():
@@ -88,27 +119,52 @@ def test_reaction_facts_and_missing_before():
             "KRW=X": [(t1, 1320.0)]}                      # [임의] 원/달러는 발표 직전 값 없음 → 생략
     r = releases.reaction(rel, now, lambda s: bars[s])
     assert r == "시장 반응(발표 직전 → 07:45): 미국 10년물 +3.2bp · 나스닥100 선물 +0.30%"
-    assert releases.reaction(rel, rel, lambda s: bars[s]) == ""          # 발표 직후(5분 전)면 없음
+    assert releases.reaction(rel, rel, lambda s: bars[s]) == ""
 
 
-def test_check_blocks_advice_and_made_up_numbers():
-    snap = {"releases": [{"lines": ["미국 CPI(전년비) 3.9% · 예상 3.7% · 이전 3.7% → 예상 상회"], "time": "12/10 22:30",
-                          "reaction": "시장 반응(발표 직전 → 07:45): 미국 10년물 +3.2bp · 나스닥100 선물 +0.30%"}]}  # [임의]
-    base = ("📢 발표 결과\n• 미국 CPI(전년비) 3.9% · 예상 3.7% · 이전 3.7% → 예상 상회 (12/10 22:30 발표)\n"
-            "• 시장 반응(발표 직전 → 07:45): 미국 10년물 +3.2bp · 나스닥100 선물 +0.30%\n")
-    ok = base + "• 예상보다 높은 물가는 일반적으로 금리 인상 부담으로 해석됩니다. 예상 상회에도 나스닥100 선물은 +0.30%입니다."
-    assert releases.check(ok, snap) == []
+def test_check_blocks_advice_numbers_arrows_and_pending_words():
+    line = "중국 11월 CPI: 전년비 0.6%(예상 0.6%) · 전월비 -0.2%(예상 -0.2%) → 예상 부합"
+    snap = {"releases": [{"lines": [line], "time": "12/9 10:30", "reaction": ""}]}
+    base = f"📢 발표 결과\n• {line} (12/9 10:30 발표)\n"
+    assert releases.check(base, snap) == []
     assert releases.check(base + "• 코스피가 내릴 것으로 보입니다", snap)
     assert releases.check(base + "• 지금이 매수 기회입니다", snap)
     assert any("DATA 에 없는 숫자" in f for f in releases.check(base + "• 근원 CPI는 4.1%였습니다", snap))
-    assert validate.check_numbers(base, {"kind": "morning", "global_markets": [
-        {"symbol": "NQ=F", "name": "나스닥100 선물", "price": 26533.0, "change_pct": 0.16}]}) == []   # 다른 블록 값과 대조 안 함
+    assert any("화살표" in f for f in releases.check(base.replace("전월비 -0.2%", "전월비 🔽-0.2%"), snap))
+    assert any("수집 전" in f for f in releases.check("• 한국 GDP 발표치 수집 전 (예상 1.0%)", {}))
+
+
+def test_arrows_not_added_to_release_values():
+    from kyungbun.writer import finalize
+    text = finalize("📢 발표 결과\n• 중국 11월 CPI: 전년비 0.6%(예상 0.6%) · 전월비 -0.2%(예상 -0.2%) → 예상 부합\n"
+                    "• 시장 반응(발표 직전 → 12:30): 나스닥100 선물 -0.02%\n\n📊 지수\n• 코스피 -1.02%")
+    assert "전월비 -0.2%(예상 -0.2%)" in text and "🔽-0.02%" in text and "코스피 🔽-1.02%" in text
 
 
 def test_template_section():
-    snap = {"kind": "early", "as_of": "2026-12-09 10:00 KST", "weekday": "수", "basis": {"live": "12/9 10:00 기준"},
-            "kr_indexes": [{"code": "KOSPI", "name": "코스피", "price": 5328.41, "change_pct": 2.0}],   # [실제: 12/8 마감 원문]
-            "releases": [{"lines": ["한국 GDP 발표치 수집 전 (예상 1.0%, 이전 0.6%)"], "time": "12/9 08:00", "reaction": ""}]}
-    text = TemplateWriter().write(snap, "up")
-    assert "📢 발표 결과\n• 한국 GDP 발표치 수집 전 (예상 1.0%, 이전 0.6%) (12/9 08:00 발표)" in text
+    snap = {"kind": "midday", "as_of": "2026-12-09 12:30 KST", "weekday": "수", "basis": {"live": "12/9 12:30 기준"},
+            "kr_indexes": [{"code": "KOSPI", "name": "코스피", "price": 5274.0, "change_pct": -1.02}],   # -1.02 [실제: 사용자 전달], 가격 [임의]
+            "releases": [{"lines": ["중국 11월 CPI: 전년비 0.6%(예상 0.6%) · 전월비 -0.2%(예상 -0.2%) → 예상 부합"],
+                          "time": "12/9 10:30", "reaction": ""}]}
+    text = TemplateWriter().write(snap, "down")
+    assert "📢 발표 결과\n• 중국 11월 CPI: 전년비 0.6%(예상 0.6%) · 전월비 -0.2%(예상 -0.2%) → 예상 부합 (12/9 10:30 발표)" in text
     assert releases.check(text, snap) == [] and validate.check_cleanliness(text) == []
+
+
+def test_news_fallback_real_headlines():
+    # [실제: 12/9 12:4x 구글 뉴스 제목] 명목 GDP 29.7% 는 전년비 실질 성장률이 아님 → 버림
+    texts = [("CEO스코어데일리", "3분기 명목 GDP 29.7% 증가…반도체 호황에 47년 만에 최고"),
+             ("머니투데이", "3분기 명목GDP 전년 동기 대비 29.7% 늘어"),
+             ("이데일리", "[속보]3분기 성장률 잠정치 1.1%…속보치보다 0.1%p 높아"),
+             ("뉴스1", "3분기 실질 GDP 성장률 잠정치 1.1%")]                  # 뉴스1 제목 [임의: 2곳 일치 확인용]
+    assert releases.agreed(texts, releases.LABEL_RX["전년비"], near=3.4) is None
+    assert releases.agreed(texts, releases.LABEL_RX["전기비"], near=1.0) == ("1.1", ["뉴스1", "이데일리"])
+
+
+def test_partial_fill_shows_confirmed_only():
+    gdp = _item("한국 GDP", KR_GDP["kst"], [dict(r, actual="") for r in KR_GDP["rows"]], flag="🇰🇷")
+    texts = [("이데일리", "[속보]3분기 성장률 잠정치 1.1%…속보치보다 0.1%p 높아"),
+             ("이투데이", "3분기 성장률 잠정치 1.1%")]             # [실제: 12/9 기사 2곳 일치 결과, 이투데이 제목 형식은 임의]
+    rels, warns = run_at(datetime(2026, 12, 9, 10, 0, tzinfo=KST), [gdp], texts=texts)
+    assert rels[0]["lines"] == ["한국 3분기 GDP 잠정: 전기비 1.1%(예상 1.0%) → 예상 상회"]
+    assert any("일부 수집 실패" in w for w in warns)

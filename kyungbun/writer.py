@@ -37,7 +37,7 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
 12. 여러 기사를 한 문장으로 합칠 때, 각 사건·원인이 원문 기사에서 어느 기업의 것인지 확인한다. 서로 다른 기사의 원인을 한 주어로 묶지 않는다. 예: '테슬라, 스페이스X 합병 논의 종료' 기사와 '엔비디아 하락' 기사가 따로 있으면 '테슬라와 엔비디아가 합병 무산 여파로 급락'이 아니라 '테슬라는 스페이스X와의 합병 논의 종료 소식에 하락했고, 엔비디아도 약세였습니다'처럼 나눠 쓴다. 한 기사에 함께 나오지 않는 기업들을 '~여파로', '~때문에' 같은 원인 표현으로 묶지 않는다.
 13. 첫 인사 문장은 전문가 발언(DATA expert_views)을 옮기지 말고 지수·수급·환율 숫자를 보고 직접 쓴다. 체크포인트는 첫 문장에서 한 이야기를 반복하지 않고 다른 관전 포인트(일정·수급·업종)를 쓴다. DATA already_sent 는 오늘 이미 채널로 보낸 내용이다: stocks 의 종목은 등락률이 크게 바뀌었거나 새 이유가 있을 때만 다시 쓰고, events 의 큰 이벤트(FOMC 등)는 새 정보가 있을 때만 언급한다.
 14. DATA missing_values 가 있으면(지난 발송 재현) 그 항목은 추측해서 채우지 말고, 맺음 인사 바로 앞에 '⚠️ 재현에 쓸 그날 값이 없는 항목' 제목 아래 '• 항목: [실제 값 없음]'으로 그대로 적는다.
-15. DATA releases 가 있으면 지수 블록 바로 다음에 '📢 발표 결과' 섹션을 쓴다 (아침·10:00·12:30·마감 모두). 각 releases 항목의 lines 를 숫자 그대로 한 줄씩(첫 줄 끝에 '(time 발표)'), reaction 이 있으면 그 줄도 그대로. pending 이면 '발표치 수집 전'을 그대로 쓰고 발표치를 지어내지 않는다.
+15. DATA releases 가 있으면 지수 블록 바로 다음에 '📢 발표 결과' 섹션을 쓴다 (아침·10:00·12:30·마감 모두). 각 releases 항목의 lines 를 숫자·이름 그대로 한 줄씩(첫 줄 끝에 '(time 발표)'), reaction 이 있으면 그 줄도 그대로(없으면 시장 반응을 쓰지 않는다). 지표 값(발표치·예상치·이전치)에는 🔺🔽 화살표를 붙이지 않는다. DATA releases 에 없는 지표는 쓰지 않고, '발표치 수집 전' 같은 말도 쓰지 않는다.
   - 해석은 일반적인 경로 설명 한 줄까지만: 예 '예상보다 높은 물가는 일반적으로 금리 인상 부담으로 해석됩니다'. 'FOMC 기준금리' 항목이면 점도표 내년 말 중간값 vs 시장 예상, 성명·파월 회견의 핵심 변화는 DATA releases_news 기사에 그 내용(숫자 포함)이 있을 때만 한 줄씩, 없으면 쓰지 않는다.
   - 코스피·코스닥·증시가 '오를 것/내릴 것', '매수 기회', '비중 확대' 같은 전망·권유 표현은 쓰지 않는다.
   - 실제 시장 반응(reaction)이 일반적 해석과 반대 방향이면 그 사실을 그대로 쓴다: 예 '예상 상회에도 나스닥100 선물은 +0.30%'."""
@@ -107,12 +107,14 @@ FORMATS = {
 
 🔄 아침 이후 달라진 점 (DATA since_morning 이 있을 때만, 2줄 이내)
 • 아침 브리핑 시점 대비 바뀐 숫자(DATA since_morning 의 환율 등)와, 아침에 예상한 흐름이 실제로 어떻게 됐는지
+  · 아침 신호 비교는 DATA since_morning.signal(아침 브리핑의 국장 출발 신호 EWY·선물 vs 지금 코스피)만 기준으로, signal.text 의 방향 표현('신호대로'/'신호와 달리')을 그대로 따른다. agree 가 false 면 '가리킨 대로·예상대로' 금지. 전문가 코멘트 속 지표(야간선물 등)를 아침 신호로 쓰지 않는다
 
 📰 오전장을 움직인 재료 (2개 이내, 아침 이후 나온 뉴스·공시 근거만, 언론사 표기)
-※ 재료는 지수를 움직인 원인이 되는 사건(정책·지표 발표·기업 뉴스·공시 등)만 쓴다. '코스피, 2%대 하락 딛고 상승 전환'처럼 지수 움직임 자체를 말하는 기사는 재료가 아니라 결과이므로 쓰지 않는다.
+※ 재료는 지수를 움직인 원인이 되는 사건(정책·지표 발표·기업 뉴스·공시 등)만 쓴다. '코스피, 2%대 하락 딛고 상승 전환'처럼 지수 움직임 자체를 말하는 기사는 재료가 아니라 결과이므로 쓰지 않는다. '삼성전자와 SK하이닉스가 동반 약세를 보이며 코스피를 끌어내렸다'처럼 종목이 지수를 움직였다는 서술도 결과라 쓰지 않는다.
 
 🔥 오전 강세 종목 (3개 이내)
 • 상승률 상위 중 뉴스·공시로 이유가 확인되는 종목만. 종목명 등락률 - 이유 (언론사)
+• 등락률(%)이 DATA 에 없는 종목은 쓰지 않는다 (강세·약세 섹션 공통)
 
 🧊 오전 약세 종목 (2개 이내)
 • 같은 기준
@@ -254,11 +256,24 @@ def normalize_arrows(text: str) -> str:
         kept.append(re.sub(r"[🔽🔺]\s*", "", m.group(0)))
         return f"\x00{len(kept) - 1}\x00"
     text = FORECAST_SPAN.sub(protect, text)
+    # 📢 발표 결과의 지표 값은 등락이 아니라 발표 수치 → 화살표 없음 (시장 반응 줄만 예외)
+    out_lines, inside = [], False
+    for line in text.split("\n"):
+        st = line.strip()
+        if st and not st.startswith(("•", "-", "·")):
+            inside = "발표 결과" in st
+        elif inside and st.startswith("•") and "시장 반응" not in st:
+            kept.append(re.sub(r"[🔽🔺]\s*", "", line))
+            line = f"\x00{len(kept) - 1}\x00"
+        out_lines.append(line)
+    text = "\n".join(out_lines)
     text = re.sub(r"🔽\s*(?=\d)", "🔽-", text)
     text = re.sub(r"🔺\s*(?=\d)", "🔺+", text)
     text = re.sub(r"(?<=[\s(])-(?=\d+\.\d+%)", "🔽-", text)
     text = re.sub(r"(?<=[\s(])\+(?=\d+\.\d+%)", "🔺+", text)
-    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m[1])], text)
+    while "\x00" in text:                       # 보호 구간 안에 보호 구간이 있을 수 있어 다 풀릴 때까지
+        text = re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m[1])], text)
+    return text
 
 
 def clean(text: str) -> str:
@@ -534,7 +549,10 @@ class TemplateWriter:
             got = [f"{n} {_fmt_pct(watch[n]['change_pct'])}" for n in mf["semis"]["stocks"] if n in watch]
             lines += [f"• {' · '.join(got)} (간밤 필라델피아 반도체 {_fmt_pct(mf['semis']['sox_change_pct'])})", ""]
         if (snap.get("since_morning") or {}).get("fx"):
-            lines += ["🔄 아침 이후 달라진 점", f"• {snap['since_morning']['fx']['text']}", ""]
+            lines += ["🔄 아침 이후 달라진 점", f"• {snap['since_morning']['fx']['text']}"]
+            if snap["since_morning"].get("signal"):
+                lines.append(f"• {snap['since_morning']['signal']['text']}")
+            lines.append("")
         for code, f in (snap.get("investor_flows_intraday") or {}).items():
             lines.append(f"💰 {code} 오전 수급(억원, 장중 잠정) 개인 {_fmt_num(f.get('개인(억원)'), 0)} / "
                          f"외국인 {_fmt_num(f.get('외국인(억원)'), 0)} / 기관 {_fmt_num(f.get('기관(억원)'), 0)}")
