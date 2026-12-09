@@ -15,7 +15,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOpti
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
-from . import alerts, events, regen, repeat, sentlog, usage, validate
+from . import alerts, events, flash, regen, repeat, sentlog, usage, validate
 from .collect import build_snapshot, save_snapshot
 from .config import ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, ROOT, Settings
 from .market_calendar import is_trading_day
@@ -40,6 +40,7 @@ HELP = """🐱 경분이 비서 사용법
 /replaycheck [날짜] [종류] — 스냅샷 원본 값과 재현 값 나란히 (AI·외부 요청 없음, 기본 아침. 예: /replaycheck 2026-12-07)
 /log [분] — 최근 N분(기본 30분) 봇 로그 중 시작·중지·수정·오류 줄 (키·토큰은 가림)
 /alertlog [날짜] [시작] [끝] — 장중 속보 점검 기록 (시각·지수 등락률·점검 간격·속보 감지 시간. 예: /alertlog 12/9 15:00 15:25)
+/autopause    — 주요 지표 자동 속보 즉시 끄기 (/autoresume 으로 다시 켜기)
 /pause        — 자동 일정 잠시 멈춤 (휴가 등)
 /resume       — 자동 일정 다시 시작
 /id           — 내 텔레그램 ID 확인
@@ -54,6 +55,16 @@ HELP = """🐱 경분이 비서 사용법
 • 느낌표(!)로 시작하면 → AI에게 수정 요청
   예) !더 짧게 줄여줘
   예) !삼성전자 내용은 빼줘"""
+
+
+def releases_news_texts(queries, settings):
+    from . import releases
+    return releases.news_texts(queries, settings)
+
+
+def releases_dots(texts):
+    from . import releases
+    return releases.dots_from_news(texts)
 
 
 def parse_day(arg: str, today: date) -> date | None:
@@ -188,6 +199,9 @@ class BriefingBot:
 
     async def _send_preview(self, bot, d: Draft, errors: list[str] | None = None, meter: usage.Meter | None = None):
         """meter: 이 초안을 만들 때 쓴 Claude 호출 합계 (검증용 판정 호출도 여기에 더해짐)."""
+        if d.kind == "flash":
+            await self._send_flash_preview(bot, d)
+            return
         deadline = datetime.fromisoformat(d.deadline).strftime("%H:%M")
         meter = meter or usage.Meter()
         with usage.metering(meter):    # 새 초안·재작성·수정 때마다 다시 검증
@@ -246,6 +260,33 @@ class BriefingBot:
         self.store.update(d)
         if old_preview and old_preview != d.preview_message_id and self.s.admin_chat_id:
             with contextlib.suppress(Exception):            # 이전 버전 버튼 지우기 (실패해도 버전 검사로 막힘)
+                await bot.edit_message_reply_markup(chat_id=self.s.admin_chat_id, message_id=old_preview, reply_markup=None)
+
+    async def _send_flash_preview(self, bot, d: Draft):
+        """지표 속보 검수 요청: 게이트 결과(G1~G5)와 본문. 수정·답장 뒤에도 G4·G5 를 다시 봄."""
+        snap = self._load_snapshot(d) or {}
+        if d.version == 0:          # 처음: 자동 발송을 막은 게이트 실패 항목
+            d.checks = [f"{g}: {why}" for g, ok, why in snap.get("gates") or [] if not ok]
+        else:                       # 답장·AI 수정본: 금지 표현(G4)·숫자 대조(G5) 다시
+            d.checks = [f"{g}: {why}" for g, ok, why in flash.reaction_gates(d.text, snap.get("nums") or []) if not ok]
+        d.warnings = []
+        info = [f"📝 [검수 요청] {KIND_LABEL['flash']} (#{d.id})",
+                f"• 자동 발송 대신 검수 요청으로 전환한 이유: {snap.get('reason', '게이트 실패')}",
+                f"• 승인 마감: {datetime.fromisoformat(d.deadline):%H:%M} (지나면 자동 취소)"]
+        info += [f"   {'✅' if ok else '🚫'} {g}: {why}" for g, ok, why in (snap.get("gates") or [])]
+        if d.checks and d.version:
+            info.append("• 🚫 수정본 검증 실패: " + "; ".join(d.checks))
+        info.append("• 고치려면 아래 초안에 답장하세요 (! 로 시작하면 AI 수정)")
+        old_preview = d.preview_message_id
+        d.version += 1
+        m1 = await self._tell_admin(bot, "\n".join(info))
+        m2 = await self._tell_admin(bot, d.text, reply_markup=self._keyboard(d))
+        d.admin_message_ids += [m.message_id for m in (m1, m2) if m]
+        if m2:
+            d.preview_message_id = m2.message_id
+        self.store.update(d)
+        if old_preview and old_preview != d.preview_message_id and self.s.admin_chat_id:
+            with contextlib.suppress(Exception):
                 await bot.edit_message_reply_markup(chat_id=self.s.admin_chat_id, message_id=old_preview, reply_markup=None)
 
     def _load_snapshot(self, d: Draft) -> dict | None:
@@ -342,7 +383,7 @@ class BriefingBot:
             raise RuntimeError("CHANNEL_KR 이 .env 에 없습니다")
         if validate.REPRO_MARK in d.text or "[실제 값 없음]" in d.text:
             raise RuntimeError("재현 전용 블록('[실제 값 없음]')이 든 초안은 채널로 보낼 수 없습니다")
-        for ext in ("png", "jpg", "jpeg", "webp"):
+        for ext in (("png", "jpg", "jpeg", "webp") if d.kind != "flash" else ()):     # 지표 속보는 표정 이미지 없이
             img = ASSETS_DIR / f"mood_{d.mood}.{ext}"
             if img.exists():
                 with open(img, "rb") as f:
@@ -360,14 +401,15 @@ class BriefingBot:
         d = self.store.get(context.job.data)
         if not d or d.status != PENDING:
             return
-        if self.s.briefings[d.kind].auto_publish_on_timeout and not d.checks and not d.test and not d.revising:
+        sched = self.s.briefings.get(d.kind)
+        if sched and sched.auto_publish_on_timeout and not d.checks and not d.test and not d.revising:
             await self.publish(context.bot, d)
             await self._tell_admin(context.bot, f"⏰ 승인 마감이 지나 #{d.id} {KIND_LABEL[d.kind]}을(를) 자동 발송했다옹.")
         else:
             d.status = EXPIRED
             self.store.update(d)
             await self._tell_admin(context.bot, f"⏰ 승인 마감이 지나 #{d.id} {KIND_LABEL[d.kind]}을(를) 취소했다옹. "
-                                                f"필요하면 /run {d.kind}")
+                                                + (f"필요하면 /run {d.kind}" if d.kind in KINDS else ""))
 
     # ---------- 버튼 / 답장 ----------
     async def on_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -411,6 +453,9 @@ class BriefingBot:
             d.status = CANCELLED
             self.store.update(d)
             await q.message.reply_text(f"❌ #{d.id} 취소했다옹.")
+        elif action == "re" and d.kind == "flash":
+            await q.message.reply_text("지표 속보는 템플릿이라 다시 쓰기가 없다옹. 초안에 답장으로 고쳐 주세요.",
+                                       reply_markup=self._keyboard(d))
         elif action == "re":
             await q.message.reply_text("🔄 다시 쓰는 중이다옹…")
             snap = self._load_snapshot(d)
@@ -562,6 +607,126 @@ class BriefingBot:
             note = f"\n\n⏱ {det['text']}" + (f"\n(맥락 수집 실패: {'; '.join(errs)})" if errs else "")
             await self._tell_admin(context.bot, "📣 속보를 채널에 보냈다옹:\n\n" + text + note)
 
+    # ---------- 주요 지표 자동 속보 ----------
+    def _flash_status(self, now: datetime) -> str:
+        c, st = flash.cfg(self.s), flash.load_state()
+        if not c["enabled"]:
+            return "• 지표 자동 속보: 꺼짐 (config)"
+        day = flash.day_state(st, now.date())
+        return (f"• 지표 자동 속보: {'⏸ 멈춤(/autoresume)' if st['paused'] else '▶️ 켜짐(/autopause)'} · "
+                f"시작 {c['start_at'][:16].replace('T', ' ')} · 오늘 {day['count']}/{c['max_per_day']}건")
+
+    async def job_flash(self, context: ContextTypes.DEFAULT_TYPE):
+        c, now = flash.cfg(self.s), self._now()
+        if not c["enabled"] or now < datetime.fromisoformat(c["start_at"]):
+            return
+        st = flash.load_state()
+        if st["paused"]:
+            return
+        cached = getattr(self, "_flash_sched", None)
+        if not cached or time.time() - cached[0] > 1800:
+            try:
+                self._flash_sched = (time.time(), await asyncio.to_thread(flash.schedule, now))
+            except Exception as e:  # noqa: BLE001
+                log.warning("flash schedule: %s", e)
+                return
+        if not flash.due_groups(self._flash_sched[1], now, c, st):
+            return
+        try:                                       # 발표 시간대: 매분 새로 받아 발표치 확인
+            fresh = await asyncio.to_thread(flash.schedule, now)
+        except Exception as e:  # noqa: BLE001
+            log.warning("flash schedule fresh: %s", e)
+            return
+        for group in flash.due_groups(fresh, now, c, st):
+            try:
+                await self._flash_group(context, group, now, c, st)
+            except Exception as e:  # noqa: BLE001
+                log.exception("flash group failed")
+                await self._tell_admin(context.bot, f"⚠️ 지표 속보 처리 오류: {type(e).__name__}: {str(e)[:200]}")
+            flash.save_state(st)
+
+    async def _flash_review(self, context, text: str, snap: dict, now: datetime):
+        """자동 발송 대신 검수 요청 초안."""
+        path = DATA_DIR / "snapshots" / f"flash_{now:%Y%m%d_%H%M%S}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(snap, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        deadline = now + timedelta(minutes=30)
+        d = self.store.new("flash", text, "flat", now.isoformat(), deadline.isoformat(), str(path))
+        jq = getattr(context, "job_queue", None)
+        if jq is not None:
+            jq.run_once(self.on_deadline, when=deadline, data=d.id, name=f"deadline-{d.id}")
+        await self._send_preview(context.bot, d)
+        return d
+
+    async def _flash_group(self, context, group: list[dict], now: datetime, c: dict, st: dict):
+        from .sources import ffcal
+        k = group[0]["kst"]
+        day = flash.day_state(st, now.date())
+        ev = flash.day_state(st, k.date())["events"].setdefault(k.isoformat(), {})
+        tier1 = any(flash.tier(i["name"], c) == 1 for i in group)
+        try:
+            ff_rows = await asyncio.to_thread(ffcal.fetch) or []
+        except Exception:  # noqa: BLE001
+            ff_rows = []
+        title = " · ".join(dict.fromkeys(flash.name_with_period(flash.INDICATORS[i["name"]][0], k) for i in group))
+        if "first" not in ev:                                     # ① 숫자 속보
+            articles = await asyncio.to_thread(flash.articles_for, group, self.s)
+            extra = []
+            if any(i["name"] == "미국 FOMC 금리 결정" for i in group):
+                texts = await asyncio.to_thread(releases_news_texts, ["FOMC 점도표", "점도표 내년 말 금리"], self.s)
+                dots, _src = releases_dots(texts)
+                extra = [dots] if dots else []
+            res = flash.evaluate(group, now, c, ff_rows, articles, extra)
+            if res["pending"]:
+                return                                            # 기사가 아직: 다음 분에 다시
+            report = flash.gate_report(f"🧾 {title} 검증 게이트", res["gates"])
+            sent_rows = [{"name": g["item"]["name"], "kst": k.isoformat(), "rows": g["rows"]} for g in res["group"]]
+            if res["ok"] and day["count"] < int(c["max_per_day"]):
+                await context.bot.send_message(self.s.channel_kr, res["text"], link_preview_options=NO_PREVIEW)
+                day["count"] += 1
+                ev.update(first="sent", sent_rows=sent_rows, text=res["text"])
+                await self._tell_admin(context.bot, "📣 지표 속보를 채널에 보냈다옹:\n\n" + res["text"] + "\n\n" + report)
+            else:
+                reason = ("게이트 실패: " + ", ".join(g for g, ok, _ in res["gates"] if not ok)) if not res["ok"] \
+                    else f"하루 최대 {c['max_per_day']}건 도달"
+                ev.update(first="review", sent_rows=sent_rows)
+                if res["text"]:
+                    await self._flash_review(context, res["text"], {"kind": "flash", "stage": "①", "reason": reason,
+                                                                    "gates": res["gates"], "rows": sent_rows,
+                                                                    "nums": [res["text"]]}, now)
+                else:
+                    await self._tell_admin(context.bot, f"⚠️ {title} 발표치를 확인하지 못해 속보를 만들지 않았다옹.\n" + report)
+            if not tier1 and ev["first"] != "sent":
+                ev["done"] = True
+            return
+        if now < k + timedelta(minutes=int(c["reaction_minutes"])):
+            return
+        # 정정 점검: 보낸 값 vs 지금 나스닥 값
+        if ev.get("first") == "sent":
+            fix = flash.correction(ev.get("sent_rows") or [], group, ff_rows)
+            if fix:
+                await self._flash_review(context, fix, {"kind": "flash", "stage": "정정", "reason": "보낸 발표치와 지금 나스닥 값이 다름",
+                                                        "gates": [], "nums": [fix]}, now)
+        if tier1:                                                 # ② 시장 반응 (1등급만)
+            text, missing = await asyncio.to_thread(flash.reaction_text, group, now, lambda s: yahoo._bars(s, "5d"))
+            if not text:
+                await self._tell_admin(context.bot, f"⚠️ {title} 시장 반응 값을 못 받아 보내지 않았다옹 ({', '.join(missing)})")
+            else:
+                g2 = flash.reaction_gates(text, [text])
+                ok = all(o for _, o, _ in g2) and ev.get("first") == "sent" and day["count"] < int(c["max_per_day"])
+                note = (f"\n(못 구한 항목: {', '.join(missing)})" if missing else "")
+                if ok:
+                    await context.bot.send_message(self.s.channel_kr, text, link_preview_options=NO_PREVIEW)
+                    day["count"] += 1
+                    await self._tell_admin(context.bot, "📣 시장 반응을 채널에 보냈다옹:\n\n" + text + note + "\n\n"
+                                           + flash.gate_report("🧾 검증 게이트", g2))
+                else:
+                    reason = ("① 숫자 속보가 자동 발송되지 않음" if ev.get("first") != "sent" else
+                              f"하루 최대 {c['max_per_day']}건 도달" if day["count"] >= int(c["max_per_day"]) else "게이트 실패")
+                    await self._flash_review(context, text, {"kind": "flash", "stage": "②", "reason": reason,
+                                                             "gates": g2, "nums": [text]}, now)
+        ev["done"] = True
+
     # ---------- 명령어 ----------
     async def cmd_start(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         uid = update.effective_user.id
@@ -618,6 +783,7 @@ class BriefingBot:
                  f"• 마지막 배포: {dep['last_deploy']} / 최근 결과: {dep['last_result']}",
                  f"• 자동 배포(2분마다): {dep['timer']}",
                  f"• 자동 일정: {'⏸ 멈춤' if self.paused else '▶️ 작동 중'}",
+                 self._flash_status(now),
                  f"• 오늘은 {'개장일' if open_today else '휴장일 (자동 브리핑 없음)'}",
                  f"• AI 작성: {'Claude ' + self.s.claude_model if self.s.anthropic_api_key else '❌ 키 없음 (숫자만 초안)'}",
                  f"• 발송 채널: {self.s.channel_kr or '❌ 미설정'}"]
@@ -734,6 +900,22 @@ class BriefingBot:
             await update.message.reply_text(f"🚨 배포 서비스를 시작하지 못했습니다: {type(e).__name__}. "
                                             "서버에서 install_autodeploy.sh 를 실행했는지 확인해주세요.")
 
+    async def cmd_autopause(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if self._is_admin(update):
+            st = flash.load_state()
+            st["paused"] = True
+            flash.save_state(st)
+            await update.message.reply_text("⏸ 주요 지표 자동 속보를 껐다옹. /autoresume 으로 다시 켜요.")
+
+    async def cmd_autoresume(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if self._is_admin(update):
+            st = flash.load_state()
+            st["paused"] = False
+            flash.save_state(st)
+            c = flash.cfg(self.s)
+            await update.message.reply_text(f"▶️ 주요 지표 자동 속보를 켰다옹. (시작 {c['start_at'][:16].replace('T', ' ')}, "
+                                            f"하루 최대 {c['max_per_day']}건)")
+
     async def cmd_pause(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if self._is_admin(update):
             self.paused = True
@@ -795,7 +977,7 @@ class BriefingBot:
         log.info("bot start (pid %s)", os.getpid())
         now = self._now()
         for d in self.store.pending():  # 재시작 전 대기 중이던 초안의 마감 다시 걸기
-            if d.kind not in KINDS:      # 없어진 브리핑 종류(예: 예전 opening)의 초안은 정리
+            if d.kind not in KINDS and d.kind != "flash":      # 없어진 브리핑 종류(예: 예전 opening)의 초안은 정리
                 d.status = EXPIRED
                 self.store.update(d)
                 continue
@@ -835,6 +1017,8 @@ class BriefingBot:
         app.add_handler(CommandHandler("alertlog", self.cmd_alertlog))
         app.add_handler(CommandHandler("log", self.cmd_log))
         app.add_handler(CommandHandler("deploy", self.cmd_deploy))
+        app.add_handler(CommandHandler("autopause", self.cmd_autopause))
+        app.add_handler(CommandHandler("autoresume", self.cmd_autoresume))
         app.add_handler(CommandHandler("pause", self.cmd_pause))
         app.add_handler(CommandHandler("resume", self.cmd_resume))
         app.add_handler(CommandHandler("event", self.cmd_event))
@@ -854,6 +1038,8 @@ class BriefingBot:
         if self.s.alerts.get("enabled", True) and self.s.channel_kr:
             minutes = int(self.s.alerts.get("check_every_minutes", 5))
             app.job_queue.run_repeating(self.job_alerts, interval=minutes * 60, first=30, name="alerts")
+        if flash.cfg(self.s)["enabled"] and self.s.channel_kr:
+            app.job_queue.run_repeating(self.job_flash, interval=60, first=45, name="flash")
         return app
 
 

@@ -142,7 +142,7 @@ def test_writer_failure_falls_back_to_numbers(setup):
 def test_build_app_schedules_jobs():
     app = botmod.BriefingBot(make_settings()).build()
     names = sorted(j.name for j in app.job_queue.jobs())
-    assert names == ["alerts", "closing", "early", "midday", "morning", "weekly"]
+    assert names == ["alerts", "closing", "early", "flash", "midday", "morning", "weekly"]
 
 
 def test_old_kind_drafts_are_expired_on_start(tmp_path):

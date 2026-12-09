@@ -1,0 +1,280 @@
+"""주요 지표 자동 속보 ①② 모의 테스트 (2026-12-09 요청).
+
+값 표시:
+- 예상치·이전치·발표 시각·ForexFactory 제목 = [실제: 나스닥 경제 일정·ForexFactory 12/9 16:2x 조회]
+  CPI 전월비 예상 -0.1%·이전 0.4%, 전년비 예상 3.7%·이전 3.7% / 근원 전월비 예상 0.2%·이전 0.3%, 전년비 예상 2.9%·이전 2.6%
+  신규 실업수당 예상 193K·이전 181K / FOMC 예상 4.25%·이전 4.00% (12/10 04:00)
+- 발표치·기사·언론사·선물 등 시세 = [임의] (아직 발표 전)
+"""
+import asyncio
+import json
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from kyungbun import bot as botmod, flash
+from kyungbun.review import DraftStore
+
+KST = ZoneInfo("Asia/Seoul")
+T = datetime(2026, 12, 10, 22, 30, tzinfo=KST)                                  # [실제: 나스닥]
+C = {**flash.DEFAULTS}
+FF = [{"country": "USD", "title": "Core CPI m/m", "forecast": "0.2%", "previous": "0.3%"},     # [실제: FF]
+      {"country": "USD", "title": "Core CPI y/y", "forecast": "2.9%", "previous": "2.6%"},
+      {"country": "USD", "title": "CPI m/m", "forecast": "-0.1%", "previous": "0.4%"},
+      {"country": "USD", "title": "CPI y/y", "forecast": "3.7%", "previous": "3.7%"}]
+
+
+def items(cpi=("0.0%", "3.8%"), core=("0.2%", "3.0%"), claims="190K", kst=T):
+    """나스닥 행 순서도 실제 응답 그대로 (CPI: 전월비 행이 먼저). 발표치는 [임의]."""
+    return [
+        {"name": "미국 소비자물가지수(CPI)", "kst": kst, "flag": "🇺🇸",
+         "rows": [{"consensus": "-0.1%", "previous": "0.4%", "actual": cpi[0]},
+                  {"consensus": "3.7%", "previous": "3.7%", "actual": cpi[1]}]},
+        {"name": "미국 근원 소비자물가지수(CPI)", "kst": kst, "flag": "🇺🇸",
+         "rows": [{"consensus": "0.2%", "previous": "0.3%", "actual": core[0]},
+                  {"consensus": "2.9%", "previous": "2.6%", "actual": core[1]}]},
+        {"name": "미국 신규 실업수당 청구건수", "kst": kst, "flag": "🇺🇸",
+         "rows": [{"consensus": "193K", "previous": "181K", "actual": claims}]},
+    ]
+
+
+def art(src, text, minutes=2):
+    return {"source": src, "title": text, "summary": "", "published_ts": (T + timedelta(minutes=minutes)).timestamp()}
+
+
+# [임의] 발표 직후 기사
+ARTICLES = [art("연합뉴스", "美 11월 소비자물가 전년비 3.8%↑…예상 웃돌아, 근원 CPI 3.0%"),
+            art("뉴시스", "미국 11월 CPI 전월 대비 0.0%, 근원 소비자물가 전월비 0.2%"),
+            art("이데일리", "美 신규 실업수당 청구 19만건…예상 하회")]
+
+
+def test_auto_flash_text_and_gates_pass():
+    res = flash.evaluate(items(), T + timedelta(minutes=2), C, FF, ARTICLES)
+    assert res["ok"], res["gates"]
+    assert res["text"].splitlines()[:5] == [
+        "🚨 미국 11월 CPI(전년비) 3.8% · 예상 3.7% · 이전 3.7% → 예상 상회",
+        "🚨 미국 11월 CPI(전월비) 0.0% · 예상 -0.1% · 이전 0.4% → 예상 상회",
+        "🚨 미국 11월 근원 CPI(전년비) 3.0% · 예상 2.9% · 이전 2.6% → 예상 상회",
+        "🚨 미국 11월 근원 CPI(전월비) 0.2% · 예상 0.2% · 이전 0.3% → 예상 부합",
+        "🚨 미국 신규 실업수당 청구건수 190K · 예상 193K · 이전 181K → 예상 하회"]
+    assert res["text"].splitlines()[-1].startswith("(12/10 22:30 발표 · 출처: 나스닥 경제지표 일정")
+    assert [g for g, ok, _ in res["gates"]] == ["G1", "G2", "G3", "G4", "G5"]
+
+
+def test_g1_waits_then_review():
+    only_nasdaq = flash.evaluate(items(), T + timedelta(minutes=2), C, FF, [])
+    assert not only_nasdaq["ok"] and only_nasdaq["pending"]                  # 기사 기다림
+    late = flash.evaluate(items(), T + timedelta(minutes=7), C, FF, [])
+    assert not late["ok"] and not late["pending"]                             # 6분 지나면 검수 요청
+    preview = [art("한국경제", "미국 11월 CPI 3.8% 예상", minutes=-30)]       # 발표 전 기사는 출처로 안 셈
+    assert not flash.evaluate(items(), T + timedelta(minutes=7), C, FF, preview)["ok"]
+    wrong_month = [art("연합뉴스", "美 10월 소비자물가 3.8%")]                 # G3: 기준 기간이 다른 기사
+    assert flash.evaluate(items(), T + timedelta(minutes=7), C, FF, wrong_month)["gates"][0][1] is False
+
+
+def test_g2_range_and_g3_labels():
+    far = flash.evaluate(items(cpi=("0.0%", "4.5%")), T + timedelta(minutes=2), C, FF,
+                         ARTICLES + [art("연합뉴스", "美 11월 소비자물가 4.5%")])
+    g2 = dict((g, (ok, why)) for g, ok, why in far["gates"])["G2"]
+    assert g2[0] is False and "차이 0.8" in g2[1] and not far["pending"]   # 즉시 검수 요청
+    nolabel = flash.evaluate(items(), T + timedelta(minutes=2), C, [], ARTICLES)    # ForexFactory 없음 → 구분 모름
+    g3 = dict((g, ok) for g, ok, _ in nolabel["gates"])["G3"]
+    assert g3 is False and not nolabel["ok"]
+
+
+def test_g4_g5_on_edited_text():
+    good = "🚨 미국 11월 CPI(전년비) 3.8% · 예상 3.7%"
+    assert all(ok for _, ok, _ in flash.reaction_gates(good, [good]))
+    bad = good + " → 증시 하락할 것으로 보입니다"
+    assert not dict((g, ok) for g, ok, _ in flash.reaction_gates(bad, [good]))["G4"]
+    wrong = good.replace("3.8%", "3.9%")
+    assert not dict((g, ok) for g, ok, _ in flash.reaction_gates(wrong, [good]))["G5"]
+    assert not dict((g, ok) for g, ok, _ in flash.reaction_gates("📊 발표치 수집 전", []))["G4"]
+
+
+def test_fomc_line_and_start_at_excludes_tonight():
+    fomc = {"name": "미국 FOMC 금리 결정", "kst": datetime(2026, 12, 10, 4, 0, tzinfo=KST), "flag": "🇺🇸",
+            "rows": [{"consensus": "4.25%", "previous": "4.00%", "actual": "4.25%"}]}          # 발표치 [임의]
+    # 오늘 밤(12/10 04:00) FOMC 는 시작 시각(12/10 12:00) 전이라 대상 아님
+    assert flash.due_groups([fomc], fomc["kst"] + timedelta(minutes=2), C, {"paused": False, "days": {}}) == []
+    cpi = items()
+    assert len(flash.due_groups(cpi, T + timedelta(minutes=2), C, {"paused": False, "days": {}})[0]) == 3   # 내일 22:30 CPI 는 대상
+    arts = [{"source": "뉴시스", "title": "연준 기준금리 4.00~4.25%로 인상", "summary": "",
+             "published_ts": (fomc["kst"] + timedelta(minutes=3)).timestamp()}]
+    res = flash.evaluate([fomc], fomc["kst"] + timedelta(minutes=3), C, [], arts, ["점도표 내년 말 중간값 4.00%"])
+    assert res["text"].splitlines()[0] == "🚨 FOMC 기준금리 4.25% · 예상 4.25% · 이전 4.00% → 인상, 예상 부합"
+    assert res["text"].splitlines()[1] == "• 점도표 내년 말 중간값 4.00%" and res["ok"]
+
+
+def test_count_forms_and_value_in():
+    assert "19만" in flash.count_forms(190000) and "6만4천" in flash.count_forms(64000)
+    assert flash.value_in("비농업 고용 6만4천 명 증가", "64K")
+    assert flash.value_in("금리 3.50~3.75%로", "3.75%", rate_decision=True)
+    assert flash.value_in("CPI 3.80% 상승", "3.8%") and not flash.value_in("CPI 13.8%", "3.8%")
+
+
+def test_reaction_text_and_correction():
+    k = T.timestamp()
+    bars = {"NQ=F": [(k - 300, 25000.0), (k + 600, 24887.5)],         # [임의] -0.45%
+            "^TNX": [(k - 300, 4.150), (k + 600, 4.182)],              # [임의] +3.2bp
+            "DX-Y.NYB": [(k - 300, 99.00), (k + 600, 99.20)]}          # [임의] +0.20%
+    text, missing = flash.reaction_text(items(), T + timedelta(minutes=15), bars.__getitem__)
+    assert text == ("📊 미국 11월 CPI · 미국 11월 근원 CPI · 미국 신규 실업수당 청구건수 발표 15분 뒤 시장 (발표 직전 22:30 → 22:45)\n"
+                    "• 나스닥100 선물 -0.45% · 미국 10년물 +3.2bp · 달러인덱스 +0.20%")
+    assert missing == [] and all(ok for _, ok, _ in flash.reaction_gates(text, [text]))
+    kr = [{"name": "한국은행 기준금리 결정", "kst": T, "flag": "🇰🇷", "rows": []}]
+    assert flash.reaction_symbols(kr)[2][1] == "원/달러"
+    sent = [{"name": "미국 소비자물가지수(CPI)", "kst": T.isoformat(),
+             "rows": flash.rows_of(items()[0], FF)[0]}]
+    assert flash.correction(sent, items(), FF) == ""
+    fix = flash.correction(sent, items(cpi=("0.0%", "3.9%")), FF)            # 나스닥이 값을 고침 [임의]
+    assert fix == "🔁 정정\n• 미국 11월 CPI(전년비): 3.9% (앞서 3.8%로 잘못 전함)"
+
+
+# ---------- 봇 흐름 (가짜 텔레그램) ----------
+class FakeBot:
+    def __init__(self):
+        self.sent, self._id = [], 100
+
+    async def send_message(self, chat_id, text, **kw):
+        self._id += 1
+        self.sent.append(SimpleNamespace(chat_id=chat_id, text=text, kw=kw, message_id=self._id))
+        return self.sent[-1]
+
+    async def edit_message_reply_markup(self, **kw):
+        return None
+
+
+class FakeJQ:
+    def __init__(self):
+        self.jobs = []
+
+    def run_once(self, cb, when, data=None, name=None):
+        self.jobs.append((name, data))
+
+
+@pytest.fixture
+def fb(tmp_path, monkeypatch):
+    from tests.test_bot_flow import make_settings
+    monkeypatch.setattr(flash, "STATE_FILE", tmp_path / "flash_state.json")
+    monkeypatch.setattr(botmod, "DATA_DIR", tmp_path)
+    b = botmod.BriefingBot(make_settings())
+    b.store = DraftStore(tmp_path / "drafts.json")
+    from kyungbun.sources import ffcal, yahoo
+    monkeypatch.setattr(ffcal, "fetch", lambda: FF)
+    k = T.timestamp()
+    bars = {"NQ=F": [(k - 300, 25000.0), (k + 600, 24887.5)], "^TNX": [(k - 300, 4.150), (k + 600, 4.182)],
+            "DX-Y.NYB": [(k - 300, 99.00), (k + 600, 99.20)]}
+    monkeypatch.setattr(yahoo, "_bars", lambda s, r: bars[s])
+    return b, FakeBot(), SimpleNamespace(bot=None, job_queue=FakeJQ()), monkeypatch
+
+
+def run_at(b, fbot, ctx, when):
+    b._now = lambda: when
+    ctx.bot = fbot
+    asyncio.run(b.job_flash(ctx))
+
+
+def test_bot_auto_number_then_reaction(fb):
+    b, fbot, ctx, mp = fb
+    mp.setattr(flash, "schedule", lambda now: items())
+    mp.setattr(flash, "articles_for", lambda g, s: ARTICLES)
+    run_at(b, fbot, ctx, T + timedelta(minutes=2))
+    ch = [m for m in fbot.sent if m.chat_id == "@test_channel"]
+    assert len(ch) == 1 and ch[0].text.startswith("🚨 미국 11월 CPI(전년비) 3.8%")
+    admin = [m.text for m in fbot.sent if m.chat_id == 111]
+    assert any("✅ G1" in t and "✅ G5" in t for t in admin)                 # 발송 뒤 게이트 내역은 관리자에게만
+    run_at(b, fbot, ctx, T + timedelta(minutes=5))                            # 중복 발송 없음
+    assert len([m for m in fbot.sent if m.chat_id == "@test_channel"]) == 1
+    run_at(b, fbot, ctx, T + timedelta(minutes=15))
+    ch = [m for m in fbot.sent if m.chat_id == "@test_channel"]
+    assert len(ch) == 2 and ch[1].text.startswith("📊") and "나스닥100 선물 -0.45%" in ch[1].text
+    st = flash.load_state()
+    assert st["days"]["2026-12-10"]["count"] == 2 and st["days"]["2026-12-10"]["events"][T.isoformat()]["done"]
+
+
+def test_bot_gate_fail_goes_to_review_and_reaction_too(fb):
+    b, fbot, ctx, mp = fb
+    mp.setattr(flash, "schedule", lambda now: items())
+    mp.setattr(flash, "articles_for", lambda g, s: [])                        # 기사 없음 → G1 실패
+    run_at(b, fbot, ctx, T + timedelta(minutes=2))
+    assert fbot.sent == []                                                    # 기다림
+    run_at(b, fbot, ctx, T + timedelta(minutes=7))
+    assert not [m for m in fbot.sent if m.chat_id == "@test_channel"]
+    d = b.store.pending()[0]
+    assert d.kind == "flash" and d.text.startswith("🚨 미국 11월 CPI") and any("G1" in c for c in d.checks)
+    assert any("검수 요청으로 전환한 이유: 게이트 실패: G1" in m.text for m in fbot.sent)
+    run_at(b, fbot, ctx, T + timedelta(minutes=15))                           # ①이 자동이 아니면 ②도 검수 요청
+    assert not [m for m in fbot.sent if m.chat_id == "@test_channel"]
+    assert len(b.store.pending()) == 2 and b.store.pending()[1].text.startswith("📊")
+
+
+def test_bot_pause_cap_and_correction(fb):
+    b, fbot, ctx, mp = fb
+    mp.setattr(flash, "schedule", lambda now: items())
+    mp.setattr(flash, "articles_for", lambda g, s: ARTICLES)
+    st = flash.load_state()
+    st["paused"] = True
+    flash.save_state(st)
+    run_at(b, fbot, ctx, T + timedelta(minutes=2))
+    assert fbot.sent == []                                                    # /autopause
+    st["paused"] = False
+    st["days"]["2026-12-10"] = {"count": 10, "events": {}}
+    flash.save_state(st)
+    run_at(b, fbot, ctx, T + timedelta(minutes=2))
+    assert not [m for m in fbot.sent if m.chat_id == "@test_channel"]       # 하루 10건 한도 → 검수 요청
+    assert b.store.pending() and any("하루 최대 10건" in m.text for m in fbot.sent)
+
+    # 정정: 보낸 뒤 나스닥 값이 바뀜
+    st = flash.load_state()
+    st["days"]["2026-12-10"] = {"count": 0, "events": {}}
+    flash.save_state(st)
+    fbot.sent.clear()
+    run_at(b, fbot, ctx, T + timedelta(minutes=2))
+    mp.setattr(flash, "schedule", lambda now: items(cpi=("0.0%", "3.9%")))
+    run_at(b, fbot, ctx, T + timedelta(minutes=15))
+    fixes = [d for d in b.store.pending() if d.text.startswith("🔁 정정")]
+    assert fixes and "3.9% (앞서 3.8%로 잘못 전함)" in fixes[0].text
+
+
+def test_autopause_commands(fb):
+    b, fbot, ctx, mp = fb
+    replies = []
+
+    async def reply(t, **k):
+        replies.append(t)
+    upd = SimpleNamespace(effective_user=SimpleNamespace(id=111), effective_chat=SimpleNamespace(id=111),
+                          message=SimpleNamespace(reply_text=reply, text="/autopause"))
+    asyncio.run(b.cmd_autopause(upd, ctx))
+    assert flash.load_state()["paused"] and "껐다옹" in replies[-1]
+    asyncio.run(b.cmd_autoresume(upd, ctx))
+    assert not flash.load_state()["paused"] and "켰다옹" in replies[-1]
+
+
+def test_replay_uses_only_articles_within_wait(monkeypatch):
+    from tests.test_bot_flow import make_settings
+    s = make_settings()
+    late = art("한국경제", "美 11월 소비자물가 3.8%", minutes=30)                      # 6분 뒤 기사 → 재현에서 제외 [임의]
+    monkeypatch.setattr(flash, "schedule", lambda now, get=None: items())
+    monkeypatch.setattr(flash, "articles_for", lambda g, st, search=None, age=2: ARTICLES + [late])
+    out = flash.replay(s, "2026-12-10 22:30", ff_fetch=lambda: FF, bars_of=lambda sym: [])
+    assert "① 자동 발송" in out and "🚨 미국 11월 CPI(전년비) 3.8%" in out and "기사: 발표 뒤 6분 안에 나온 3건만" in out
+    assert "② 시장 반응 값 없음" in out
+
+
+def test_fed_statement_as_second_source():
+    """연준 성명 문장 형식 [실제: federalreserve.gov 10/28 성명 'at 3-3/4 to 4 percent'], 12/9 성명·시각은 [임의]."""
+    k = datetime(2026, 12, 10, 4, 0, tzinfo=KST)
+    feed = ("<rss><channel><item><title>Federal Reserve issues FOMC statement</title>"
+            "<link><![CDATA[https://www.federalreserve.gov/newsevents/pressreleases/monetary20261209a.htm]]></link>"
+            "<pubDate><![CDATA[Wed, 09 Dec 2026 19:00:00 GMT]]></pubDate></item></channel></rss>")
+    page = "<p>The Committee decided to raise the target range for the federal funds rate to 4 to 4-1/4 percent.</p>"
+    src = flash.official_sources([{"name": "미국 FOMC 금리 결정", "kst": k}],
+                                 get_text=lambda url: feed if url == flash.FED_FEED else page)
+    assert src == [{"source": "연준 성명", "published_ts": k.timestamp(), "summary": "", "title": "FOMC 기준금리 4.00~4.25%"}]
+    fomc = {"name": "미국 FOMC 금리 결정", "kst": k, "flag": "🇺🇸",
+            "rows": [{"consensus": "4.25%", "previous": "4.00%", "actual": "4.25%"}]}
+    res = flash.evaluate([fomc], k + timedelta(minutes=2), C, [], src)
+    assert res["ok"] and "연준 성명" in dict((g, w) for g, _, w in res["gates"])["G1"]

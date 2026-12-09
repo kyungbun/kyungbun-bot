@@ -5,6 +5,7 @@
   python -m kyungbun preview closing --offline 인터넷 없이 예시 데이터로 출력 (AI 키 있으면 AI 사용)
   python -m kyungbun regen 2026-12-07          그날 4개 브리핑을 새 코드로 다시 만들어 수정 전/후 비교 (관리자 DM)
   python -m kyungbun replaycheck 2026-12-07    스냅샷 원본 값 vs 재현 값 나란히 (AI·외부 요청 없음)
+  python -m kyungbun flashreplay "2026-12-10 04:00"  그 시각 발표 지표의 자동 속보 ①② 를 실제 데이터로 재현 (발송 안 함)
 """
 from __future__ import annotations
 
@@ -129,6 +130,8 @@ def main(argv=None):
     rc = sub.add_parser("replaycheck", help="스냅샷 원본 값과 재현 값을 나란히 비교 (AI·외부 요청 없음)")
     rc.add_argument("day", type=date.fromisoformat, help="예: 2026-12-07")
     rc.add_argument("--kind", default="morning", choices=KINDS)
+    fr = sub.add_parser("flashreplay", help="지표 자동 속보 ①② 를 실제 데이터로 재현 (발송 안 함)")
+    fr.add_argument("when", help="발표 시각(KST), 예: '2026-12-10 04:00'")
     args = p.parse_args(argv)
 
     if args.cmd == "setkey":
@@ -157,6 +160,9 @@ def main(argv=None):
     elif args.cmd == "replaycheck":
         from .replaycheck import report
         print(report(settings, args.day, args.kind))
+    elif args.cmd == "flashreplay":
+        from .flash import replay
+        print(replay(settings, args.when))
 
 
 if __name__ == "__main__":
