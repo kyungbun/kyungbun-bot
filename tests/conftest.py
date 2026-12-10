@@ -85,3 +85,13 @@ def _isolated_flash(tmp_path, monkeypatch):
     def blocked(sym):
         raise RuntimeError("테스트 중 일봉 접속 차단")
     monkeypatch.setattr(releases, "_daily_closes", blocked)
+
+
+@pytest.fixture(autouse=True)
+def _no_surprise_network(monkeypatch):
+    """실적 서프라이즈 표: 테스트 중 인터넷에 나가지 않게."""
+    from kyungbun import releases
+
+    def blocked(sym):
+        raise RuntimeError("테스트 중 실적 서프라이즈 접속 차단")
+    monkeypatch.setattr(releases, "surprise_rows", blocked)

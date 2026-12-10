@@ -223,16 +223,21 @@ def parse_earnings(rows: list[dict], et_day: date, min_cap_billion: float = 100,
         name = EARN_NAMES.get(sym) or re.sub(r",? (Inc|Corp|Corporation|Ltd|Limited|plc|N\.V\.|Co)\.?$", "",
                                              _clean(r.get("name")))
         timing = _clean(r.get("time"))
+        release = None             # 발표 시각(대략): 지나면 일정에서 빼고 '발표 결과'로 (12/10 요청)
         if timing == "time-after-hours":
             kst_date, when = et_day + timedelta(days=1), "새벽, 미국 장 마감 후"
+            release = datetime(et_day.year, et_day.month, et_day.day, 16, 5, tzinfo=ET).astimezone(KST)
         elif timing == "time-pre-market":
             kst_date, when = et_day, "저녁, 미국 장 시작 전"
+            release = datetime(et_day.year, et_day.month, et_day.day, 7, 0, tzinfo=ET).astimezone(KST)
         else:
             kst_date, when = et_day, "미국 시간 미정"
         eps = _clean(r.get("epsForecast"))
         text = f"🇺🇸 {name}({sym}) 실적 발표 ({when}" + (f", 예상 EPS {eps}" if eps else "") + ")"
         out.append({"kst": None, "kst_date": kst_date, "text": text,
-                    "priority": 2 if sym in EARN_NAMES else 3})   # 꼭 챙길 종목은 2순위
+                    "priority": 2 if sym in EARN_NAMES else 3,   # 꼭 챙길 종목은 2순위
+                    "earnings": {"symbol": sym, "name": name, "et_day": et_day.isoformat(), "release_kst": release,
+                                 "eps_forecast": eps, "eps": _clean(r.get("eps")), "surprise": _clean(r.get("surprise"))}})
     return out
 
 

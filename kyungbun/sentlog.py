@@ -51,8 +51,17 @@ def stocks_in(text: str, snap: dict) -> dict[str, float]:
     return out
 
 
+def mentions_expert(text: str, firm: str, name: str) -> bool:
+    """본문에 '증권사 이름' 형식('키움증권 한지영', '한지영 키움증권 연구원')으로 나왔는가. 투자자 주체(외국인 등)는 아님."""
+    from .sources.experts import INVESTORS
+    if not name or not firm or name in INVESTORS:
+        return False
+    f, n = re.escape(firm), re.escape(name)
+    return bool(re.search(rf"{f}\s*{n}|{n}\s*\(?{f}", text))
+
+
 def experts_in(text: str, snap: dict) -> list[dict]:
-    return [v for v in snap.get("expert_views") or [] if v.get("name") and v["name"] in text]
+    return [v for v in snap.get("expert_views") or [] if mentions_expert(text, v.get("firm", ""), v.get("name", ""))]
 
 
 def _tokens(title: str) -> set[str]:
@@ -85,6 +94,7 @@ def record(day: date, kind: str, text: str, snap: dict) -> dict:
     for v in views:
         if v["name"] not in sent["experts"]:
             sent["experts"].append(v["name"])
+        sent.setdefault("expert_firms", {})[v["name"]] = v.get("firm", "")
         if v.get("link") and v["link"] not in sent["links"]:
             sent["links"].append(v["link"])
     if views:

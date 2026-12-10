@@ -239,16 +239,33 @@ def check_cleanliness(text: str) -> list[str]:
     """[7] 빈 섹션·내부 문구가 없는가. (테스트 재현 초안의 첫 줄 '🧪 스냅샷 재현: …' 표시는 제외)"""
     text = "\n".join(l for l in text.splitlines() if not l.startswith("🧪 스냅샷 재현"))
     fails = [f"내부 문구 포함: '{p}'" for p in writer.BANNED_PHRASES if p in text]
+    fails += [f"금지 표현(반복): '{p}'" for p in writer.TONE_BANNED if p in text.replace("  ", " ")]
     if writer.drop_empty_sections(text) != re.sub(r"\n\s*\n", "\n\n", text).strip():
         fails.append("내용 없는 섹션 제목이 남아 있음")
     return fails
 
 
+def check_flow_turn(text: str, snap: dict) -> list[str]:
+    """연속 기록이 깨진 주체(DATA flow_turns)가 첫 문장(인사)에 나오는가 (12/10 요청 2)."""
+    turns = snap.get("flow_turns") or []
+    if not turns:
+        return []
+    body = [l.strip() for l in text.splitlines() if l.strip()]
+    first = " ".join(body[1:2])            # 제목 다음 줄 = 첫 인사
+    missing = [t for t in turns if t["actor"] not in first]
+    return [f"첫 문장에 수급 전환이 없음: {t['text']}" for t in missing[:1]]
+
+
 def check_repeats(text: str, snap: dict) -> list[str]:
     """[8] 오늘 이미 보낸 종목·전문가를 반복하지 않았는가 (snap['already_sent'] 기준)."""
     sent = snap.get("already_sent") or {}
-    fails = [f"오늘 이미 소개한 전문가 반복: {n}" for n in sent.get("experts", []) if n and n in text]
-    return fails
+    from .sentlog import mentions_expert
+    firms = dict(sent.get("expert_firms") or {})
+    for v in snap.get("expert_views") or []:
+        firms.setdefault(v.get("name", ""), v.get("firm", ""))
+    # 전문가 섹션의 '증권사 이름' 형식만 (외국인·기관 같은 투자자 주체, 증권사를 모르는 옛 기록은 제외)
+    return [f"오늘 이미 소개한 전문가 반복: {firms[n]} {n}" for n in sent.get("experts", [])
+            if mentions_expert(text, firms.get(n, ""), n)]
 
 
 # 조건·가정·가능성 표현: '~면', '~ㄹ 경우', '가능', '~수 있', '여부', '변수' 등
@@ -654,6 +671,7 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     out = repeat.check(text, snap) + repeat.self_check(text, snap) + sentlog.check(text, snap)[1]
     out += core_theme_warnings(snap)
     out += person_warnings(text, snap)
+    out += check_flow_turn(text, snap)
     from . import usnews
     out += usnews.check_moves(text, snap)[1]
     out += snap.get("release_warnings") or []

@@ -341,9 +341,17 @@ def _calendar_items(settings: Settings, errors, start: date, end: date) -> tuple
     return items, manual
 
 
-def _calendar(settings: Settings, errors, start: date, end: date) -> list[dict]:
+def drop_released(items: list[dict], now: datetime | None) -> list[dict]:
+    """이미 발표된 실적(발표 시각 지남)은 일정에서 뺌 → 📢 발표 결과에서 다룸 (12/10 요청)."""
+    if now is None:
+        return items
+    return [i for i in items if not ((i.get("earnings") or {}).get("release_kst") and i["earnings"]["release_kst"] <= now)]
+
+
+def _calendar(settings: Settings, errors, start: date, end: date, now: datetime | None = None) -> list[dict]:
     """직접 등록한 일정 + 자동 수집 일정(경제지표·미국 대형주 실적·국내 옵션만기)을 날짜별로."""
     items, manual = _calendar_items(settings, errors, start, end)
+    items = drop_released(items, now)
     cfg = settings.raw.get("calendar", {}) or {}
     return econcal.group(econcal.top(items, int(cfg.get("max_items", 14))), manual)
 
@@ -397,12 +405,13 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool, ne
     - 화~금: 오늘 일정 + 내일 일정 + 모레 이후 1주일 안의 주요 이벤트(FOMC·CPI 등)는 'D-2'처럼 남은 날짜와 함께
     D-N 표시는 '다가오는 주요 일정'에만 (내일 일정에는 붙이지 않음)."""
     if week_start:
-        week = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()))
+        week = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()), now=now)
         todays = [d for d in week if d["date"] == today.isoformat()]
         return {"this_week_events": week, "today_events": todays[0]["items"] if todays else [],
                 "tomorrow_events": [], "upcoming_key": []}
     tomorrow = next_day or today + timedelta(days=1)     # 마감시황은 다음 거래일 (금요일 → 월요일)
     items, manual = _calendar_items(settings, errors, today, max(tomorrow, today + timedelta(days=UPCOMING_DAYS)))
+    items = drop_released(items, now)
     cfg = settings.raw.get("calendar", {}) or {}
 
     def dday(it):
@@ -632,8 +641,12 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         # 장중 수급은 오늘 날짜 데이터일 때만 (전일 수치가 섞이지 않게)
         snap["investor_flows_intraday"] = {code: f for code, f in _flows(errors).items()
                                            if str(f.get("date") or "").replace("-", "")[:8] == today}
-        from .closingctx import flow_lead
+        from .closingctx import flow_lead, flow_turns
         snap["flow_lead"] = flow_lead(snap["investor_flows_intraday"])     # 수급 해석: 순매수 1위 주체 중심
+        try:                                       # 연속 순매수·순매도 기록이 장중에 깨졌으면 첫 문장의 중심으로
+            snap["flow_turns"] = flow_turns(now.date(), snap["investor_flows_intraday"], settings.extra_holidays)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"수급 연속 기록 전환: {type(e).__name__}: {e}")
         fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
         errors += errs
         apply_seoul_fx(fx, now.date(), kind, now, settings, errors)

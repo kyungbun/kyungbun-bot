@@ -126,6 +126,41 @@ def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holiday
     return out
 
 
+KOR_DAYS = {2: "이틀", 3: "사흘", 4: "나흘", 5: "닷새", 6: "엿새", 7: "이레", 8: "여드레", 9: "아흐레", 10: "열흘"}
+TURN_LOOKBACK = 10
+TURN_MIN = 2              # 이 거래일 이상 같은 방향이었을 때만 '연속 기록'
+
+
+def flow_turns(today: date, flows: dict, holidays=(), load=None, snap_dir: Path | None = None,
+               live: bool = True) -> list[dict]:
+    """연속 순매수·순매도 기록이 있던 주체가 오늘 방향을 바꿨는가 (12/10: 나흘 연속 팔던 외국인이 10:00 +661억).
+    [{code, actor, days, prev_side, side, amount, text}] - 전 거래일까지 마감 수급(closing_flows)으로 연속 일수를 셈."""
+    load = load or (lambda d: _closing_flows(d, snap_dir))
+    prev = [(d, load(d) or {}) for d in _prev_days(today, TURN_LOOKBACK, holidays)]
+    out = []
+    for code, f in (flows or {}).items():
+        for actor, key in FLOW_ACTORS + (("기타법인", None),):
+            now_v = _other(f) if key is None else f.get(key)
+            if not now_v:
+                continue
+            sign = 1 if now_v > 0 else -1
+            days = 0
+            for _, pf in prev:
+                pv = (_other(pf[code]) if key is None else pf[code].get(key)) if code in pf else None
+                if not pv or pv * sign > 0:          # 값 없음·0·오늘과 같은 방향이면 기록 끝
+                    break
+                days += 1
+            if days < TURN_MIN:
+                continue
+            prev_side, side = ("순매도", "순매수") if sign > 0 else ("순매수", "순매도")
+            when = "오늘 장중" if live else "오늘"
+            out.append({"code": code, "actor": actor, "days": days, "prev_side": prev_side, "side": side,
+                        "amount": now_v,
+                        "text": f"{INDEX_NAME.get(code, code)} {actor}: {days}거래일({KOR_DAYS.get(days, f'{days}일')}) 연속 "
+                                f"{prev_side} 뒤 {when} {now_v:+,.0f}억 {side}로 전환"})
+    return out
+
+
 def _slot_pct(day: date, kind: str, code: str, snap_dir: Path | None, settings) -> float | None:
     from . import regen
     sp = regen.find_snapshot(day, kind, None, folder=snap_dir, settings=settings)
@@ -267,6 +302,10 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
         out["other_streak"] = other_streak(day, flows, snap_dir, getattr(settings, "extra_holidays", ()))
     except Exception as e:  # noqa: BLE001
         errors.append(f"기타법인 연속: {type(e).__name__}: {e}")
+    try:
+        out["flow_turns"] = flow_turns(day, flows, getattr(settings, "extra_holidays", ()), snap_dir=snap_dir, live=False)
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"수급 연속 기록 전환: {type(e).__name__}: {e}")
     ranges = {}
     for code in INDEX_NAME:
         try:

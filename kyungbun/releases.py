@@ -368,13 +368,111 @@ def session_reaction(release: datetime, now: datetime, daily_of=None) -> str:
     return f"미국장 하루 반응({sess:%m/%d} 종가, 전일 종가 대비): " + " · ".join(parts) if parts else ""
 
 
+# ---------- 미국 대형주 실적 결과 (12/10 요청: 일정에 있던 실적은 발표 뒤 첫 브리핑에 EPS 결과) ----------
+SURPRISE_URL = "https://api.nasdaq.com/api/company/{sym}/earnings-surprise"
+EPS_RX = re.compile(r"(?:주당\s?순이익|EPS)[^0-9\n]{0,20}?(\d{1,3}\.\d{1,2})\s?달러")
+EPS_FC_RX = re.compile(r"(?:예상치|예상|전망치|컨센서스)\s?(\d{1,3}\.\d{1,2})\s?달러")
+
+
+def _money(v) -> float | None:
+    try:
+        return float(str(v).replace("$", "").replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def surprise_rows(sym: str) -> list[dict]:
+    import requests
+    r = requests.get(SURPRISE_URL.format(sym=sym), headers=econcal.HEADERS, timeout=15)
+    r.raise_for_status()
+    return ((((r.json() or {}).get("data") or {}).get("earningsSurpriseTable") or {}).get("rows")) or []
+
+
+def earnings_actual(e: dict, et_rows: list[dict] | None, surprise_of=None, texts_of=None) -> tuple[float | None, str]:
+    """(EPS 실제치, 출처). 1) 나스닥 실적 일정의 EPS 2) 나스닥 회사별 실적 서프라이즈 표(그날 발표분)
+    3) 기사 2곳(서로 다른 언론사) 일치. 못 구하면 (None, '').
+    예상치는 실제치와 같은 출처 기준으로 e['eps_forecast'] 를 맞춤 (12/10: 기사 예상 3.83달러 vs 나스닥 3.45달러로 기준이 다름)."""
+    row = next((r for r in et_rows or [] if econcal._clean(r.get("symbol")) == e["symbol"]), None)
+    v = _money((row or {}).get("eps"))
+    if v is not None:
+        return v, "나스닥 실적 일정"
+    et_day = date.fromisoformat(e["et_day"])
+    try:
+        for r in (surprise_of or surprise_rows)(e["symbol"]):
+            try:
+                rep = datetime.strptime(str(r.get("dateReported")), "%m/%d/%Y").date()
+            except ValueError:
+                continue
+            if rep == et_day and _money(r.get("eps")) is not None:
+                if _money(r.get("consensusForecast")) is not None:
+                    e["eps_forecast"] = str(r["consensusForecast"])
+                return _money(r["eps"]), "나스닥 실적 서프라이즈"
+    except Exception:  # noqa: BLE001
+        pass
+    if texts_of is not None:
+        fc = _money(e.get("eps_forecast"))
+        texts = [(src, t) for src, t in texts_of([f"{e['name']} 실적 주당순이익", f"{e['name']} EPS"])
+                 if e["name"] in t or e["symbol"] in t]
+        got = agreed(texts, EPS_RX)
+        if got and (fc is None or abs(float(got[0]) - fc) <= abs(fc) * 0.5):
+            fc_art = agreed(texts, EPS_FC_RX)       # 기사 예상치가 2곳 일치하면 그 기준으로, 아니면 예상치 비교 안 함
+            e["eps_forecast"] = fc_art[0] if fc_art else ""
+            return float(got[0]), f"기사 {len(got[1])}곳 일치 ({', '.join(got[1][:3])})"
+    return None, ""
+
+
+def earnings_line(e: dict, actual: float) -> tuple[str, str]:
+    """('브로드컴(AVGO) 실적: EPS 3.55달러 · 예상 3.45달러 → 예상 상회(+2.9%)', 서프라이즈 방향)."""
+    fc = _money(e.get("eps_forecast"))
+    if fc is None:
+        return f"{e['name']}({e['symbol']}) 실적: EPS {actual:.2f}달러", ""
+    if round(actual, 2) == round(fc, 2):
+        sup = "예상 부합"
+    else:
+        sup = "예상 상회" if actual > fc else "예상 하회"
+    pct = f"({(actual - fc) / abs(fc) * 100:+.1f}%)" if fc and sup != "예상 부합" else ""
+    return f"{e['name']}({e['symbol']}) 실적: EPS {actual:.2f}달러 · 예상 {fc:.2f}달러 → {sup}{pct}", sup
+
+
+def earnings_results(start: datetime, now: datetime, errors: list[str], get=None, surprise_of=None, texts_of=None,
+                     min_cap_billion: float = 100, per_day: int = 6) -> tuple[list[dict], list[str]]:
+    """직전 브리핑 이후 발표된(발표 시각 지남) 주요 실적의 결과 줄. 실제치를 못 구하면 본문에서 빼고 경고."""
+    get = get or econcal._get
+    out, warns = [], []
+    d, end = start.astimezone(econcal.ET).date() - timedelta(days=1), now.astimezone(econcal.ET).date()
+    while d <= end:
+        try:
+            rows = get(econcal.EARN_URL, d)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"실적 결과 일정 {d}: {type(e).__name__}: {e}")
+            rows = []
+        for it in econcal.parse_earnings(rows, d, min_cap_billion, per_day):
+            e = it.get("earnings") or {}
+            k = e.get("release_kst")
+            if not k or not (start < k <= now):
+                continue
+            actual, src = earnings_actual(e, rows, surprise_of, texts_of)
+            when = f"{k.month}/{k.day} 새벽" if k.hour < 9 else f"{k.month}/{k.day} {k:%H:%M}경"
+            if actual is None:
+                warns.append(f"실적 결과 수집 실패: {e['name']}({e['symbol']}) ({when} 발표) - EPS 실제치 없음 → 채널 본문에서 뺌")
+                continue
+            line, sup = earnings_line(e, actual)
+            if not src.startswith("나스닥"):
+                warns.append(f"실적 결과 확인 필요: {e['name']} EPS {actual:.2f}달러 - {src}")
+            out.append({"name": f"{e['name']} 실적", "display": f"{e['name']} 실적", "title": f"{e['name']} 실적",
+                        "kst": k.isoformat(), "time": when, "lines": [line], "reaction": "", "session": "",
+                        "surprise": [sup] if sup else [], "fomc": False, "earnings": True, "source": src})
+        d += timedelta(days=1)
+    return out, warns
+
+
 def wants_reaction(name: str, sups: list[str]) -> bool:
     """시장 반응 줄: 핵심 지표(FOMC·미국 CPI·고용)이거나 예상과 다를 때만 (예상 부합 일반 지표엔 원인처럼 읽혀서 안 붙임)."""
     return name in CORE or any(s in ("예상 상회", "예상 하회") for s in sups)
 
 
 def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None, bars_of=None,
-            texts_of=None, state=None, daily_of=None) -> tuple[list[dict], list[str]]:
+            texts_of=None, state=None, daily_of=None, surprise_of=None) -> tuple[list[dict], list[str]]:
     """(이번 브리핑에 넣을 발표 결과 [{name, title, time, lines, reaction, ...}], 검수 메시지용 경고)
     발표치를 못 구한 지표는 채널 본문에서 빼고 경고로만."""
     start = window_start(now, settings)
@@ -394,8 +492,16 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
         except Exception as e:  # noqa: BLE001
             errors.append(f"발표 결과 일정 {d}: {type(e).__name__}: {e}")
         d += timedelta(days=1)
+    cal = getattr(settings, "raw", {}).get("calendar", {}) if isinstance(getattr(settings, "raw", None), dict) else {}
+    try:
+        earn, earn_warns = earnings_results(start, now, errors, get, surprise_of, texts_of,
+                                            float((cal or {}).get("earnings_min_market_cap_billion", 100)),
+                                            int((cal or {}).get("earnings_per_day", 6)))
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"실적 결과: {type(e).__name__}: {e}")
+        earn, earn_warns = [], []
     if not items:
-        return [], []
+        return earn, earn_warns
     try:
         ff_rows = ff_fetch() or []
     except Exception:  # noqa: BLE001
@@ -429,6 +535,8 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
                     "lines": lines + extra, "reaction": rx, "session": day_rx, "surprise": sups,
                     "fomc": it["name"] == FOMC})
     # 같은 시각 발표가 여럿이면 시장 반응 줄은 마지막 하나에만
+    out += earn
+    warns += earn_warns
     for key in ("reaction", "session"):
         seen = set()
         for r in reversed(out):
