@@ -253,8 +253,12 @@ def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors, vs: s
             errors.append(f"{r.get('name')}: 미국 정규장 마감 이후 변화를 계산할 수 없어 뺌")
             continue
         hm = datetime.fromtimestamp(s["base_ts"], tz).strftime("%H:%M")
+        label = vs or f"미국 정규장 마감 {hm} 이후"
+        pts = s.get("price_ts")
+        if pts and now.timestamp() - pts > 5 * 60:     # 야후 선물 5분봉은 10분쯤 늦음 (12/10 확인) → 시세 시각을 밝힘
+            label += f" · {datetime.fromtimestamp(pts, tz):%H:%M} 시세"
         r.update({"price": s["price"], "prev_close": s["base"], "change": s["change"], "change_pct": s["change_pct"],
-                  "basis": "실시간", "vs": vs or f"미국 정규장 마감 {hm} 이후"})
+                  "basis": "실시간", "vs": label, "price_ts": pts})
         out.append(r)
     return out
 

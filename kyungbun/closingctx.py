@@ -119,10 +119,44 @@ def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holiday
         if len(amounts) >= 2:
             side = "순매수" if sign > 0 else "순매도"
             total = round(sum(a for _, a in amounts), 1)
-            days = " · ".join(f"{d[5:].replace('-', '/')} {fmt_eok(a)}" for d, a in reversed(amounts))
+            days = " · ".join(f"{d[5:].replace('-', '/')} {a:+,.0f}억" for d, a in reversed(amounts))
             out[code] = {"days": len(amounts), "side": side, "amounts": amounts, "total": total,
                          "text": f"{INDEX_NAME.get(code, code)} 기타법인 {len(amounts)}거래일 연속 큰 {side}, "
                                  f"누적 {fmt_eok(total)} ({days})"}
+    return out
+
+
+ACTOR_STREAK_MIN_DAYS = 3     # 외국인·기관·개인: 3거래일 이상 같은 방향일 때만 (매일 나오는 소음 방지)
+
+
+def flow_streaks(today: date, flows: dict, holidays=(), load=None, snap_dir: Path | None = None) -> list[dict]:
+    """외국인·기관·개인 연속 순매수·순매도 기록 (하루 확정치 = 마감 수급 기준, 장중 값은 쓰지 않음. 12/10 요청).
+    [{code, actor, days, side, amounts, total, text}]
+    text: '코스피 외국인 4거래일 연속 순매도, 누적 -2조 9,758억 (12/07 -5,863억 · 12/08 -10,048억 · ...)'"""
+    load = load or (lambda d: _closing_flows(d, snap_dir))
+    prev = [(d, load(d) or {}) for d in _prev_days(today, STREAK_LOOKBACK * 2, holidays)]
+    out = []
+    for code, f in (flows or {}).items():
+        for actor, key in FLOW_ACTORS:
+            v = f.get(key)
+            if not v:
+                continue
+            sign = 1 if v > 0 else -1
+            amounts = [(today.isoformat(), float(v))]
+            for d, pf in prev:
+                pv = (pf.get(code) or {}).get(key)
+                if not pv or pv * sign <= 0:
+                    break
+                amounts.append((d.isoformat(), float(pv)))
+            if len(amounts) < ACTOR_STREAK_MIN_DAYS:
+                continue
+            side = "순매수" if sign > 0 else "순매도"
+            total = round(sum(a for _, a in amounts), 1)
+            days = " · ".join(f"{d[5:].replace('-', '/')} {a:+,.0f}억" for d, a in reversed(amounts))
+            out.append({"code": code, "actor": actor, "days": len(amounts), "side": side, "amounts": amounts,
+                        "total": total,
+                        "text": f"{INDEX_NAME.get(code, code)} {actor} {len(amounts)}거래일 연속 {side}, "
+                                f"누적 {fmt_eok(total)} ({days})"})
     return out
 
 
@@ -302,6 +336,10 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
         out["other_streak"] = other_streak(day, flows, snap_dir, getattr(settings, "extra_holidays", ()))
     except Exception as e:  # noqa: BLE001
         errors.append(f"기타법인 연속: {type(e).__name__}: {e}")
+    try:
+        out["flow_streaks"] = flow_streaks(day, flows, getattr(settings, "extra_holidays", ()), snap_dir=snap_dir)
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"수급 연속 기록: {type(e).__name__}: {e}")
     try:
         out["flow_turns"] = flow_turns(day, flows, getattr(settings, "extra_holidays", ()), snap_dir=snap_dir, live=False)
     except Exception as e:  # noqa: BLE001

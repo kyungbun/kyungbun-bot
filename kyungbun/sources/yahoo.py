@@ -176,7 +176,7 @@ def since_us_close(symbol: str, now_ts: float) -> dict | None:
                 price = after[-1][1] if after else base
                 change = price - base
                 return {"price": price, "base": base, "change": change, "change_pct": change / base * 100,
-                        "base_ts": close}
+                        "base_ts": close, "price_ts": after[-1][0] if after else close}
         day -= timedelta(days=1)
     return None
 

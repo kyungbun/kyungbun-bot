@@ -151,7 +151,7 @@ def test_finalize_removes_unknown_reason_lines_and_links():
     out = finalize(draft)
     assert "삼성전자" in out and "한진칼" not in out and "엑스게이트" not in out
     assert "(standingout.kr)" in out and "http" not in out and "](" not in out
-    assert "• 참고" in out
+    assert "• 참고" not in out          # 12/10: 특징주 섹션에서 등락률 없는 줄은 지움
 
 
 def test_midday_collect_keeps_only_today_flows(monkeypatch):

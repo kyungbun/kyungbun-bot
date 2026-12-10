@@ -155,3 +155,37 @@ def test_drop_tonight_dups_keeps_other_country():
     tm, up = drop_tonight_dups(["04:00 🇺🇸 FOMC 금리 결정", "10:30 🇨🇳 중국 소비자물가지수(CPI)"],
                                ["12/11(금) 🇺🇸 미국 CPI (D-2)"], ["FOMC 금리 결정 12/10(목) 04:00"])
     assert tm == ["10:30 🇨🇳 중국 소비자물가지수(CPI)"] and up == ["12/11(금) 🇺🇸 미국 CPI (D-2)"]
+
+
+# ---- 12/10 마감시황 피드백 ----
+def test_flow_streaks_foreign_net_sell_four_days():
+    """[실제: 12/7~12/10 마감시황 값] 외국인 -5,863 · -10,048 · -9,219 · -4,628 → 누적 -2조 9,758억. 기관·개인 값 [임의]."""
+    past = {date(2026, 12, 9): {"KOSPI": {"외국인(억원)": -9219.0, "기관(억원)": 100.0, "개인(억원)": 9000.0}},
+            date(2026, 12, 8): {"KOSPI": {"외국인(억원)": -10048.0, "기관(억원)": -50.0, "개인(억원)": 10000.0}},
+            date(2026, 12, 7): {"KOSPI": {"외국인(억원)": -5863.0, "기관(억원)": 300.0, "개인(억원)": 5000.0}},
+            date(2026, 12, 4): {"KOSPI": {"외국인(억원)": 1200.0, "기관(억원)": 300.0, "개인(억원)": -900.0}}}
+    today = {"KOSPI": {"외국인(억원)": -4628.0, "기관(억원)": 500.0, "개인(억원)": 4000.0}}
+    got = {s["actor"]: s for s in cc.flow_streaks(date(2026, 12, 10), today, load=past.get)}
+    assert got["외국인"]["text"] == ("코스피 외국인 4거래일 연속 순매도, 누적 -2조 9,758억 "
+                                   "(12/07 -5,863억 · 12/08 -10,048억 · 12/09 -9,219억 · 12/10 -4,628억)")
+    assert got["개인"]["side"] == "순매수" and got["개인"]["days"] == 4
+    assert "기관" not in got                       # 12/08 순매도로 끊김 → 이틀(12/09·12/10)뿐
+    # 하루 확정치로 판단: 12/10 장중 잠깐 순매수였어도 마감이 순매도면 기록 유지, 전환 아님
+    assert [t for t in cc.flow_turns(date(2026, 12, 10), today, load=past.get, live=False) if t["actor"] == "외국인"] == []
+
+
+def test_closing_turn_claim_needs_daily_turn():
+    from kyungbun import validate
+    snap = {"kind": "closing", "flow_turns": []}
+    assert validate.check_turn_claims("• 오늘 순매도로 돌아선 외국인의 내일 흐름", snap)
+    assert validate.check_turn_claims("• 외국인 4거래일 연속 순매도", snap) == []
+
+
+def test_feature_section_drops_sector_and_pctless():
+    from kyungbun import validate
+    from kyungbun.writer import finalize
+    draft = ("🔥 오늘의 특징주\n• 삼성물산 🔺+3.20% - 수주 (한국경제)\n• 부동산주 🔺+2.10% - 공급 대책 기대 (뉴스1)\n"
+             "• 현대건설 - 수주 (한국경제)")                                                    # 종목·등락률 [임의]
+    out = finalize(draft)
+    assert "삼성물산" in out and "부동산주" not in out and "현대건설" not in out
+    assert any("업종" in f for f in validate.check_mover_pcts(draft))

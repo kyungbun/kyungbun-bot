@@ -256,6 +256,24 @@ def check_flow_turn(text: str, snap: dict) -> list[str]:
     return [f"첫 문장에 수급 전환이 없음: {t['text']}" for t in missing[:1]]
 
 
+TURN_WORDS = re.compile(r"(?P<a1>외국인|기관|개인|기타법인)[^.\n]{0,20}?(?P<s1>순매수|순매도|매수|매도)\s?(?:우위)?로\s?(?:돌아|전환)|"
+                        r"(?P<s2>순매수|순매도|매수|매도)\s?(?:우위)?로\s?(?:돌아선|돌아섰던|전환한|전환된)\s?(?P<a2>외국인|기관|개인|기타법인)")
+
+
+def check_turn_claims(text: str, snap: dict) -> list[str]:
+    """마감시황: '오늘 순매도로 돌아선 외국인'처럼 전환 표현은 하루 확정치 기준 전환(DATA flow_turns)이 있을 때만 (12/10)."""
+    if snap.get("kind") != "closing":
+        return []
+    ok = {(t["actor"], t["side"]) for t in snap.get("flow_turns") or []}
+    fails = []
+    for m in TURN_WORDS.finditer(text):
+        actor, word = m["a1"] or m["a2"], m["s1"] or m["s2"]
+        side = "순매수" if "수" in word else "순매도"
+        if (actor, side) not in ok:
+            fails.append(f"수급 전환 표현이 하루 확정치와 다름: '{m.group(0)[:40]}' (마감 기준 연속 기록·전환은 DATA flow_streaks·flow_turns 만)")
+    return fails
+
+
 def check_repeats(text: str, snap: dict) -> list[str]:
     """[8] 오늘 이미 보낸 종목·전문가를 반복하지 않았는가 (snap['already_sent'] 기준)."""
     sent = snap.get("already_sent") or {}
@@ -463,8 +481,11 @@ MOVER_WORD = re.compile(r"약세|강세|상승|하락|급등|급락|올랐|내�
 
 
 def check_mover_pcts(text: str) -> list[str]:
-    """강세·약세 종목 섹션: 종목마다 등락률 필수 (예: 'NHN도 약세' 처럼 숫자 없는 종목은 빼야 함)."""
-    fails, inside = [], False
+    """강세·약세 종목 섹션: 종목마다 등락률 필수 (예: 'NHN도 약세' 처럼 숫자 없는 종목은 빼야 함).
+    특징주 섹션에 업종('부동산주' 등)이 종목처럼 들어가도 실패 (12/10 마감시황)."""
+    fails = [f"특징주에 업종이 들어감: '{l.strip().lstrip('•-· ')[:30]}' → 업종 섹션으로"
+             for l in _feature_lines(text) if writer.feature_line_problem(l) == "업종"]
+    inside = False
     for line in text.splitlines():
         st = line.strip()
         if not st:
@@ -480,6 +501,17 @@ def check_mover_pcts(text: str) -> list[str]:
             if seg and not re.search(r"\d+(?:\.\d+)?\s*%", seg) and (MOVER_WORD.search(seg) or seg == head.strip()):
                 fails.append(f"등락률 없는 종목: '{seg[:30]}' → 등락률을 쓰거나 빼기")
     return fails
+
+
+def _feature_lines(text: str) -> list[str]:
+    out, inside = [], False
+    for line in text.splitlines():
+        st = line.strip()
+        if st and not st.startswith(("•", "-", "·")):
+            inside = bool(writer.FEATURE_HEAD.search(st))
+        elif inside and st:
+            out.append(st)
+    return out
 
 
 SIGNAL_AGREE = re.compile(r"가리킨\s?대로|가리켰던\s?대로|예상대로|신호대로|예고한\s?대로|전망대로|시사한\s?대로|예고했던\s?대로")
@@ -722,6 +754,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_forecast_arrows(text)
     fails += check_article_prices(text, snap)
     fails += check_repeats(text, snap)
+    fails += check_turn_claims(text, snap)
     fails += check_experts(text, snap, judge)
     from . import attribution, sentlog
     fails += attribution.check(text, snap, attribution_judge)

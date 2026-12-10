@@ -78,7 +78,8 @@ def test_futures_since_us_close_or_dropped(monkeypatch):
     assert [r["symbol"] for r in out] == ["ES=F", "CL=F"]                                    # 계산 못 한 선물은 뺌
     es = out[0]
     assert es["prev_close"] == 7231.5 and round(es["change_pct"], 2) == -0.01
-    assert es["vs"] == "미국 정규장 마감 06:00 이후" and es["basis"] == "실시간"
+    # 마지막 봉 06:55 (CME 휴장 07:00~08:00) → 시세 시각을 밝힘 (12/10)
+    assert es["vs"] == "미국 정규장 마감 06:00 이후 · 06:55 시세" and es["basis"] == "실시간"
     assert "나스닥 선물" in errors[0]
 
 

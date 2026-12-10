@@ -43,7 +43,8 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
   - 실제 시장 반응(reaction)이 일반적 해석과 반대 방향이면 그 사실을 그대로 쓴다: 예 '예상 상회에도 나스닥100 선물은 +0.30%'.
   - releases 항목 중 earnings 가 true 인 것(미국 대형주 실적)도 같은 섹션에 lines 를 그대로 쓴다 (EPS 실제치·예상치·예상 상회/하회/부합). 이미 발표된 실적은 '오늘 일정'에 다시 쓰지 않는다.
 16. DATA flow_turns 가 있으면(연속 순매수·순매도 기록이 있던 주체가 오늘 방향을 바꿈) 첫 인사 문장의 중심을 그 전환으로 쓴다. 연속 일수(days, 고유어 '나흘'처럼 써도 됨)와 오늘 금액(amount)은 DATA 값 그대로. 예: '나흘 연속 팔던 외국인이 장중 순매수로 돌아섰습니다'. 장중 값이면 '장중'을 밝힌다.
-17. '보셔도 괜찮겠습니다'는 쓰지 않는다 (반복 표현, 금지 목록)."""
+17. '보셔도 괜찮겠습니다'는 쓰지 않는다 (반복 표현, 금지 목록).
+18. 수급 연속 기록은 하루 확정치(마감 수급)로만 쓴다: DATA flow_streaks(외국인·기관·개인)·other_streak(기타법인)이 있으면 그 text 형식 그대로('코스피 외국인 4거래일 연속 순매도, 누적 -2조 9,758억 (날짜별 값)'), 순매수·순매도 모두 같은 형식. 장중에 잠깐 방향이 바뀐 것은 기록이 깨진 것이 아니다. 마감시황(체크포인트 포함)에서 '순매도로 돌아선', '순매수로 전환' 같은 전환 표현은 DATA flow_turns 에 그 주체가 있을 때만 쓰고, 장중 흐름과 하루 기록을 한 문장에 섞지 않는다."""
 
 # 반복돼서 금지한 맺음 표현 (12/10: P1-3 톤 작업 전까지). 들어가면 검증 실패.
 TONE_BANNED = ("보셔도 괜찮겠습니다",)
@@ -151,7 +152,7 @@ FORMATS = {
 🌅 아침 신호 대비 (DATA morning_vs_close 가 있을 때만, 한 줄): 아침 EWY·필라델피아 반도체와 실제 코스피·반도체 대형주 마감을 비교해 한 줄로 해석
 🚨 속보 결말 (DATA alert_outcome 이 있을 때만, 지수마다 한 줄): alert_outcome 의 text 그대로
 
-🔥 오늘의 특징주 (5개 이내, 뉴스·공시로 이유가 확인되는 종목만, 테마의 결말에서 쓴 종목과 오늘 10:00·12:30에 다룬 종목(DATA already_sent.stocks)은 빼기)
+🔥 오늘의 특징주 (5개 이내, 뉴스·공시로 이유가 확인되는 종목만, 테마의 결말에서 쓴 종목과 오늘 10:00·12:30에 다룬 종목(DATA already_sent.stocks)은 빼기. 한 줄에 종목 하나, 종목명+등락률 필수: '부동산주'·'은행주' 같은 업종·테마는 여기 쓰지 않고 업종 섹션에, 등락률이 없는 종목은 뺀다)
 • 종목명 등락률 - 이유 (언론사)
 
 🏢 대형주 흐름
@@ -309,8 +310,39 @@ def drop_empty_sections(text: str) -> str:
     return "\n\n".join(out)
 
 
+FEATURE_HEAD = re.compile(r"특징주|강세\s?종목|약세\s?종목")
+PCT = re.compile(r"[-+]?\d+(?:\.\d+)?\s*%")
+# 업종·테마 이름 (종목이 아님): '부동산주', '은행주', '2차전지 관련주', '방산 업종' 등. '○○지주'(신한지주 등)는 종목
+SECTOR_NAME = re.compile(r"^(?:[가-힣A-Za-z0-9]+\s)?[가-힣A-Za-z0-9]*(?:(?<!지)주|업종|테마|관련주|섹터)(?=\s|$|[,:(])")
+
+
+def feature_line_problem(line: str) -> str:
+    """특징주 줄 문제: '' (정상) / '업종' / '등락률 없음'. 형식은 '• 종목명 등락률 - 이유 (언론사)'."""
+    body = line.strip().lstrip("•-· ").strip()
+    head = re.split(r"\s[-–—]\s|:", body, maxsplit=1)[0]
+    name = PCT.split(head, maxsplit=1)[0].strip()
+    if SECTOR_NAME.match(name.replace("🔺", "").replace("🔽", "").strip()):
+        return "업종"
+    if not PCT.search(head):
+        return "등락률 없음"
+    return ""
+
+
+def drop_bad_features(text: str) -> str:
+    """특징주 섹션에서 업종 줄·등락률 없는 줄을 지움 (12/10 마감: '부동산주'가 종목처럼 들어감). 업종 이야기는 업종 섹션 몫."""
+    out, inside = [], False
+    for line in text.split("\n"):
+        st = line.strip()
+        if st and not st.startswith(("•", "-", "·")):
+            inside = bool(FEATURE_HEAD.search(st))
+        elif inside and st.startswith(("•", "-", "·")) and feature_line_problem(st):
+            continue
+        out.append(line)
+    return drop_empty_sections("\n".join(out))
+
+
 def finalize(text: str) -> str:
-    text = re.sub(r"\n{3,}", "\n\n", clean(text).strip())
+    text = re.sub(r"\n{3,}", "\n\n", drop_bad_features(clean(text)).strip())
     if DISCLAIMER not in text:
         text += "\n\n" + DISCLAIMER
     if len(text) > MAX_CHARS:
@@ -572,6 +604,7 @@ class TemplateWriter:
                          f"외국인 {_fmt_num(f.get('외국인(억원)'), 0)} / 기관 {_fmt_num(f.get('기관(억원)'), 0)}")
         lines += [f"🏛 {n}" for n in snap.get("flow_notes") or []]
         lines += [f"🏛 {v['text']}" for v in (snap.get("other_streak") or {}).values()]
+        lines += [f"🏛 {t['text']}" for t in snap.get("flow_streaks") or []]
         lines += [f"🔁 {t['text']}" for t in snap.get("flow_turns") or []]
         # P1-4 마감시황: 시세로 확인되는 사실이라 출처 없음
         paths = [v["text"] for v in (snap.get("intraday_path") or {}).values()]
