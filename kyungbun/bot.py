@@ -205,6 +205,13 @@ class BriefingBot:
             d.checks = validate.check(d.text, self._load_snapshot(d), getattr(self.writer, "judge_experts", None),
                                       getattr(self.writer, "judge_attribution", None))
             d.warnings = validate.warnings(d.text, self._load_snapshot(d))
+        try:                           # 크레딧 추정 잔액이 $1 아래면 하루 한 번 알림
+            b = usage.balance(self.s.raw.get("budget") or {}, self._now())
+            if usage.should_alert(b, self._now().date()):
+                await self._tell_admin(bot, "⚠️ API 크레딧 추정 잔액이 부족하다옹\n" + usage.balance_line(b)
+                                       + "\n(기록 기준 추정치. 실제 잔액은 Anthropic Console 에서 확인)")
+        except Exception as e:  # noqa: BLE001
+            log.warning("budget check: %s", e)
         info = [f"📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})"]
         replay = replay_label(self._load_snapshot(d))
         if replay:
@@ -830,14 +837,21 @@ class BriefingBot:
                  f"• 자동 일정: {'⏸ 멈춤' if self.paused else '▶️ 작동 중'}",
                  self._flash_status(now),
                  f"• 오늘은 {'개장일' if open_today else '휴장일 (자동 브리핑 없음)'}",
-                 f"• AI 작성: {'Claude ' + self.s.claude_model if self.s.anthropic_api_key else '❌ 키 없음 (숫자만 초안)'}",
+                 f"• AI 작성: {'Claude ' + self.s.claude_model + ' · 판정 ' + self.s.claude_judge_model if self.s.anthropic_api_key else '❌ 키 없음 (숫자만 초안)'}",
                  f"• 발송 채널: {self.s.channel_kr or '❌ 미설정'}"]
         t = usage.totals(now.date())
         ys = yahoo.stats(now.date())
         lines.append(f"• 야후 요청 제한(429): 오늘 {ys.get('429', 0)}회 → 재시도로 받음 {ys.get('recovered', 0)}회, "
                      f"끝내 실패 {ys.get('failed', 0)}회" if ys.get("429") else "• 야후 요청 제한(429): 오늘 없음")
         lines += [f"• 💰 AI 비용(예상): 오늘 {usage.money(t['day'][0])} ({t['day'][1]}회, 토큰 {t['day'][2]:,}개) · "
-                  f"이번 달 {usage.money(t['month'][0])} ({t['month'][1]}회)", "", "⏰ 일정"]
+                  f"이번 달 {usage.money(t['month'][0])} ({t['month'][1]}회)",
+                  usage.balance_line(usage.balance(self.s.raw.get("budget") or {}, now))]
+        pj = usage.judge_projection(now=now, judge_model=getattr(self.s, "claude_judge_model", "claude-haiku-5-5"))
+        if pj["days"]:
+            lines.append(f"• 🔎 판정 모델 {getattr(self.s, 'claude_judge_model', '')}: 최근 {pj['days']}일 하루 평균 "
+                         f"작성 {usage.money(pj['write'])} + 판정 {usage.money(pj['judge'])} "
+                         f"(판정을 이 모델 단가로 다시 계산하면 {usage.money(pj['judge_as'])})")
+        lines += ["", "⏰ 일정"]
         for k in KINDS:
             b = self.s.briefings[k]
             when = "일요일 " if k == "weekly" else ""

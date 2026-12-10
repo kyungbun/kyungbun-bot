@@ -320,10 +320,25 @@ def finalize(text: str) -> str:
 
 
 class ClaudeWriter:
-    def __init__(self, api_key: str, model: str = "claude-sonnet-5-5", effort: str = "medium"):
+    def __init__(self, api_key: str, model: str = "claude-sonnet-5-5", effort: str = "medium",
+                 judge_model: str | None = None):
         self.client = anthropic.Anthropic(api_key=api_key, timeout=180.0)
         self.model = model
         self.effort = effort
+        self.judge_model = judge_model or model     # 검증·판정용 (12/10: Haiku 로 비용 절감)
+
+    def _judge(self, prompt: str, system: str, max_tokens: int, purpose: str):
+        """검증·판정 호출. Haiku 는 서버 쪽 거절 대체(fallbacks)를 지원하지 않아 그 옵션 없이 부름."""
+        model = getattr(self, "judge_model", None) or self.model
+        kw = dict(model=model, max_tokens=max_tokens, system=system,
+                  output_config={"effort": "low"}, messages=[{"role": "user", "content": prompt}])
+        if not model.startswith("claude-haiku"):
+            kw.update(betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+        response = self.client.beta.messages.create(**kw)
+        usage.record(purpose, response)
+        if response.stop_reason == "refusal":
+            raise RuntimeError(f"{purpose}: Claude 가 거절함 (refusal)")
+        return response
 
     def _ask(self, user_content: str, purpose: str = "작성") -> str:
         # 생각(thinking)은 기본으로 켜져 있고 effort 로 깊이를 조절합니다.
@@ -362,12 +377,8 @@ class ClaudeWriter:
                 "- 원문에 없는 주장이 추가됨\n"
                 "줄이거나 말을 바꾼 것만으로는 same=true 다.\n"
                 '출력은 JSON 하나만: {"results": [{"i": 0, "same": true, "reason": "한 줄 이유"}]}\n\n' + listing)
-            response = self.client.beta.messages.create(
-                model=self.model, max_tokens=4000,
-                system="너는 금융 기사 인용의 정확성을 검사하는 검수자다. JSON 만 출력한다.",
-                output_config={"effort": "low"}, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
-                messages=[{"role": "user", "content": prompt}])
-            usage.record("전문가 판정", response)
+            response = self._judge(prompt, "너는 금융 기사 인용의 정확성을 검사하는 검수자다. JSON 만 출력한다.",
+                                   4000, "전문가 판정")
             raw = "".join(b.text for b in response.content if b.type == "text")
             m = re.search(r"\{.*\}", raw, re.S)
             if not m:
@@ -390,12 +401,8 @@ class ClaudeWriter:
                   "기사에 없는 원인을 붙였으면 supported=false.\n"
                   '출력은 JSON 하나만: {"results": [{"i": 0, "supported": false, "reason": "한 줄 이유"}]}\n\n'
                   f"기사 목록:\n{news}\n\n검사할 문장:\n{listing}")
-        response = self.client.beta.messages.create(
-            model=self.model, max_tokens=2000,
-            system="너는 금융 뉴스 요약의 사실 귀속(어느 기업의 사건인지)을 검사하는 검수자다. JSON 만 출력한다.",
-            output_config={"effort": "low"}, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
-            messages=[{"role": "user", "content": prompt}])
-        usage.record("뉴스 주어 판정", response)
+        response = self._judge(prompt, "너는 금융 뉴스 요약의 사실 귀속(어느 기업의 사건인지)을 검사하는 검수자다. JSON 만 출력한다.",
+                               2000, "뉴스 주어 판정")
         raw = "".join(b.text for b in response.content if b.type == "text")
         m = re.search(r"\{.*\}", raw, re.S)
         if not m:
@@ -412,12 +419,7 @@ class ClaudeWriter:
                   "관련 없음: 공모주·IPO 시장 동향, 개별 소형주 추천, 부동산·연금·재테크 일반론, 오늘 시장과 연결이 약한 장기 테마\n"
                   '출력은 JSON 하나만: {"results": [{"i": 0, "relevant": true, "reason": "한 줄 이유"}]}\n\n'
                   f"[오늘 시장]\n{context}\n\n[코멘트]\n{listing}")
-        response = self.client.beta.messages.create(
-            model=self.model, max_tokens=2000,
-            system="너는 증권 브리핑 편집자다. JSON 만 출력한다.",
-            output_config={"effort": "low"}, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
-            messages=[{"role": "user", "content": prompt}])
-        usage.record("전문가 관련성", response)
+        response = self._judge(prompt, "너는 증권 브리핑 편집자다. JSON 만 출력한다.", 2000, "전문가 관련성")
         raw = "".join(b.text for b in response.content if b.type == "text")
         m = re.search(r"\{.*\}", raw, re.S)
         if not m:
@@ -680,6 +682,7 @@ class TemplateWriter:
 
 def make_writer(settings):
     if settings.anthropic_api_key:
-        return ClaudeWriter(settings.anthropic_api_key, settings.claude_model, settings.claude_effort)
+        return ClaudeWriter(settings.anthropic_api_key, settings.claude_model, settings.claude_effort,
+                            getattr(settings, "claude_judge_model", None))
     log.warning("ANTHROPIC_API_KEY 가 없어 숫자만 들어간 비상용 초안으로 작성합니다.")
     return TemplateWriter()

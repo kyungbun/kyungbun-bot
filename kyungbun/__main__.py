@@ -132,6 +132,8 @@ def main(argv=None):
     rc.add_argument("--kind", default="morning", choices=KINDS)
     fr = sub.add_parser("flashreplay", help="지표 자동 속보 ①② 를 실제 데이터로 재현 (발송 안 함)")
     fr.add_argument("when", help="발표 시각(KST), 예: '2026-12-10 04:00'")
+    cs = sub.add_parser("cost", help="AI 비용 기록: 추정 잔액, 용도별 하루 평균, 판정 모델 바꾸기 전후 비교 (AI 호출 없음)")
+    cs.add_argument("--days", type=int, default=7)
     args = p.parse_args(argv)
 
     if args.cmd == "setkey":
@@ -163,6 +165,9 @@ def main(argv=None):
     elif args.cmd == "flashreplay":
         from .flash import replay
         print(replay(settings, args.when))
+    elif args.cmd == "cost":
+        from . import usage
+        print(usage.report(settings.raw.get("budget") or {}, args.days, settings.claude_judge_model))
 
 
 if __name__ == "__main__":

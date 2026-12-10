@@ -317,7 +317,8 @@ def _experts(settings: Settings, kind: str, errors, now: datetime, max_age_hours
         judge = None
         if settings.anthropic_api_key:
             from .writer import ClaudeWriter
-            judge = ClaudeWriter(settings.anthropic_api_key, settings.claude_model).judge_relevance
+            judge = ClaudeWriter(settings.anthropic_api_key, settings.claude_model,
+                                 judge_model=getattr(settings, "claude_judge_model", None)).judge_relevance
         rows, audit = relevance.filter_views(rows, snap, limit, judge)
         snap["expert_audit"] = audit          # 검수 DM '🎙 전문가 점검'에 표시 (필터가 실제로 돌았는지 확인용)
     return rows

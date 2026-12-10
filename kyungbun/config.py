@@ -52,6 +52,7 @@ class Settings:
     naver_client_secret: str = ""
     bls_api_key: str = ""     # BLS 무료 등록 키 (없으면 하루 25회, 있으면 500회)
     raw: dict = field(default_factory=dict)
+    claude_judge_model: str = "claude-haiku-5-5"
 
 
 def load_settings(config_path: Path | None = None) -> Settings:
@@ -76,6 +77,7 @@ def load_settings(config_path: Path | None = None) -> Settings:
         mood_threshold_pct=float(cfg.get("mood_threshold_pct", 0.3)),
         claude_model=cfg.get("claude", {}).get("model", "claude-sonnet-5-5"),
         claude_effort=cfg.get("claude", {}).get("effort", "medium"),
+        claude_judge_model=cfg.get("claude", {}).get("judge_model") or cfg.get("claude", {}).get("model", "claude-sonnet-5-5"),
         news=cfg.get("news", {}) or {},
         dart=cfg.get("dart", {}) or {},
         extra_holidays=[str(d) for d in cfg.get("extra_holidays", []) or []],

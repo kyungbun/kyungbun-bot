@@ -63,6 +63,13 @@ mood_threshold_pct: 0.3
 claude:
   model: claude-sonnet-5-5   # 더 꼼꼼한 글이 필요하면 claude-opus-5-5 (약 2배 비용)
   effort: medium             # low / medium / high  (높을수록 꼼꼼하지만 느리고 비쌈)
+  judge_model: claude-haiku-5-5   # 검증·판정용(전문가 원문 대조·뉴스 주어·관련성). 브리핑 작성은 위 model (12/10 비용 절감)
+
+# API 크레딧 잔액 기준점 (Anthropic 메일 기준). 추정 잔액 = 기준 잔액 - 기준 시각 이후 기록된 비용
+budget:
+  anchor_usd: 2.33
+  anchor_at: "2026-12-10T13:05:00+09:00"
+  alert_below_usd: 1.0       # 추정 잔액이 이 아래면 관리자 알림 (하루 한 번)
 
 # 구글 뉴스 검색어 (브리핑 종류별)
 news:

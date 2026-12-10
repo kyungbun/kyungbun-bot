@@ -43,6 +43,7 @@ def _no_ff_network(monkeypatch):
 def _isolated_usage(tmp_path, monkeypatch):
     from kyungbun import usage
     monkeypatch.setattr(usage, "FILE", tmp_path / "usage.jsonl")
+    monkeypatch.setattr(usage, "ALERT_FILE", tmp_path / "budget_alert.json")
 
 
 @pytest.fixture(autouse=True)
