@@ -399,10 +399,32 @@ class BriefingBot:
         msg = await bot.send_message(self.s.channel_kr, d.text, link_preview_options=NO_PREVIEW)
         d.status, d.channel_message_id = PUBLISHED, msg.message_id
         self.store.update(d)
+        if d.kind == "flash":
+            await self._after_flash_approved(bot, d)
         try:                                # 하루 발송 이력 (다음 브리핑의 중복 방지)
             sentlog.record(datetime.fromisoformat(d.created_at).date(), d.kind, d.text, self._load_snapshot(d) or {})
         except Exception:  # noqa: BLE001 - 기록 실패가 발송을 되돌리지 않게
             log.exception("sentlog record failed")
+
+    async def _after_flash_approved(self, bot, d: Draft):
+        """① 숫자 속보 검수 초안이 승인되면: 이후 ② 는 자동 발송 대상, 이미 보류된 ② 가 있으면 바로 함께 발송."""
+        snap = self._load_snapshot(d) or {}
+        if snap.get("stage") != "①" or not snap.get("event"):
+            return
+        try:
+            k = datetime.fromisoformat(snap["event"])
+            st = flash.load_state()
+            ev = flash.day_state(st, k.date())["events"].setdefault(k.isoformat(), {})
+            ev["first_approved"] = True
+            rx = ev.get("reaction") or {}
+            if rx.get("held") and rx.get("text") and not rx.get("sent"):
+                await bot.send_message(self.s.channel_kr, rx["text"], link_preview_options=NO_PREVIEW)
+                rx.update(sent=True, held=False, sent_at=self._now().isoformat())
+                flash.day_state(st, self._now().date())["count"] += 1
+                await self._tell_admin(bot, "📣 ① 승인에 맞춰 보류해 둔 ② 시장 반응도 채널에 보냈다옹:\n\n" + rx["text"])
+            flash.save_state(st)
+        except Exception as e:  # noqa: BLE001 - ① 발송은 이미 끝남
+            log.warning("flash after approve: %s", e)
 
     async def on_deadline(self, context: ContextTypes.DEFAULT_TYPE):
         d = self.store.get(context.job.data)
@@ -704,7 +726,8 @@ class BriefingBot:
             flash.log_check(ev, k, now, res, articles)
             if res["pending"]:
                 return                                            # 출처가 아직: 다음 분에 다시
-            report = flash.gate_report(f"🧾 {title} 검증 게이트", res["gates"]) + "\n" + flash.timeline_text(ev, k)
+            report = (flash.gate_report(f"🧾 {title} 검증 게이트", res["gates"]) + "\n" + res.get("consensus", "")
+                      + "\n" + flash.timeline_text(ev, k))
             sent_rows = [{"name": g["item"]["name"], "kst": k.isoformat(), "rows": g["rows"]} for g in res["group"]]
             if res["ok"] and day["count"] < int(c["max_per_day"]):
                 await context.bot.send_message(self.s.channel_kr, res["text"], link_preview_options=NO_PREVIEW,
@@ -722,9 +745,11 @@ class BriefingBot:
                     await self._tell_admin(context.bot, f"🌙 {title}: 자동 발송 안 함 ({reason}) → 07:45 아침 브리핑에서 다룬다옹.\n\n"
                                            + report, disable_notification=True)
                 elif res["text"]:
-                    await self._flash_review(context, res["text"], {"kind": "flash", "stage": "①", "reason": reason,
-                                                                    "gates": res["gates"], "rows": sent_rows,
-                                                                    "nums": [res["text"]]}, now)
+                    d1 = await self._flash_review(context, res["text"], {"kind": "flash", "stage": "①", "reason": reason,
+                                                                         "gates": res["gates"], "rows": sent_rows,
+                                                                         "nums": [res["text"]], "event": k.isoformat(),
+                                                                         "consensus": res.get("consensus", "")}, now)
+                    ev["review_draft"] = d1.id
                 else:
                     await self._tell_admin(context.bot, f"⚠️ {title} 발표치를 확인하지 못해 속보를 만들지 않았다옹.\n" + report)
             if not tier1 and ev["first"] != "sent":
@@ -752,6 +777,7 @@ class BriefingBot:
                 await self._flash_review(context, fix, {"kind": "flash", "stage": "정정", "reason": "보낸 발표치와 지금 나스닥 값이 다름",
                                                         "gates": [], "nums": [fix]}, now)
         if tier1:                                                 # ② 시장 반응 (1등급만)
+            first_out = ev.get("first") == "sent" or ev.get("first_approved")
             text, missing = await asyncio.to_thread(flash.reaction_text, group, now, lambda s: yahoo._bars(s, "5d"),
                                                     (ev.get("pre") or {}).get("prices"))
             if not text:
@@ -759,7 +785,7 @@ class BriefingBot:
                                        disable_notification=silent)
             else:
                 g2 = flash.reaction_gates(text, [text])
-                ok = all(o for _, o, _ in g2) and ev.get("first") == "sent" and day["count"] < int(c["max_per_day"])
+                ok = all(o for _, o, _ in g2) and first_out and day["count"] < int(c["max_per_day"])
                 note = (f"\n(못 구한 항목: {', '.join(missing)})" if missing else "")
                 ev["reaction"] = {"text": text, "ok": ok, "at": now.isoformat(), "silent": silent}
                 if ok:
@@ -772,9 +798,12 @@ class BriefingBot:
                 elif silent:
                     await self._tell_admin(context.bot, f"🌙 {title} 시장 반응: 자동 발송 안 함 → 아침 브리핑에서 다룬다옹.\n\n{text}",
                                            disable_notification=True)
+                elif not first_out:
+                    # 12/11 요청: ① 숫자 없이 ② 만 검수 요청하지 않음. ① 검수 초안이 승인되면 그때 함께 발송,
+                    # 끝내 안 나가면 아침 브리핑 자료(stored_reaction)로만 남김
+                    ev["reaction"]["held"] = True
                 else:
-                    reason = ("① 숫자 속보가 자동 발송되지 않음" if ev.get("first") != "sent" else
-                              f"하루 최대 {c['max_per_day']}건 도달" if day["count"] >= int(c["max_per_day"]) else "게이트 실패")
+                    reason = (f"하루 최대 {c['max_per_day']}건 도달" if day["count"] >= int(c["max_per_day"]) else "게이트 실패")
                     await self._flash_review(context, text, {"kind": "flash", "stage": "②", "reason": reason,
                                                              "gates": g2, "nums": [text]}, now)
         ev["done"] = True

@@ -33,7 +33,7 @@ INDICATORS = {
     "미국 비농업 고용": ("미국 비농업 고용", ["미국 비농업 고용", "미국 고용보고서"], r"비농업|고용"),
     "미국 실업률": ("미국 실업률", ["미국 실업률"], r"실업률"),
     "한국은행 기준금리 결정": ("한국은행 기준금리", ["한국은행 기준금리 결정", "금통위 기준금리"], r"한국은행|한은|금통위|기준금리"),
-    "미국 신규 실업수당 청구건수": ("미국 신규 실업수당 청구건수", ["미국 신규 실업수당 청구"], r"실업수당"),
+    "미국 신규 실업수당 청구건수": ("미국 신규 실업수당 청구건수", ["미국 신규 실업수당 청구", "미국 실업수당 청구 계속"], r"실업수당"),
     "미국 PCE 물가": ("미국 PCE 물가", ["미국 PCE 물가"], r"PCE|개인소비지출"),
     "미국 근원 PCE 물가": ("미국 근원 PCE 물가", ["미국 근원 PCE"], r"근원\s?PCE|근원 개인소비지출"),
     "미국 GDP": ("미국 GDP", ["미국 GDP 성장률"], r"GDP|성장률"),
@@ -50,6 +50,9 @@ DEFAULTS = {
               "미국 실업률", "한국은행 기준금리 결정"],
     "tier2": ["미국 신규 실업수당 청구건수", "미국 PCE 물가", "미국 근원 PCE 물가", "미국 GDP", "한국 소비자물가지수"],
     "max_per_day": 10,
+    # 두 줄 물가 지표: 기사에 전년비·전월비 표현이 없어도, 그 숫자가 공식 출처(BLS) 값 중 한 줄과만 같으면 '대조'로는 인정
+    # (기사 값으로 채우는 데는 안 씀). 12/10 근원 CPI 기사는 대부분 '근원 CPI 2.9%' 꼴이라 이게 없으면 G1 통과 불가
+    "corroborate_unlabeled": True,
     "first_check_minutes": 0,        # 발표 정각부터 확인 (12/10 요청)
     "wait_minutes": 6,               # 이때까지 G1(출처 2곳)이 안 맞으면 검수 요청으로
     "reaction_minutes": 15,
@@ -73,6 +76,8 @@ def cfg(settings) -> dict:
     raw = (getattr(settings, "raw", {}) or {}).get("release_flash") or {}
     out = {**DEFAULTS, **raw}
     out["range_limit"] = {**DEFAULTS["range_limit"], **(raw.get("range_limit") or {})}
+    tol = raw.get("surprise_tolerance") or {}
+    releases.TOLERANCE.update({k: float(v) for k, v in tol.items()})
     return out
 
 
@@ -201,21 +206,104 @@ FORBIDDEN = re.compile(r"오를\s*것|내릴\s*것|상승할\s*것|하락할\s*�
                        r"전망됩니다|예상됩니다|점쳐|기대됩니다|발표치\s?수집\s?(?:전|실패)|수집\s?전")
 
 
-def rows_of(item: dict, ff_rows: list[dict]) -> tuple[list[dict], bool]:
-    """[{label, actual, consensus, previous, surprise}], 두 줄인데 구분을 아는가."""
+CLAIMS = "미국 신규 실업수당 청구건수"
+CONT_EVENT = "Continuing Jobless Claims"
+CONT = "계속"                      # 계속 청구 행 라벨 (신규 청구 행은 '')
+CLAIMS_NAME = {"": "미국 신규 실업수당 청구건수", CONT: "미국 계속 실업수당 청구건수"}
+
+
+def claims_week(kst: datetime, label: str = "") -> date:
+    """기준 주간(토요일 끝): 신규 = 발표 직전 토요일, 계속 = 그 한 주 전 (12/10 발표 → 12/5, 11/28)."""
+    et = kst.astimezone(econcal.ET).date()
+    sat = et - timedelta(days=(et.weekday() - 5) % 7 or 7)
+    return sat - timedelta(days=7) if label == CONT else sat
+
+
+def kr_count(v: str) -> str:
+    """'193K' → '19만 3천 건', '1,661K' → '166만 1천 건', '1,720K' → '172만 건' (12/11 요청: 한국식 단위)."""
+    n = _count_value((v or "").replace(",", ""))
+    if n is None:
+        return v
+    sign, n = ("-" if n < 0 else ""), abs(n)
+    man, rest = divmod(n, 10000)
+    chun = round(rest / 1000)
+    if chun == 10:
+        man, chun = man + 1, 0
+    if not man:
+        return f"{sign}{chun}천 건"
+    return f"{sign}{man}만" + (f" {chun}천" if chun else "") + " 건"
+
+
+def bls_prev_labels(item: dict, raw: list[dict], official: list[dict]) -> list[str] | None:
+    """BLS 로 계산한 전달 전년비·전월비가 나스닥 '이전' 값과 같은 행으로 라벨 (ForexFactory 가 빌 때)."""
+    prev = next((a.get("prev_values") for a in official or [] if a.get("official")
+                 and a.get("indicator") == item["name"] and a.get("prev_values")), None)
+    if not prev or len(raw) != 2:
+        return None
+    out = []
+    for r in raw:
+        hit = [lab for lab, v in prev.items() if v and same_value(v, r.get("previous") or "")]
+        out.append(hit[0] if len(hit) == 1 else "")
+    pair = ("전년비", "전월비")
+    if sum(bool(x) for x in out) == 1 and (out[0] or out[1]) in pair:
+        k = out[0] or out[1]
+        out = [x or (pair[1] if k == pair[0] else pair[0]) for x in out]
+    return out if all(out) and len(set(out)) == 2 else None
+
+
+def rows_of(item: dict, ff_rows: list[dict], official: list[dict] | None = None) -> tuple[list[dict], bool]:
+    """[{label, actual, consensus, previous, surprise, label_src}], 두 줄인데 구분을 아는가.
+    라벨: ForexFactory(30분 캐시, 실패 시 8일 안 저장값) → BLS 전달 값 → 크기 추정(전월비 < 전년비).
+    실업수당은 신규('')·계속('계속') 행."""
     disp = INDICATORS[item["name"]][0]
     raw = item.get("rows") or []
-    labels = releases._labels(item, disp, ff_rows) if len(raw) >= 2 else [""] * len(raw)
+    src = ""
+    if item["name"] == CLAIMS:
+        labels = [CONT if r.get("event") == CONT_EVENT else "" for r in raw]
+    elif len(raw) >= 2:
+        labels = releases._labels(dict(item, rows=raw), disp, ff_rows) if ff_rows else [""] * len(raw)
+        src = "ForexFactory" if all(labels) else ""
+        if not all(labels):
+            got = bls_prev_labels(item, raw, official or [])
+            if got:
+                labels, src = got, "BLS 전달 값"
+        if not all(labels) and releases.PAIR.get(disp) and set(releases.PAIR[disp]) == {"전년비", "전월비"}:
+            got = releases.size_labels(raw)
+            if got:
+                labels, src = got, "크기 추정(전월비<전년비)"
+    else:
+        labels = [""] * len(raw)
     out = []
     for r, lab in zip(raw, labels):
         a = (r.get("actual") or "").strip()
+        sd = CLAIMS_NAME[lab] if item["name"] == CLAIMS else disp
         out.append({"label": lab, "actual": a, "consensus": (r.get("consensus") or "").strip(),
-                    "previous": (r.get("previous") or "").strip(),
-                    "surprise": releases.surprise(a, r.get("consensus") or "") if a else ""})
+                    "previous": (r.get("previous") or "").strip(), "label_src": src,
+                    "surprise": releases.surprise(a, r.get("consensus") or "", sd) if a else ""})
     order = releases.PAIR.get(disp)
     if order and all(x["label"] for x in out):
         out.sort(key=lambda x: order.index(x["label"]) if x["label"] in order else 9)
+    if item["name"] == CLAIMS:
+        out.sort(key=lambda x: x["label"] == CONT)
+        return out, True
     return out, len(raw) < 2 or all(labels)
+
+
+def _sdisp(item: dict, r: dict) -> str:
+    """서프라이즈·허용 범위용 이름 (실업수당은 신규·계속 따로)."""
+    return CLAIMS_NAME[r["label"]] if item["name"] == CLAIMS else INDICATORS[item["name"]][0]
+
+
+def row_name(item: dict, r: dict, rows: list[dict]) -> str:
+    """게이트 보고용 행 이름. 라벨이 없는 두 줄 지표는 예상치로 구분 (12/10: 같은 이름 두 줄 중복 표시)."""
+    if item["name"] == CLAIMS:
+        return CLAIMS_NAME[r["label"]]
+    disp = INDICATORS[item["name"]][0]
+    if r["label"]:
+        return f"{disp} {r['label']}"
+    if len(rows) > 1:
+        return f"{disp}(구분 모름, 예상 {r['consensus'] or '없음'})"
+    return disp
 
 
 def fill_from_official(item: dict, rows: list[dict], articles: list[dict]) -> None:
@@ -227,18 +315,86 @@ def fill_from_official(item: dict, rows: list[dict], articles: list[dict]) -> No
             v = (a.get("values") or {}).get(r["label"])
             if not r["actual"] and v:
                 r["actual"], r["filled_from"] = v, a["source"]
-                r["surprise"] = releases.surprise(v, r["consensus"])
+                r["surprise"] = releases.surprise(v, r["consensus"], _sdisp(item, r))
 
 
 # 나스닥·공식 출처가 비었을 때 기사 2곳(서로 다른 언론사)이 같은 값이면 그 값으로 (12/10 요청: G1 = 서로 다른 2곳 일치)
-_YOY = r"(?:전년\s?(?:동월|동기|같은\s?달)?\s?(?:대비|比)|전년비|1년\s?전(?:보다|대비))[^\d\n%]{0,10}?(-?\d+\.\d)\s?%"
-_MOM = r"(?:전월\s?(?:대비|比)|전월비|한\s?달\s?전(?:보다|대비))[^\d\n%]{0,10}?(-?\d+\.\d)\s?%"
+_YOY = r"(?:전년\s?(?:동월|동기|같은\s?달)?\s?(?:대비|比)|전년비|1년\s?전(?:보다|대비)|연율|연간\s?(?:기준)?)[^\d\n%]{0,10}?(-?\d+\.\d)\s?%"
+_MOM = r"(?:전월\s?(?:대비|比)|전월비|한\s?달\s?전(?:보다|대비)|월간\s?(?:물가|기준)?)[^\d\n%]{0,10}?(-?\d+\.\d)\s?%"
 ART_VALUE = {   # 표시 이름 → {라벨: (정규식, 값 그룹)}
     "FOMC 기준금리": {"": (re.compile(r"(\d\.\d{2})\s?[~∼\-]\s?(\d\.\d{2})\s?%"), 2)},     # 범위의 상단
     "미국 CPI": {"전년비": (re.compile(_YOY), 1), "전월비": (re.compile(_MOM), 1)},
     "미국 근원 CPI": {"전년비": (re.compile(_YOY), 1), "전월비": (re.compile(_MOM), 1)},
     "미국 실업률": {"": (re.compile(r"실업률[^\d\n%]{0,8}?(\d\.\d)\s?%"), 1)},
 }
+DOWN = re.compile(r"^\s?(?:포인트\s?)?(?:↓|▼|하락|감소|내렸|떨어|줄었|낮아)")
+NOT_ACTUAL = re.compile(r"(?:예상|전망|예측|컨센서스|이전|전주|지난주|직전|시장\s?추정)[^\d\n]{0,6}$")
+COUNT_RX = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+(?:\.\d)?만(?:\s?\d{1,4}\s?천?)?|\d+천)\s?(?:건|명)")
+
+
+def _count_of(s: str) -> int | None:
+    """'19만3000' → 193000, '19만 3천' → 193000, '166만1000' → 1661000, '193,000' → 193000, '19.3만' → 193000."""
+    s = s.replace(" ", "")
+    if "," in s:
+        return int(s.replace(",", ""))
+    m = re.fullmatch(r"(\d+(?:\.\d)?)만(?:(\d{1,4})(천)?)?", s)
+    if m:
+        rest = int(m.group(2)) * (1000 if m.group(3) else 1) if m.group(2) else 0
+        return int(round(float(m.group(1)) * 10000)) + rest
+    m = re.fullmatch(r"(\d+)천", s)
+    return int(m.group(1)) * 1000 if m else None
+
+
+def unlabeled_values(item: dict, t: str) -> list[str]:
+    """라벨 표현 없이 지표 단어 바로 뒤에 나온 % 값 ('근원 CPI 2.9% 상승') - 대조 전용."""
+    disp = INDICATORS[item["name"]][0]
+    if disp not in ("미국 CPI", "미국 근원 CPI"):
+        return []
+    out = []
+    for m in re.finditer(r"(?:CPI|소비자물가(?:지수)?|물가|근원)[^\d\n%]{0,8}?(-?\d+\.\d)\s?%", t):
+        near = t[max(0, m.start() - 20): m.end()]
+        if (disp == "미국 근원 CPI") != ("근원" in near):
+            continue
+        v = m.group(1)
+        if not v.startswith("-") and DOWN.search(t[m.end(): m.end() + 6]):
+            v = "-" + v
+        out.append(f"{v}%")
+    return out
+
+
+def article_values(item: dict, label: str, t: str) -> list[str]:
+    """기사 한 건에서 그 행(라벨)의 발표치 후보 (정규화: '3.7%', '-0.1%', '193K').
+    - 물가: 전년비·전월비 표현 바로 뒤 값만 (표현 없으면 안 씀), 뒤에 '하락·↓'면 음수, 근원/헤드라인 구분
+    - 실업수당: '신규'·'계속' 구분, 앞에 '예상·이전·전주'가 붙은 값은 제외"""
+    disp = INDICATORS[item["name"]][0]
+    out = []
+    if item["name"] == CLAIMS:
+        for m in COUNT_RX.finditer(t):
+            near = t[max(0, m.start() - 25): m.start()]
+            if NOT_ACTUAL.search(near):
+                continue
+            cont = "계속" in near or "연속" in near
+            if (label == CONT) != cont or ("실업수당" not in near and "청구" not in near):
+                continue
+            n = _count_of(m.group(1))
+            if n and n >= 10000:
+                out.append(f"{round(n / 1000)}K")
+        return out
+    spec = (ART_VALUE.get(disp) or {}).get(label)
+    if not spec:
+        return out
+    rx, grp = spec
+    for m in rx.finditer(t):
+        near = t[max(0, m.start() - 20): m.start() + 4]
+        if disp == "미국 근원 CPI" and "근원" not in near:
+            continue
+        if disp == "미국 CPI" and "근원" in near:
+            continue
+        v = m.group(grp)
+        if disp in ("미국 CPI", "미국 근원 CPI") and not v.startswith("-") and DOWN.search(t[m.end(): m.end() + 6]):
+            v = "-" + v
+        out.append(f"{v}%")
+    return out
 
 
 def _fresh_articles(item: dict, articles: list[dict]) -> list[tuple[str, str]]:
@@ -257,34 +413,25 @@ def _fresh_articles(item: dict, articles: list[dict]) -> list[tuple[str, str]]:
 
 def fill_from_articles(item: dict, rows: list[dict], articles: list[dict]) -> None:
     """빈 발표치를 기사 2곳 이상(서로 다른 언론사) 일치 값으로. 값이 갈리면 채우지 않음.
-    헤드라인 CPI 는 바로 앞 20자에 '근원'이 없는 값만, 근원 CPI 는 '근원'이 있는 값만."""
-    disp = INDICATORS[item["name"]][0]
-    specs = ART_VALUE.get(disp)
-    if not specs or all(r["actual"] for r in rows):
+    발표 시각 이후 기사·같은 기준 기간만, 물가는 전년비·전월비 표현이 붙은 값만 (article_values)."""
+    if all(r["actual"] for r in rows):
         return
     texts = _fresh_articles(item, articles)
     for r in rows:
-        spec = specs.get(r["label"])
-        if r["actual"] or not spec:
+        if r["actual"] or (len(rows) > 1 and item["name"] != CLAIMS and not r["label"]):
             continue
-        rx, grp = spec
         seen: dict[str, set[str]] = {}
         for src, t in texts:
-            for m in rx.finditer(t):
-                near = t[max(0, m.start() - 20): m.start() + 4]
-                if disp == "미국 근원 CPI" and "근원" not in near:
-                    continue
-                if disp == "미국 CPI" and "근원" in near:
-                    continue
-                seen.setdefault(m.group(grp), set()).add(src)
+            for v in set(article_values(item, r["label"], t)):
+                seen.setdefault(v, set()).add(src)
         ok = {v: s for v, s in seen.items() if len(s) >= 2}
         if len(ok) == 1:
             v, s = next(iter(ok.items()))
-            r["actual"], r["filled_from"], r["filled_by"] = f"{v}%", sorted(s)[0], sorted(s)
-            r["surprise"] = releases.surprise(r["actual"], r["consensus"])
+            r["actual"], r["filled_from"], r["filled_by"] = v, sorted(s)[0], sorted(s)
+            r["surprise"] = releases.surprise(r["actual"], r["consensus"], _sdisp(item, r))
 
 
-def corroborate(item: dict, rows: list[dict], articles: list[dict]) -> list[list[str]]:
+def corroborate(item: dict, rows: list[dict], articles: list[dict], loose: bool = False) -> list[list[str]]:
     """행마다 같은 값을 쓴 기사 언론사들 (발표 뒤 발행, 지표 단어·기준 기간 포함)."""
     disp, _, rx = INDICATORS[item["name"]]
     per = period(disp, item["kst"])
@@ -306,7 +453,17 @@ def corroborate(item: dict, rows: list[dict], articles: list[dict]) -> list[list
                 continue
             if per and per not in t:                                   # G3: 같은 기준 기간
                 continue
-            if r["actual"] and value_in(t, r["actual"], item["name"] in RATE_DECISIONS):
+            if len(rows) > 1 and item["name"] != CLAIMS and not r["label"]:
+                continue                                   # 전년비·전월비를 모르면 기사 값과 맞춰 볼 수 없음
+            labeled = item["name"] == CLAIMS or (ART_VALUE.get(disp) or {}).get(r["label"]) and len(rows) > 1
+            hit = (any(same_value(v, r["actual"]) for v in article_values(item, r["label"], t)) if labeled
+                   else value_in(t, r["actual"], item["name"] in RATE_DECISIONS)) if r["actual"] else False
+            if not hit and loose and labeled and r["actual"] and item["name"] != CLAIMS:
+                # 라벨 없는 기사 숫자: 이 지표 행 가운데 이 행 값과만 같을 때 (예: 근원 2.9% → 전년비뿐)
+                vals = unlabeled_values(item, t)
+                same = [x for x in rows if x["actual"] and any(same_value(v, x["actual"]) for v in vals)]
+                hit = len(same) == 1 and same[0] is r
+            if hit:
                 s = a.get("source") or t[:15]
                 if s not in srcs and s != r.get("filled_from"):
                     srcs.append(s)
@@ -314,17 +471,23 @@ def corroborate(item: dict, rows: list[dict], articles: list[dict]) -> list[list
     return out
 
 
-def _row_text(disp_name: str, r: dict, rate: bool = False) -> str:
+def _row_text(disp_name: str, r: dict, rate: bool = False, item: dict | None = None, multi: bool = False) -> str:
     if disp_name == "FOMC 기준금리":          # 미국 기준금리는 범위로: '4.00~4.25%(상단 기준 0.25%p 인상)' (12/10 요청)
         return releases._fomc_line({**r, "consensus": r.get("consensus") or "", "previous": r.get("previous") or ""})
-    head = f"{disp_name}({r['label']})" if r["label"] else disp_name
     tail = r["surprise"]
+    if item is not None and item["name"] == CLAIMS:     # '미국 신규 실업수당 청구건수(12월 5일 주간) 19만 3천 건' (12/11 요청)
+        w = claims_week(item["kst"], r["label"])
+        head = f"{CLAIMS_NAME[r['label']]}({w.month}월 {w.day}일 주간)"
+        fmt = kr_count
+    else:
+        head = f"{disp_name}({r['label']})" if r["label"] else f"{disp_name}(전년비·전월비 구분 확인 필요)" if multi else disp_name
+        fmt = lambda v: v      # noqa: E731
     if rate and _fnum(r["actual"]) is not None and _fnum(r["previous"]) is not None:
         a, p = _fnum(r["actual"]), _fnum(r["previous"])
         move = "동결" if a == p else "인상" if a > p else "인하"
         tail = ", ".join(x for x in (move, tail) if x)
-    return (f"{head} {r['actual']}" + (f" · 예상 {r['consensus']}" if r["consensus"] else "")
-            + (f" · 이전 {r['previous']}" if r["previous"] else "") + (f" → {tail}" if tail else ""))
+    return (f"{head} {fmt(r['actual'])}" + (f" · 예상 {fmt(r['consensus'])}" if r["consensus"] else "")
+            + (f" · 이전 {fmt(r['previous'])}" if r["previous"] else "") + (f" → {tail}" if tail else ""))
 
 
 def render(group: list[dict], extra: list[str] | None = None) -> str:
@@ -334,9 +497,10 @@ def render(group: list[dict], extra: list[str] | None = None) -> str:
     for g in group:
         it = g["item"]
         name = name_with_period(INDICATORS[it["name"]][0], k)
+        multi = len(g["rows"]) > 1 and it["name"] != CLAIMS
         for r in g["rows"]:
             if r["actual"]:
-                lines.append(_row_text(name, r, it["name"] in RATE_DECISIONS))
+                lines.append(_row_text(name, r, it["name"] in RATE_DECISIONS, it, multi and not r["label"]))
     body = [f"🚨 {ln}" for ln in lines] + [f"• {x}" for x in extra or []]
     first = ["나스닥 경제지표 일정"] if any(r["actual"] and not r.get("filled_from") for g in group for r in g["rows"]) else []
     first += sorted({r["filled_from"] for g in group for r in g["rows"] if r.get("filled_from")})
@@ -347,52 +511,94 @@ def render(group: list[dict], extra: list[str] | None = None) -> str:
     return "\n".join(body)
 
 
+FF_TITLE = {"미국 CPI": r"^CPI [my]/[my]$", "미국 근원 CPI": r"^Core CPI [my]/[my]$", "미국 신규 실업수당 청구건수": r"^Unemployment Claims$",
+            "미국 비농업 고용": r"^Non-Farm Employment Change$", "미국 실업률": r"^Unemployment Rate$"}
+
+
+def consensus_check(group: list[dict], ff_rows: list[dict]) -> tuple[str, bool]:
+    """예상치 출처 (12/11 요청): 나스닥 예상치를 ForexFactory 와 대조. 다르면 경고."""
+    notes, warn = [], False
+    for g in group:
+        it = g["item"]
+        disp = INDICATORS[it["name"]][0]
+        rx = FF_TITLE.get(disp)
+        for r in g["rows"]:
+            if not r["consensus"]:
+                continue
+            name = row_name(it, r, g["rows"])
+            if it["name"] == CLAIMS and r["label"] == CONT:
+                rx_r = None                                   # ForexFactory 에 계속 청구 없음
+            elif r["label"] in ("전년비", "전월비"):
+                rx_r = (rx or "").replace("[my]/[my]", "y/y" if r["label"] == "전년비" else "m/m")
+            else:
+                rx_r = rx
+            ff = [f for f in ff_rows if rx_r and f.get("country") == "USD" and re.search(rx_r, str(f.get("title", "")))
+                  and f.get("forecast")]
+            if not ff:
+                notes.append(f"{name} 나스닥 {r['consensus']}")
+                continue
+            fv = ff[0]["forecast"]
+            if same_value(fv, r["consensus"]):
+                notes.append(f"{name} 나스닥 {r['consensus']} = ForexFactory")
+            else:
+                warn = True
+                notes.append(f"⚠️ {name} 나스닥 {r['consensus']} ≠ ForexFactory {fv} (나스닥 기준으로 판정)")
+    return ("예상치 출처: " + "; ".join(notes)) if notes else "예상치 출처: 없음", warn
+
+
 def gates(group: list[dict], text: str, c: dict, now: datetime) -> tuple[list[tuple[str, bool, str]], bool]:
-    """([(G, 통과, 설명)], 기다리면 G1 이 맞을 수 있나)."""
+    """([(G, 통과, 설명)], 기다리면 G1 이 맞을 수 있나). 행 이름은 row_name (같은 이름 두 줄 중복 방지)."""
     res, pending = [], False
     # G1
-    miss = []
+    miss, okl = [], []
     for g in group:
-        disp = INDICATORS[g["item"]["name"]][0]
         for r, ss in zip(g["rows"], g["sources"]):
-            lab = f" {r['label']}" if r["label"] else ""
+            nm = row_name(g["item"], r, g["rows"])
             if not r["actual"]:
-                miss.append(f"{disp}{lab} 발표치 없음 (나스닥·공식 출처 없음, 기사 2곳 일치 없음)")
+                miss.append(f"{nm} 발표치 없음 (나스닥·공식 출처 없음, 기사 2곳 일치 없음)")
             elif len(ss) < 1:
                 first = r.get("filled_from") or "나스닥"
-                miss.append(f"{disp}{lab} {r['actual']}: 두 번째 출처(공식·기사) 없음 ({first} 1곳뿐)")
+                miss.append(f"{nm} {r['actual']}: 두 번째 출처(공식·기사) 없음 ({first} 1곳뿐)")
+            else:
+                okl.append(f"{nm} {r['actual']}: {r.get('filled_from') or '나스닥'} + {', '.join(ss)}")
     if miss:
         k = group[0]["item"]["kst"]
         pending = now < k + timedelta(minutes=c["wait_minutes"])
         res.append(("G1", False, "; ".join(miss)))
     else:
-        res.append(("G1", True, "; ".join(f"{INDICATORS[g['item']['name']][0]}{' ' + r['label'] if r['label'] else ''} {r['actual']}: {r.get('filled_from') or '나스닥'} + {', '.join(ss)}"
-                                          for g in group for r, ss in zip(g["rows"], g["sources"]))))
+        res.append(("G1", True, "; ".join(okl)))
     # G2
     bad, notes = [], []
     for g in group:
-        disp = INDICATORS[g["item"]["name"]][0]
-        lim = c["range_limit"].get(disp)
         for r in g["rows"]:
+            nm = row_name(g["item"], r, g["rows"])
+            lim = c["range_limit"].get(_sdisp(g["item"], r), c["range_limit"].get(INDICATORS[g["item"]["name"]][0]))
             d = gap(r["actual"], r["consensus"]) if r["actual"] and r["consensus"] else None
             if d is None:      # 12/10: 발표치가 비었는데 '예상치 없음'으로 표시됐음 → 무엇이 없는지 구분
-                why = "발표치 없음" if not r["actual"] else "예상치 없음"
-                notes.append(f"{disp}{' ' + r['label'] if r['label'] else ''} {why}(비교 못 함)")
+                notes.append(f"{nm} {'발표치 없음' if not r['actual'] else '예상치 없음'}(비교 못 함)")
             elif lim is not None and d > lim:
-                bad.append(f"{disp} {r['label']} 발표 {r['actual']} vs 예상 {r['consensus']} (차이 {d:g}, 기준 {lim:g})")
+                bad.append(f"{nm} 발표 {r['actual']} vs 예상 {r['consensus']} (차이 {d:g}, 기준 {lim:g})")
+    notes += [g["item"]["dropped_note"] for g in group if g["item"].get("dropped_note")]
     res.append(("G2", not bad, "; ".join(bad) if bad else ("범위 안" + (f" ({'; '.join(notes)})" if notes else ""))))
     # G3
     bad = [INDICATORS[g["item"]["name"]][0] for g in group if not g["labels_ok"]]
     per = period(INDICATORS[group[0]["item"]["name"]][0], group[0]["item"]["kst"])
-    res.append(("G3", not bad, f"전년비·전월비 구분 정보 없음: {', '.join(bad)}" if bad else
-                f"기준 기간 {per or '해당 없음'} · 기사도 같은 기간만 인정"))
+    srcs = sorted({r["label_src"] for g in group for r in g["rows"] if r.get("label_src")})
+    res.append(("G3", not bad, f"전년비·전월비 구분 정보 없음: {', '.join(bad)} (ForexFactory·BLS 전달 값·크기 추정 모두 실패)" if bad else
+                f"기준 기간 {per or '해당 없음'} · 기사도 같은 기간만 인정" + (f" · 전년비·전월비 구분: {', '.join(srcs)}" if srcs else "")))
     # G4
     m = FORBIDDEN.search(text) or releases.ADVICE.search(text)
     res.append(("G4", not m, f"금지 표현 '{m.group()}'" if m else "없음"))
     # G5
     k = group[0]["item"]["kst"]
+    shown = []                                             # 한국식 단위·기준 주간으로 바꿔 쓴 값
+    for g in group:
+        if g["item"]["name"] == CLAIMS:
+            for r in g["rows"]:
+                w = claims_week(k, r["label"])
+                shown += [kr_count(r[f]) for f in ("actual", "consensus", "previous") if r[f]] + [f"{w.month}월 {w.day}일"]
     allowed = releases._numset([f"{r['actual']} {r['consensus']} {r['previous']}" for g in group for r in g["rows"]]
-                               + [f"{k.month}/{k.day} {k:%H:%M}", per] + list(group[0].get("extra_nums", []))
+                               + [f"{k.month}/{k.day} {k:%H:%M}", per] + shown + list(group[0].get("extra_nums", []))
                                + [releases._fomc_line(r) for g in group for r in g["rows"]
                                   if INDICATORS[g["item"]["name"]][0] == "FOMC 기준금리" and r["actual"]])
     extra = sorted(releases._numset([text]) - allowed - {"0"})
@@ -406,6 +612,8 @@ def log_check(ev: dict, k: datetime, now: datetime, res: dict, articles: list[di
     ev.setdefault("checks", []).append({"min": mins, "gates": {g: ok for g, ok, _ in res["gates"]},
                                         "why": {g: w for g, ok, w in res["gates"] if not ok}})
     seen = ev.setdefault("seen", {})
+    if "나스닥" not in seen and any(r["actual"] and not r.get("filled_from") for g in res.get("group", []) for r in g["rows"]):
+        seen["나스닥"] = {"seen_min": mins, "published_min": mins, "official": False, "title": "나스닥 경제지표 일정 발표치"}
     for a in articles:
         src = a.get("source") or "?"
         if src not in seen and (a.get("published_ts") or 0) >= k.timestamp() - 60:
@@ -437,21 +645,31 @@ def gate_report(title: str, res: list[tuple[str, bool, str]]) -> str:
 
 def evaluate(items: list[dict], now: datetime, c: dict, ff_rows: list[dict], articles: list[dict],
              extra: list[str] | None = None) -> dict:
-    """같은 시각 발표 묶음 → {"text", "gates", "pending", "ok", "group"}."""
+    """같은 시각 발표 묶음 → {"text", "gates", "pending", "ok", "group", "consensus"}."""
     group = []
+    official = [a for a in articles if a.get("official")]
     for it in items:
-        rows, labels_ok = rows_of(it, ff_rows)
+        rows, labels_ok = rows_of(it, ff_rows, official)
         fill_from_official(it, rows, articles)          # 1순위: 공식 출처 (FOMC 연준 성명, CPI·고용 BLS …)
         fill_from_articles(it, rows, articles)          # 그래도 비면: 기사 2곳 일치
-        group.append({"item": it, "rows": rows, "labels_ok": labels_ok, "sources": corroborate(it, rows, articles)})
+        srcs = corroborate(it, rows, articles, bool(c.get("corroborate_unlabeled", True)))
+        if it["name"] == CLAIMS:            # 계속 청구는 보조 줄: 두 번째 출처까지 없으면 본문에서 빼고 보고에만 (G1 을 막지 않음)
+            keep = [(r, ss) for r, ss in zip(rows, srcs) if r["label"] != CONT or (r["actual"] and ss)]
+            dropped = [r for r in rows if all(r is not x for x, _ in keep)]
+            rows, srcs = [r for r, _ in keep], [ss for _, ss in keep]
+            if dropped:
+                it = dict(it, dropped_note="계속 청구 " + (f"{dropped[0]['actual']}: 두 번째 출처 없음" if dropped[0]["actual"]
+                                                        else "발표치 없음") + " → 본문에서 뺌")
+        group.append({"item": it, "rows": rows, "labels_ok": labels_ok, "sources": srcs})
     if group:
         group[0]["extra_nums"] = list(extra or [])
     rows_ok = [g for g in group if any(r["actual"] for r in g["rows"])]
     text = render(rows_ok or group, extra) if rows_ok else ""
     res, pending = gates(group, text, c, now)
     others_ok = all(ok for g, ok, _ in res if g != "G1")
+    cons, warn = consensus_check(group, ff_rows)
     return {"text": text, "gates": res, "pending": pending and others_ok,
-            "ok": all(ok for _, ok, _ in res), "group": group}
+            "ok": all(ok for _, ok, _ in res), "group": group, "consensus": cons, "consensus_warn": warn}
 
 
 # ---------- ② 시장 반응 ----------
@@ -536,11 +754,25 @@ def schedule(now: datetime, get=None) -> list[dict]:
     et = now.astimezone(econcal.ET).date()
     for d in (et - timedelta(days=1), et):
         qd = econcal.econ_query_day(d)
-        for it in econcal.parse_econ(get(econcal.ECON_URL, qd), qd):
+        raw = get(econcal.ECON_URL, qd)
+        for it in econcal.parse_econ(raw, qd):
             if it["name"] in INDICATORS and it.get("kst") and (it["name"], it["kst"]) not in seen:
                 seen.add((it["name"], it["kst"]))
+                if it["name"] == CLAIMS:
+                    attach_continuing(it, raw)
                 out.append(it)
     return out
+
+
+def attach_continuing(it: dict, raw: list[dict]) -> None:
+    """같은 응답·같은 시각의 'Continuing Jobless Claims' 를 신규 청구 항목의 두 번째 행으로 (12/11 요청)."""
+    gmt = next((r.get("gmt") for r in raw if r.get("country") == "United States"
+                and r.get("eventName") == "Initial Jobless Claims"), None)
+    for r in raw:
+        if r.get("country") == "United States" and r.get("eventName") == CONT_EVENT and r.get("gmt") == gmt \
+                and not any(x.get("event") == CONT_EVENT for x in it["rows"]):
+            it["rows"].append({"event": CONT_EVENT, "consensus": econcal._clean(r.get("consensus")),
+                               "previous": econcal._clean(r.get("previous")), "actual": econcal._clean(r.get("actual"))})
 
 
 RELEASE = "release"          # 시작 설정값: 날짜 대신 '발표 시각 기준' (12/10 요청: 발표 정각부터 확인)
@@ -771,7 +1003,7 @@ def bls_fetch(items: list[dict], post_json, key: str = "") -> dict | None:
     for it in items:
         k = it["kst"].astimezone(econcal.ET)
         y = k.year if k.month > 1 else k.year - 1
-        years |= {y - 1, y}
+        years |= {y - 2, y - 1, y}                 # 전달 전년비(라벨 맞춤)까지 계산하려고 3년
         series |= {s for s, _ in BLS_SERIES[it["name"]].values()}
     body = {"seriesid": sorted(series), "startyear": str(min(years)), "endyear": str(max(years))}
     if key:
@@ -793,11 +1025,16 @@ def bls_source(it: dict, post_json=None, res: dict | None = None) -> dict | None
     by = {s["seriesID"]: s.get("data") or [] for s in res.get("Results", {}).get("series", [])}
     values = {lab: _bls_calc(by.get(sid, []), how, period) for lab, (sid, how) in spec.items()}
     values = {lab: v for lab, v in values.items() if v}
+    pp = (period[0], period[1] - 1) if period[1] > 1 else (period[0] - 1, 12)       # 전달 값 (라벨 맞춤용)
+    prev = {}
+    for lab, (sid, how) in spec.items():
+        older = [d for d in by.get(sid, []) if (int(d["year"]), int(str(d.get("period", "M0"))[1:] or 0)) != period]
+        prev[lab] = _bls_calc(older, how, pp) if older else None
     if not values:
         return None
     import time as _t
     return {"source": "BLS", "official": True, "indicator": it["name"], "published_ts": it["kst"].timestamp(),
-            "seen_ts": _t.time(), "summary": "", "values": values,
+            "seen_ts": _t.time(), "summary": "", "values": values, "prev_values": {k: v for k, v in prev.items() if v},
             "title": f"BLS {period[1]}월 " + " ".join(f"{lab} {v}" for lab, v in values.items())}
 
 
@@ -806,8 +1043,17 @@ DOL_PDF = "https://www.dol.gov/ui/data.pdf"
 DOL_RX = re.compile(r"week ending\s+([A-Z][a-z]+\s+\d{1,2}),?\s+the advance figure for seasonally adjusted\s+initial claims was\s+([\d,]+)", re.S)
 
 
+DOL_CONT_RX = re.compile(r"advance number for seasonally adjusted insured unemployment during the week ending\s+"
+                         r"([A-Z][a-z]+\s+\d{1,2})\s+was\s+([\d,]+)")
+
+
 def dol_claims(text: str) -> tuple[str, int] | None:
     m = DOL_RX.search(re.sub(r"\s+", " ", text))
+    return (m.group(1), int(m.group(2).replace(",", ""))) if m else None
+
+
+def dol_continuing(text: str) -> tuple[str, int] | None:
+    m = DOL_CONT_RX.search(re.sub(r"\s+", " ", text))
     return (m.group(1), int(m.group(2).replace(",", ""))) if m else None
 
 
@@ -824,9 +1070,14 @@ def dol_source(it: dict, get_bytes) -> dict | None:
     week_end = et - timedelta(days=(et.weekday() - 5) % 7 or 7)            # 발표 직전 토요일
     if got[0] != f"{week_end:%B} {week_end.day}":
         return None                                                       # 지난주 자료 (아직 갱신 전)
-    v = f"{round(got[1] / 1000)}K"
+    values = {"": f"{round(got[1] / 1000)}K"}
+    cont = dol_continuing(text)
+    cw = week_end - timedelta(days=7)
+    if cont and cont[0] == f"{cw:%B} {cw.day}":
+        values[CONT] = f"{round(cont[1] / 1000):,}K"
     return {"source": "미국 노동부", "official": True, "indicator": it["name"], "published_ts": it["kst"].timestamp(),
-            "seen_ts": _t.time(), "summary": "", "values": {"": v}, "title": f"신규 실업수당 청구 {got[1]:,}"}
+            "seen_ts": _t.time(), "summary": "", "values": values,
+            "title": f"신규 실업수당 청구 {got[1]:,}" + (f" · 계속 청구 {cont[1]:,}" if CONT in values else "")}
 
 
 # ---------- 한국은행 (기준금리 결정) ----------
@@ -915,7 +1166,8 @@ def replay(settings, when: str, get=None, ff_fetch=None, search=None, bars_of=No
             break
     tiers = ", ".join(f"{INDICATORS[i['name']][0]} {tier(i['name'], c) or '대상 아님'}등급" for i in group)
     out = [f"[지표 속보 재현] {k:%m/%d %H:%M} 발표 · {tiers}",
-           f"(발표치: 지금 나스닥 값 / 기사: 발표 뒤 {c['wait_minutes']}분 안에 나온 {len(arts)}건만 / 발송 안 함)", "",
+           f"(발표치: 지금 나스닥 값 / 기사: 발표 뒤 {c['wait_minutes']}분 안에 나온 {len(arts)}건만 / 발송 안 함)",
+           "(주의: 나스닥·공식 출처(BLS·노동부)는 지금 받은 값이라 아래 '잡힌 시각' 0분은 그때 시각이 아님 → 서버 /flashlog 날짜)", "",
            "① " + ("자동 발송" if res["ok"] else "검수 요청으로 전환"), res["text"] or "(발표치 없음 → 속보 안 만듦)", "",
            gate_report("검증 게이트", res["gates"]), timeline_text(ev, k),
            f"무음 발송 대상: {'예 (00:00~07:00)' if quiet(k + timedelta(minutes=1), c) else '아니오'}"]
@@ -1005,7 +1257,7 @@ def flashlog_text(st: dict, day: date) -> str:
         out.append(timeline_text(ev, k))
         rx = ev.get("reaction")
         if rx:
-            out.append(f"② {'자동 발송' if rx.get('ok') else '자동 발송 안 함'} ({datetime.fromisoformat(rx['at']):%H:%M}, "
+            out.append(f"② {'자동 발송' if rx.get('ok') else '① 승인 대기로 보류' if rx.get('held') else '① 승인 때 함께 발송' if rx.get('sent') else '자동 발송 안 함'} ({datetime.fromisoformat(rx['at']):%H:%M}, "
                        f"{'무음' if rx.get('silent') else '알림'})")
         if ev.get("correction"):
             out.append("🔁 정정 초안 만듦")

@@ -202,8 +202,14 @@ def test_calendar_cpi_labels_fixed_order():
               "text": "x"}
         releases.label_calendar([it], ff)
         assert it["text"] == "22:30 🇺🇸 미국 소비자물가지수(CPI) (전년비 예상 3.7%·이전 3.7%, 전월비 예상 -0.1%·이전 0.4%)"
-    it = {"name": "미국 소비자물가지수(CPI)", "flag": "🇺🇸", "kst": None, "rows": rows, "text": "그대로"}
-    releases.label_calendar([it], [])                                         # 기준 모르면 그대로
+    # ForexFactory 가 비어도 (12/10 22:30 원인) 크기로 구분: 예상·이전 모두 작은 쪽이 전월비 [실제 값]
+    it = {"name": "미국 소비자물가지수(CPI)", "flag": "🇺🇸", "kst": None, "rows": rows, "text": "x"}
+    releases.label_calendar([it], [])
+    assert "전년비 예상 3.7%·이전 3.7%, 전월비 예상 -0.1%·이전 0.4%" in it["text"]
+    # 크기로도 못 가리면 그대로: 둘 다 1% 미만 [임의]
+    low = [{"consensus": "0.2%", "previous": "0.1%"}, {"consensus": "0.4%", "previous": "0.3%"}]
+    it = {"name": "미국 소비자물가지수(CPI)", "flag": "🇺🇸", "kst": None, "rows": low, "text": "그대로"}
+    releases.label_calendar([it], [])
     assert it["text"] == "그대로"
 
 

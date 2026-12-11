@@ -45,7 +45,7 @@ def art(src, text, minutes=2):
 
 
 # [임의] 발표 직후 기사
-ARTICLES = [art("연합뉴스", "美 11월 소비자물가 전년비 3.8%↑…예상 웃돌아, 근원 CPI 3.0%"),
+ARTICLES = [art("연합뉴스", "美 11월 소비자물가 전년비 3.8%↑…예상 웃돌아, 근원 CPI 전년비 3.0%"),
             art("뉴시스", "미국 11월 CPI 전월 대비 0.0%, 근원 소비자물가 전월비 0.2%"),
             art("이데일리", "美 신규 실업수당 청구 19만건…예상 하회")]
 
@@ -58,7 +58,7 @@ def test_auto_flash_text_and_gates_pass():
         "🚨 미국 11월 CPI(전월비) 0.0% · 예상 -0.1% · 이전 0.4% → 예상 상회",
         "🚨 미국 11월 근원 CPI(전년비) 3.0% · 예상 2.9% · 이전 2.6% → 예상 상회",
         "🚨 미국 11월 근원 CPI(전월비) 0.2% · 예상 0.2% · 이전 0.3% → 예상 부합",
-        "🚨 미국 신규 실업수당 청구건수 190K · 예상 193K · 이전 181K → 예상 하회"]
+        "🚨 미국 신규 실업수당 청구건수(12월 5일 주간) 19만 건 · 예상 19만 3천 건 · 이전 18만 1천 건 → 예상 부합"]
     assert res["text"].splitlines()[-1].startswith("(12/10 22:30 발표 · 출처: 나스닥 경제지표 일정")
     assert [g for g, ok, _ in res["gates"]] == ["G1", "G2", "G3", "G4", "G5"]
 
@@ -79,9 +79,20 @@ def test_g2_range_and_g3_labels():
                          ARTICLES + [art("연합뉴스", "美 11월 소비자물가 4.5%")])
     g2 = dict((g, (ok, why)) for g, ok, why in far["gates"])["G2"]
     assert g2[0] is False and "차이 0.8" in g2[1] and not far["pending"]   # 즉시 검수 요청
-    nolabel = flash.evaluate(items(), T + timedelta(minutes=2), C, [], ARTICLES)    # ForexFactory 없음 → 구분 모름
+    # ForexFactory 없음 → 크기 추정으로 구분 (12/10 22:30 원인 대책)
+    guessed = flash.evaluate(items(), T + timedelta(minutes=2), C, [], ARTICLES)
+    g3 = dict((g, (ok, why)) for g, ok, why in guessed["gates"])["G3"]
+    assert g3[0] and "크기 추정" in g3[1]
+    # 크기로도 못 가리면(둘 다 1% 미만 [임의]) G3 실패, 같은 이름 두 줄 대신 예상치로 구분해 보고
+    low = items()
+    low[0]["rows"] = [{"consensus": "0.2%", "previous": "0.1%", "actual": "0.2%"},
+                      {"consensus": "0.4%", "previous": "0.3%", "actual": "0.4%"}]
+    nolabel = flash.evaluate(low, T + timedelta(minutes=2), C, [], ARTICLES)
     g3 = dict((g, ok) for g, ok, _ in nolabel["gates"])["G3"]
     assert g3 is False and not nolabel["ok"]
+    assert "미국 11월 CPI(전년비·전월비 구분 확인 필요) 0.2%" in nolabel["text"]
+    g1 = dict((g, why) for g, ok, why in nolabel["gates"])["G1"]
+    assert "미국 CPI(구분 모름, 예상 0.2%)" in g1 and "미국 CPI(구분 모름, 예상 0.4%)" in g1
 
 
 def test_g4_g5_on_edited_text():
@@ -244,9 +255,16 @@ def test_bot_gate_fail_goes_to_review_and_reaction_too(fb):
     d = b.store.pending()[0]
     assert d.kind == "flash" and d.text.startswith("🚨 미국 11월 CPI") and any("G1" in c for c in d.checks)
     assert any("검수 요청으로 전환한 이유: 게이트 실패: G1" in m.text for m in fbot.sent)
-    run_at(b, fbot, ctx, T + timedelta(minutes=15))                           # ①이 자동이 아니면 ②도 검수 요청
+    run_at(b, fbot, ctx, T + timedelta(minutes=15))       # 12/11: ①이 안 나갔으면 ② 단독 검수 요청 금지 → 보류
     assert not [m for m in fbot.sent if m.chat_id == "@test_channel"]
-    assert len(b.store.pending()) == 2 and b.store.pending()[1].text.startswith("📊")
+    assert len(b.store.pending()) == 1
+    ev = flash.load_state()["days"]["2026-12-10"]["events"][T.isoformat()]
+    assert ev["reaction"]["held"] and ev["reaction"]["text"].startswith("📊")
+    assert flash.releases.stored_reaction(T, flash.load_state())                  # 아침 브리핑 자료로는 남음
+    asyncio.run(b.publish(fbot, d))                       # ① 검수 승인 → 보류된 ② 함께
+    ch = [m.text for m in fbot.sent if m.chat_id == "@test_channel"]
+    assert ch[0].startswith("🚨 미국 11월 CPI") and ch[1].startswith("📊")
+    assert flash.load_state()["days"]["2026-12-10"]["events"][T.isoformat()]["reaction"]["sent"]
 
 
 def test_bot_pause_cap_and_correction(fb):

@@ -34,9 +34,10 @@ def _no_article_network(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_ff_network(monkeypatch):
+def _no_ff_network(tmp_path, monkeypatch):
     from kyungbun.sources import ffcal
     monkeypatch.setattr(ffcal, "fetch", lambda: [])
+    monkeypatch.setattr(ffcal, "_cache_file", lambda: tmp_path / "ff_cache.json")
 
 
 @pytest.fixture(autouse=True)
@@ -82,6 +83,7 @@ def _isolated_flash(tmp_path, monkeypatch):
     """자동 속보 상태(② 저장값)·미국장 일봉: 실제 data/flash_state.json·인터넷을 건드리지 않게."""
     from kyungbun import flash, releases
     monkeypatch.setattr(flash, "STATE_FILE", tmp_path / "flash_state.json")
+    monkeypatch.setattr(flash, "BLS_USAGE_FILE", tmp_path / "bls_usage.json")
 
     def blocked(sym):
         raise RuntimeError("테스트 중 일봉 접속 차단")

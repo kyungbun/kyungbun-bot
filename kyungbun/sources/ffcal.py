@@ -46,7 +46,35 @@ TITLES = [
 ]
 
 
-def fetch() -> list[dict]:
+CACHE_FRESH = 30 * 60          # 이 안이면 다시 받지 않음 (ForexFactory 는 자주 받으면 막음 - 12/10 22:30 빈 응답)
+CACHE_KEEP = 8 * 24 * 3600     # 받기 실패하면 이 안의 마지막 값 사용 (예상치·전년비/전월비 구분용)
+
+
+def _cache_file():
+    from ..config import DATA_DIR
+    return DATA_DIR / "ff_cache.json"
+
+
+def _load_cache() -> dict:
+    import json
+    try:
+        return json.loads(_cache_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_cache(rows: list[dict]) -> None:
+    import json
+    import time
+    try:
+        f = _cache_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"ts": time.time(), "rows": rows}, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _download() -> list[dict]:
     rows = []
     for url in URLS:
         try:
@@ -56,6 +84,20 @@ def fetch() -> list[dict]:
         except Exception:  # noqa: BLE001 - 다음 주 파일은 주 후반에만 있는 등 없을 수 있음
             continue
     return rows
+
+
+def fetch() -> list[dict]:
+    """30분 안에 받은 값이 있으면 그대로, 아니면 새로 받고, 실패(빈 응답 포함)하면 최근 8일 안의 저장값."""
+    import time
+    c = _load_cache()
+    age = time.time() - float(c.get("ts") or 0)
+    if c.get("rows") and age < CACHE_FRESH:
+        return c["rows"]
+    rows = _download()
+    if rows:
+        _save_cache(rows)
+        return rows
+    return c.get("rows") or [] if age < CACHE_KEEP else []
 
 
 def to_nasdaq_rows(rows: list[dict], et_day: date) -> list[dict]:

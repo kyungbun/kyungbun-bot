@@ -44,11 +44,33 @@ def num(s: str) -> float | None:
     return float(m.group()) if m else None
 
 
-def surprise(actual: str, consensus: str) -> str:
-    a, c = num(actual), num(consensus)
+# 서프라이즈 허용 범위 (12/11 요청): 이 안의 차이는 '예상 부합'. 건수·고용은 천 단위(K), % 지표는 %p.
+# 기본값은 코드, config.yaml release_flash.surprise_tolerance 로 바꿀 수 있음 (flash.cfg 가 덮어씀)
+TOLERANCE = {"미국 신규 실업수당 청구건수": 5, "미국 계속 실업수당 청구건수": 5, "미국 비농업 고용": 20}
+ROUND1 = {"미국 CPI", "미국 근원 CPI", "미국 PCE 물가", "미국 근원 PCE 물가", "중국 CPI", "한국 CPI"}   # 소수 첫째 자리가 같으면 부합
+
+
+def _kval(s: str) -> float | None:
+    """'1,661K' → 1661, '1.2M' → 1200 (천 단위)."""
+    m = re.search(r"(-?\d+(?:\.\d+)?)\s*([KkMm])\b", (s or "").replace(",", ""))
+    if not m:
+        return None
+    return float(m.group(1)) * (1 if m.group(2).lower() == "k" else 1000)
+
+
+def surprise(actual: str, consensus: str, disp: str = "") -> str:
+    if _kval(actual) is not None and _kval(consensus) is not None:
+        a, c = _kval(actual), _kval(consensus)
+    else:
+        a, c = num(actual), num(consensus)
     if a is None or c is None:
         return ""
-    return "예상 상회" if a > c else "예상 하회" if a < c else "예상 부합"
+    if disp in ROUND1:
+        a, c = round(a + 1e-9, 1), round(c + 1e-9, 1)
+    tol = float(TOLERANCE.get(disp) or 0)
+    if abs(a - c) <= tol + 1e-9:
+        return "예상 부합"
+    return "예상 상회" if a > c else "예상 하회"
 
 
 def window_start(now: datetime, settings) -> datetime:
@@ -120,7 +142,27 @@ def _labels(item: dict, disp: str, ff_rows: list[dict]) -> list[str]:
                 for r in rows]
         if size[0] != size[1]:
             out = ["전기비", "전년비"] if size[0] < size[1] else ["전년비", "전기비"]
+    if pair and set(pair) == {"전년비", "전월비"} and len(rows) == 2 and not any(out):
+        out = size_labels(rows) or out
     return out if len(set(out)) == len(out) else [""] * len(rows)
+
+
+def size_labels(rows: list[dict]) -> list[str] | None:
+    """ForexFactory 가 비었을 때 (12/10 22:30 원인): 물가 두 줄은 전월비가 전년비보다 작음.
+    예상치·이전치 각각에서 작은 쪽(1% 미만)과 큰 쪽(1% 이상)이 갈리고 두 기준이 같은 행을 가리킬 때만."""
+    votes = set()
+    for f in ("consensus", "previous"):
+        v = [num(r.get(f)) for r in rows]
+        if None in v:
+            continue
+        a = [abs(x) for x in v]
+        if min(a) >= 1.0 or max(a) < 1.0:
+            return None                                   # 전년비가 1% 아래인 시기 등: 추정하지 않음
+        votes.add(0 if a[0] < a[1] else 1)
+    if len(votes) != 1:
+        return None
+    i = votes.pop()
+    return ["전월비", "전년비"] if i == 0 else ["전년비", "전월비"]
 
 
 FED_WIDTH = 0.25              # 연준 목표 범위 폭 (상단 - 0.25 = 하단)
@@ -161,9 +203,9 @@ def lines_for(item: dict, ff_rows: list[dict], kst: datetime | None = None) -> t
         rows = item["rows"]
     if item["name"] == FOMC:
         r = rows[0]
-        return [_fomc_line(r)], False, [surprise(r["actual"], r.get("consensus"))]
+        return [_fomc_line(r)], False, [surprise(r["actual"], r.get("consensus"), disp)]
     name = title(disp, kst or item["kst"])
-    sups = [surprise(r["actual"], r.get("consensus")) for r in rows]
+    sups = [surprise(r["actual"], r.get("consensus"), disp) for r in rows]
     if len(rows) == 1 and item.get("_labels"):
         lab, r = item["_labels"][0], rows[0]
         return [f"{name}: {lab} {r['actual']}" + (f"(예상 {r['consensus']})" if r.get("consensus") else "")
@@ -476,6 +518,8 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
     """(이번 브리핑에 넣을 발표 결과 [{name, title, time, lines, reaction, ...}], 검수 메시지용 경고)
     발표치를 못 구한 지표는 채널 본문에서 빼고 경고로만."""
     start = window_start(now, settings)
+    tol = ((getattr(settings, "raw", {}) or {}).get("release_flash") or {}).get("surprise_tolerance") or {}
+    TOLERANCE.update({k: float(v) for k, v in tol.items()})          # 아침 브리핑도 같은 허용 범위
     get = get or econcal._get
     ff_fetch = ff_fetch or ffcal.fetch
     texts_of = texts_of or (lambda qs: news_texts(qs, settings))
