@@ -46,7 +46,9 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
 17. '보셔도 괜찮겠습니다'는 쓰지 않는다 (반복 표현, 금지 목록).
 18. 수급 연속 기록은 하루 확정치(마감 수급)로만 쓴다: DATA flow_streaks(외국인·기관·개인)·other_streak(기타법인)이 있으면 그 text 형식 그대로('코스피 외국인 4거래일 연속 순매도, 누적 -2조 9,758억 (날짜별 값)'), 순매수·순매도 모두 같은 형식. 장중에 잠깐 방향이 바뀐 것은 기록이 깨진 것이 아니다. 마감시황(체크포인트 포함)에서 '순매도로 돌아선', '순매수로 전환' 같은 전환 표현은 DATA flow_turns 에 그 주체가 있을 때만 쓰고, 장중 흐름과 하루 기록을 한 문장에 섞지 않는다.
 19. 쓸 내용이 없는 섹션은 제목째 생략한다. '등록된 일정 없음', '예정된 일정 없음' 같은 빈 섹션 문구를 쓰지 않는다.
-20. 한마디(마스코트 멘트)에는 본문이나 DATA 에 있는 사건만 쓴다. 사이드카·서킷브레이커·상한가·하한가 같은 사건 용어는 본문(또는 DATA)에 그 사건이 있을 때만."""
+20. 한마디(마스코트 멘트)에는 본문이나 DATA 에 있는 사건만 쓴다. 사이드카·서킷브레이커·상한가·하한가 같은 사건 용어는 본문(또는 DATA)에 그 사건이 있을 때만.
+21. DATA market_halts 가 있으면(사이드카·서킷브레이커 발동, 기사 2곳 이상 확인) 국내 지수 블록 안에 각 항목의 text 를 그대로 한 줄로 쓴다 ('• 코스피 매도 사이드카 발동 (09:07)'). 없으면 쓰지 않는다.
+22. 장중(10:00·12:30) DATA flow_runs 가 있으면 장중 수급 줄 바로 다음에 그 text 를 그대로 쓴다 ('코스피 외국인 5거래일 연속 순매도 흐름 (오늘 장중 -2,345억 잠정, 확정은 마감 기준)'). 장중에는 '연속 순매도 기록' 같은 확정 표현 대신 '흐름'으로만 쓴다."""
 
 # 반복돼서 금지한 맺음 표현 (12/10: P1-3 톤 작업 전까지). 들어가면 검증 실패.
 TONE_BANNED = ("보셔도 괜찮겠습니다",)
@@ -577,6 +579,8 @@ class TemplateWriter:
             if snap.get(key):
                 lines.append(label)
                 lines += [f"• {r['name']} {_fmt_row(r)}" for r in snap[key]]
+                if key == "kr_indexes":
+                    lines += [f"• {h['text']}" for h in snap.get("market_halts") or []]
                 lines.append("")
         if snap.get("releases"):
             from . import releases as _rel
@@ -614,6 +618,7 @@ class TemplateWriter:
         lines += [f"🏛 {v['text']}" for v in (snap.get("other_streak") or {}).values()]
         lines += [f"🏛 {t['text']}" for t in snap.get("flow_streaks") or []]
         lines += [f"🔁 {t['text']}" for t in snap.get("flow_turns") or []]
+        lines += [f"🏛 {t['text']}" for t in snap.get("flow_runs") or []]
         # P1-4 마감시황: 시세로 확인되는 사실이라 출처 없음
         paths = [v["text"] for v in (snap.get("intraday_path") or {}).values()]
         if paths:

@@ -98,3 +98,9 @@ def _no_surprise_network(monkeypatch):
     def blocked(sym):
         raise RuntimeError("테스트 중 실적 서프라이즈 접속 차단")
     monkeypatch.setattr(releases, "surprise_rows", blocked)
+
+
+@pytest.fixture(autouse=True)
+def _no_halts_network(monkeypatch):
+    from kyungbun.sources import halts
+    monkeypatch.setattr(halts, "detect", lambda now, search=None: [])

@@ -195,6 +195,36 @@ def flow_turns(today: date, flows: dict, holidays=(), load=None, snap_dir: Path 
     return out
 
 
+RUN_MIN = 3               # 오늘 포함 이 거래일 이상 같은 방향이면 장중에도 'N거래일 연속 흐름'
+
+
+def flow_runs(today: date, flows: dict, holidays=(), load=None, snap_dir: Path | None = None) -> list[dict]:
+    """장중(10:00·12:30): 전 거래일까지 마감 수급 연속 기록 + 오늘 장중 같은 방향 → 'N거래일 연속 흐름' (12/11 요청).
+    오늘 값은 장중 잠정이라 '흐름'으로만, 확정은 마감 기준. [{code, actor, days, side, amount, text}]"""
+    load = load or (lambda d: _closing_flows(d, snap_dir))
+    prev = [(d, load(d) or {}) for d in _prev_days(today, TURN_LOOKBACK, holidays)]
+    out = []
+    for code, f in (flows or {}).items():
+        for actor, key in FLOW_ACTORS + (("기타법인", None),):
+            now_v = _other(f) if key is None else f.get(key)
+            if not now_v:
+                continue
+            sign = 1 if now_v > 0 else -1
+            days = 0
+            for _, pf in prev:
+                pv = (_other(pf[code]) if key is None else pf[code].get(key)) if code in pf else None
+                if not pv or pv * sign < 0:          # 값 없음·0·반대 방향이면 기록 끝
+                    break
+                days += 1
+            if days + 1 < RUN_MIN:
+                continue
+            side = "순매수" if sign > 0 else "순매도"
+            out.append({"code": code, "actor": actor, "days": days + 1, "side": side, "amount": now_v,
+                        "text": f"{INDEX_NAME.get(code, code)} {actor} {days + 1}거래일 연속 {side} 흐름 "
+                                f"(오늘 장중 {now_v:+,.0f}억 잠정, 확정은 마감 기준)"})
+    return out
+
+
 def _slot_pct(day: date, kind: str, code: str, snap_dir: Path | None, settings) -> float | None:
     from . import regen
     sp = regen.find_snapshot(day, kind, None, folder=snap_dir, settings=settings)

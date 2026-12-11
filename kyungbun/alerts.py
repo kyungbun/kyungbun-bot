@@ -229,6 +229,9 @@ def context_lines(ev: dict, ctx: dict, kind: str = "") -> list[str]:
     if leaders:
         word = "상승" if ev["dir"] > 0 else "하락"
         out.append(f"• {word} 주도(시총 상위): " + " · ".join(f"{x['name']} {_pct(x['change_pct'])}" for x in leaders))
+    for h in ctx.get("halts") or []:                   # 12/11: 사이드카·서킷브레이커 발동 (기사 2곳 이상)
+        if h.get("market") == INDEX_NAME.get(ev.get("code", "")):
+            out.append(f"• {h['text']}")
     other = ctx.get("other")
     if other and other.get("change_pct") is not None:
         same = (other["change_pct"] > 0) == (ev["dir"] > 0) and other["change_pct"] != 0
@@ -275,6 +278,10 @@ def fetch_context(ev: dict, indexes: list[dict], today: str, errors: list[str] |
     rows = attempt("leaders", naver_mod.ranking, "marketValue", ev["code"], 30)
     if rows:
         ctx["leaders"] = leaders_from(rows, ev["dir"])
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from .sources import halts
+    ctx["halts"] = attempt("halts", halts.detect, datetime.now(ZoneInfo("Asia/Seoul")))
     other = next((r for r in indexes if r.get("code") != ev["code"] and r.get("code") in INDEX_NAME), None)
     if other:
         ctx["other"] = {"name": INDEX_NAME[other["code"]], "change_pct": other.get("change_pct")}

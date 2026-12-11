@@ -306,6 +306,41 @@ def _nums(text: str) -> set[str]:
     return {n.replace(",", "") for n in NUM.findall(text)}
 
 
+REMARK_HEAD = re.compile(r"^\s*🐱\s*경분이\s*한마디")
+
+
+def remark_of(text: str) -> tuple[str, str]:
+    """(한마디, 나머지 본문)."""
+    lines, rem, out, inside = text.splitlines(), [], [], False
+    for ln in lines:
+        if REMARK_HEAD.match(ln):
+            inside = True
+        elif inside and not ln.strip():
+            inside = False
+        (rem if inside else out).append(ln)
+    return "\n".join(rem), "\n".join(out)
+
+
+def check_remark_events(text: str, snap: dict) -> list[str]:
+    """[12/11] 한마디에만 있는 사건 용어(사이드카·서킷브레이커·상한가 등): 본문·수집 데이터에 없으면 실패.
+    수집 데이터에 사이드카 발동(market_halts)이 있는데 본문 지수 블록에 없으면 실패."""
+    from .sources.halts import EVENT_TERMS
+    import json as _json
+    rem, body = remark_of(text)
+    data = _json.dumps({k: v for k, v in snap.items() if k not in ("recent_remarks", "previous_sent", "previous_sent_today")},
+                       ensure_ascii=False, default=str)
+    fails = []
+    for t in sorted(set(m.group() for m in EVENT_TERMS.finditer(rem))):
+        key = re.sub(r"\s", "", t)
+        if key not in re.sub(r"\s", "", body) and key not in re.sub(r"\s", "", data):
+            fails.append(f"한마디 사건 용어 '{t}': 본문·수집 데이터에 근거 없음")
+    for h in snap.get("market_halts") or []:
+        word = "사이드카" if "사이드카" in h.get("kind", "") else "서킷브레이커"
+        if word not in re.sub(r"\s", "", body):
+            fails.append(f"시장 조치 누락: {h.get('text')} (수집 데이터에 있음, 지수 블록에 한 줄)")
+    return fails
+
+
 POLICY = re.compile(r"긴축|완화|인상|인하|매파|비둘기|동결|피벗")
 
 
@@ -770,6 +805,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_forecast_arrows(text)
     fails += check_article_prices(text, snap)
     fails += check_repeats(text, snap)
+    fails += check_remark_events(text, snap)
     fails += check_turn_claims(text, snap)
     fails += check_experts(text, snap, judge)
     from . import attribution, sentlog

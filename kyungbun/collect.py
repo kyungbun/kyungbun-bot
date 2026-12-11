@@ -15,7 +15,7 @@ from .market_calendar import is_trading_day, next_trading_day, previous_trading_
 from zoneinfo import ZoneInfo
 
 from . import freshness, newsclean, relevance, state
-from .sources import cnn, dart, econcal, experts, fed, naver, news, yahoo
+from .sources import cnn, dart, econcal, experts, fed, naver, news, yahoo, halts
 
 KR_INDEXES = ["KOSPI", "KOSDAQ"]
 
@@ -647,17 +647,22 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         # 장중 수급은 오늘 날짜 데이터일 때만 (전일 수치가 섞이지 않게)
         snap["investor_flows_intraday"] = {code: f for code, f in _flows(errors).items()
                                            if str(f.get("date") or "").replace("-", "")[:8] == today}
-        from .closingctx import flow_lead, flow_turns
+        from .closingctx import flow_lead, flow_runs, flow_turns
         snap["flow_lead"] = flow_lead(snap["investor_flows_intraday"])     # 수급 해석: 순매수 1위 주체 중심
         try:                                       # 연속 순매수·순매도 기록이 장중에 깨졌으면 첫 문장의 중심으로
             snap["flow_turns"] = flow_turns(now.date(), snap["investor_flows_intraday"], settings.extra_holidays)
         except Exception as e:  # noqa: BLE001
             errors.append(f"수급 연속 기록 전환: {type(e).__name__}: {e}")
+        try:                                       # 연속 기록이 이어지는 주체: 'N거래일 연속 흐름' (12/11)
+            snap["flow_runs"] = flow_runs(now.date(), snap["investor_flows_intraday"], settings.extra_holidays)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"수급 연속 흐름: {type(e).__name__}: {e}")
         fx, errs = yahoo.quotes([yahoo.FX_SYMBOL])
         errors += errs
         apply_seoul_fx(fx, now.date(), kind, now, settings, errors)
         snap["fx"] = fx
         snap["rankings"] = _rankings(errors, size=15)
+        snap["market_halts"] = _try(errors, "사이드카·서킷브레이커 확인", halts.detect, now) or []
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=3 if kind == "early" else 5)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
@@ -690,6 +695,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         apply_seoul_fx(fx, now.date(), kind, now, settings, errors)
         snap["fx"] = fx
         snap["rankings"] = _rankings(errors, size=15)
+        snap["market_halts"] = _try(errors, "사이드카·서킷브레이커 확인", halts.detect, now) or []
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=10)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())

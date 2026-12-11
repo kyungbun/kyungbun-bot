@@ -277,3 +277,64 @@ def test_empty_section_dropped():
             "🗓 다가오는 주요 일정\n• 등록된 일정 없음")                                                          # [임의]
     out = writer.drop_empty_sections(text)
     assert out == "📅 내일 일정 (12/12(금))\n• 22:30 🇺🇸 미국 PPI"
+
+
+# ---- C 16·17) 사이드카: 한마디 근거 검증, 발동 시 지수 블록 한 줄 ----
+HALT_ROWS = [  # [실제: 구글 뉴스 12/11 10:2x 조회] 제목·언론사·시각
+    ("연합뉴스", "[속보] 코스피 급락에 매도 사이드카 발동", "09:07"),
+    ("Chosunbiz", "코스피, 4% 폭락 출발해 5100선…개장 7분 만에 ‘매도 사이드카’", "09:17"),
+    ("자본시장뉴스", "[개장시황] 코스피 4.29% 급락…개장 7분 만에 매도 사이드카", "09:40"),
+    ("메트로신문", "[속보] 코스피, 개장 7분 만에 매도 사이드카…美 ‘AI 자금난’ 충격", "08:47"),   # 장 전 시각 표기 → 제외
+]
+
+
+def _halt_search(q, h):
+    out = []
+    for src, title, hm in HALT_ROWS:
+        hh, mm = map(int, hm.split(":"))
+        out.append({"source": src, "title": title, "published_ts": datetime(2026, 12, 11, hh, mm, tzinfo=KST).timestamp()})
+    return out if "사이드카" in q else []
+
+
+def test_halts_detect_real_titles():
+    from kyungbun.sources import halts
+    import importlib
+    real = importlib.reload(halts)                    # conftest 의 가짜 detect 대신 실제 함수
+    got = real.detect(datetime(2026, 12, 11, 10, 0, tzinfo=KST), _halt_search)
+    assert [h["text"] for h in got] == ["코스피 매도 사이드카 발동 (09:07)"] and "기사 3곳" in got[0]["basis"]
+    one = real.detect(datetime(2026, 12, 11, 10, 0, tzinfo=KST), lambda q, h: _halt_search(q, h)[:1])
+    assert one == []                                  # 1곳뿐이면 안 씀
+
+
+def test_remark_event_terms_need_basis():
+    from kyungbun import validate
+    text = "📊 국내 지수 (10:00 기준)\n• 코스피 5,150.20 🔽-3.95%\n\n🐱 경분이 한마디: 사이드카까지 나온 아침이지만 숨 고르기 하셔도 됩니다."  # [실제: 12/11 10:00 한마디 표현, 지수는 임의]
+    assert any("한마디 사건 용어 '사이드카'" in f for f in validate.check_remark_events(text, {}))
+    halts_ = [{"market": "코스피", "kind": "매도 사이드카", "time": "09:07", "text": "코스피 매도 사이드카 발동 (09:07)"}]
+    fails = validate.check_remark_events(text, {"market_halts": halts_})
+    assert fails == ["시장 조치 누락: 코스피 매도 사이드카 발동 (09:07) (수집 데이터에 있음, 지수 블록에 한 줄)"]
+    ok = text.replace("🔽-3.95%\n", "🔽-3.95%\n• 코스피 매도 사이드카 발동 (09:07)\n")
+    assert validate.check_remark_events(ok, {"market_halts": halts_}) == []
+
+
+def test_alert_context_has_halt_line():
+    from kyungbun import alerts
+    ev = {"code": "KOSPI", "dir": -1, "name": "코스피", "change_pct": -4.1, "price": 5150.0}              # [임의] 지수
+    lines = alerts.context_lines(ev, {"halts": [{"market": "코스피", "text": "코스피 매도 사이드카 발동 (09:07)"},
+                                                {"market": "코스닥", "text": "코스닥 매도 사이드카 발동 (09:20)"}]})  # 코스닥 줄 [임의]
+    assert lines == ["• 코스피 매도 사이드카 발동 (09:07)"]
+
+
+# ---- C 18) 장중 'N거래일 연속 흐름' ----
+def test_flow_runs_intraday():
+    from datetime import date
+    from kyungbun import closingctx
+    # 전 거래일 마감 외국인 [실제: 12/7~12/10 마감시황 값], 오늘 장중 값 [임의]
+    closes = {date(2026, 12, 10): -4628, date(2026, 12, 9): -9219, date(2026, 12, 8): -10048, date(2026, 12, 7): -5863}
+    load = lambda d: {"KOSPI": {"외국인(억원)": closes[d], "기관(억원)": 100, "개인(억원)": 100}} if d in closes else {}  # noqa: E731
+    runs = closingctx.flow_runs(date(2026, 12, 11), {"KOSPI": {"외국인(억원)": -2345, "기관(억원)": 50, "개인(억원)": 2300}},
+                                load=load)
+    fr = [r for r in runs if r["actor"] == "외국인"]
+    assert fr and fr[0]["text"] == "코스피 외국인 5거래일 연속 순매도 흐름 (오늘 장중 -2,345억 잠정, 확정은 마감 기준)"
+    flip = closingctx.flow_runs(date(2026, 12, 11), {"KOSPI": {"외국인(억원)": 661, "기관(억원)": 0, "개인(억원)": 0}}, load=load)
+    assert not [r for r in flip if r["actor"] == "외국인"]          # 방향이 바뀌면 flow_turns 몫
