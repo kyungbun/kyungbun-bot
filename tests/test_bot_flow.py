@@ -721,3 +721,44 @@ def test_bang_message_not_reply(setup):
     # '!' 아닌 일반 메시지는 그대로 무시
     asyncio.run(b.on_text(update_for(ADMIN, message=SimpleNamespace(text="안녕", reply_text=say)), SimpleNamespace(bot=fbot)))
     assert len(fbot.sent) == n + 1
+
+
+# ---- 12/11 D 19) AI 없이 고치는 답장 명령 ----
+def test_quick_edit_commands(setup):
+    from kyungbun import quickedit
+    b, fbot, jq = setup
+    asyncio.run(b.produce("closing", fbot, jq, manual=True))
+    d = b.store.pending()[0]
+    preview = fbot.sent[-1]
+    calls = []
+    b.writer.revise = lambda *a, **k: calls.append(a) or "AI 수정본"           # AI 를 부르면 기록
+
+    async def reply_text(t, **kw):
+        return await fbot.send_message(ADMIN, t, **kw)
+
+    def send(text):
+        reply = SimpleNamespace(text=text, reply_to_message=SimpleNamespace(message_id=preview.message_id),
+                                reply_text=reply_text)
+        asyncio.run(b.on_reply(update_for(ADMIN, message=reply), SimpleNamespace(bot=fbot)))
+        return b.store.get(d.id)
+
+    first = d.text.splitlines()[0]
+    word = first.split()[-1]
+    d2 = send(f"= {word} → 바꾼말")                              # 문자 그대로 바꾸기
+    assert "바꾼말" in d2.text.splitlines()[0] and any("AI 없이 고쳤다옹" in m.text for m in fbot.sent)
+    before = d2.text
+    d3 = send("- 없는 문구 xyz")                                   # 못 찾음 → 아무것도 안 바꿈
+    assert d3.text == before and "못 찾았다옹" in fbot.sent[-1].text
+    d4 = send("= 바꾼말 → 또바꿈\n- 없는 문구 xyz")                  # 하나라도 실패하면 전부 취소
+    assert d4.text == before
+    assert not calls                                             # AI 호출 없음
+    assert quickedit.is_command("+ 코스피 >> (잠정)") and not quickedit.is_command("직접 쓴 본문")
+
+
+def test_quick_edit_apply_rules():
+    from kyungbun import quickedit
+    text = "📊 지수\n• 코스피 5,150 -3.9%\n• 코스닥 1,000 -2.0%\n\n🐱 경분이 한마디: 숨 고르기"      # [임의]
+    new, done, errs = quickedit.apply(text, "+ 코스피 >> (09:07 사이드카)\n- 코스닥\n= 숨 고르기 → 쉬어 가기")
+    assert not errs and new == "📊 지수\n• 코스피 5,150 -3.9% (09:07 사이드카)\n\n🐱 경분이 한마디: 쉬어 가기"
+    new, _, errs = quickedit.apply(text, "- 코")                  # 두 줄에 있음 → 애매
+    assert new is None and "2줄" in errs[0]

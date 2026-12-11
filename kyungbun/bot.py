@@ -15,7 +15,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOpti
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
-from . import alerts, citations, events, flash, regen, repeat, sentlog, stockflow, usage, validate
+from . import alerts, citations, events, flash, regen, repeat, sentlog, stockflow, usage, validate, quickedit
 from .collect import build_snapshot, save_snapshot
 from .config import ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, ROOT, Settings
 from .market_calendar import is_trading_day
@@ -57,7 +57,11 @@ HELP = """🐱 경분이 비서 사용법
 • 고친 전체 문장을 보내면 → 그 내용으로 교체
 • 느낌표(!)로 시작하면 → AI에게 수정 요청
   예) !더 짧게 줄여줘
-  예) !삼성전자 내용은 빼줘"""
+  예) !삼성전자 내용은 빼줘
+• AI 없이 고치기 (한 줄에 하나, 여러 줄 가능 · 못 찾으면 아무것도 안 바꿈):
+  = 바꿀 문구 → 새 문구     (문자 그대로 바꾸기)
+  + 기준 문구 >> 추가할 문구 (그 줄 끝에 덧붙이기)
+  - 지울 문구               (그 문구가 있는 줄 삭제)"""
 
 
 def parse_day(arg: str, today: date) -> date | None:
@@ -255,7 +259,7 @@ class BriefingBot:
             info += [f"   - {n}" for n in snap_notes[:6]]
         if errors:
             info.append(f"• 데이터 수집 실패 {len(errors)}건 (해당 정보는 빠짐): " + "; ".join(errors)[:600])
-        info.append("• 고치려면 아래 초안에 답장하세요 (! 로 시작하면 AI 수정)")
+        info.append("• 고치려면 아래 초안에 답장하세요 (! 로 시작하면 AI 수정 · AI 없이: '= 바꿀 → 새', '+ 기준 >> 추가', '- 지울 문구')")
         info.append(meter.line())
         old_preview = d.preview_message_id
         d.version += 1                    # 새 미리보기 = 새 버전 (이전 버전 버튼은 무효)
@@ -283,7 +287,7 @@ class BriefingBot:
         info += [f"   {'✅' if ok else '🚫'} {g}: {why}" for g, ok, why in (snap.get("gates") or [])]
         if d.checks and d.version:
             info.append("• 🚫 수정본 검증 실패: " + "; ".join(d.checks))
-        info.append("• 고치려면 아래 초안에 답장하세요 (! 로 시작하면 AI 수정)")
+        info.append("• 고치려면 아래 초안에 답장하세요 (! 로 시작하면 AI 수정 · AI 없이: '= 바꿀 → 새', '+ 기준 >> 추가', '- 지울 문구')")
         old_preview = d.preview_message_id
         d.version += 1
         m1 = await self._tell_admin(bot, "\n".join(info))
@@ -535,6 +539,15 @@ class BriefingBot:
             return
         if text.startswith("!"):
             await self._start_revise(context, d, text[1:].strip(), msg.reply_text)
+            return
+        if quickedit.is_command(text):                # '= 바꿀 → 새', '+ 기준 >> 추가', '- 문구' (AI 없음)
+            new, done, errs = quickedit.apply(d.text, text)
+            if new is None:
+                await msg.reply_text("✋ 아무것도 바꾸지 않았다옹.\n" + "\n".join(f"• {e}" for e in errs))
+                return
+            d.text = new if d.kind == "flash" else finalize(new)
+            await msg.reply_text("✂️ AI 없이 고쳤다옹 (검증 다시 돌림):\n" + "\n".join(f"• {x}" for x in done))
+            await self._send_preview(context.bot, d, meter=meter)
             return
         d.text = finalize(text)
         await self._send_preview(context.bot, d, meter=meter)
