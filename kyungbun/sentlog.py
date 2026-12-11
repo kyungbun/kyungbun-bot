@@ -94,6 +94,9 @@ def record(day: date, kind: str, text: str, snap: dict) -> dict:
     for v in views:
         if v["name"] not in sent["experts"]:
             sent["experts"].append(v["name"])
+        line = next((ln for ln in text.splitlines() if v["name"] in ln), "")
+        sent.setdefault("expert_notes", []).append({"name": v["name"], "firm": v.get("firm", ""), "kind": kind,
+                                                    "quote": v.get("quote", ""), "line": line.strip()[:300]})
         sent.setdefault("expert_firms", {})[v["name"]] = v.get("firm", "")
         if v.get("link") and v["link"] not in sent["links"]:
             sent["links"].append(v["link"])
@@ -112,6 +115,35 @@ def record(day: date, kind: str, text: str, snap: dict) -> dict:
     return sent
 
 
+RECENT_DAYS = 3                # 같은 전문가·같은 요지는 날짜를 넘어 이 기간 반복 금지 (12/11 요청)
+GIST_SAME = 0.5               # 요지 단어가 이만큼(작은 쪽 기준) 겹치면 같은 요지
+STOP = {"있다", "했다", "이다", "것으로", "것이다", "있는", "있어", "대한", "위해", "따라", "통해", "이번", "최근", "다만", "하지만",
+        "연구원", "센터장", "애널리스트", "증권", "말했다", "밝혔다", "설명했다", "분석했다", "전망했다", "판단했다"}
+
+
+def gist_words(text: str) -> set[str]:
+    """요지 단어(앞 2글자 어간). '• 증권사 이름:' 머리와 끝의 (언론사)는 뺌."""
+    t = re.sub(r"^\s*[•·-]\s*\S+\s+[가-힣]{2,4}\s*[:：]", "", text or "")
+    t = re.sub(r"\s*\([^()]*\)\s*$", "", t)
+    return {w[:2] for w in re.findall(r"[가-힣A-Za-z]{2,}", t) if w not in STOP}
+
+
+def same_gist(a: str, b: str) -> bool:
+    x, y = gist_words(a), gist_words(b)
+    return bool(x and y) and len(x & y) / min(len(x), len(y)) >= GIST_SAME
+
+
+def recent_experts(day: date, days: int = RECENT_DAYS) -> list[dict]:
+    """지난 days 일(오늘 제외) 채널에 나간 전문가 코멘트 [{name, firm, quote, line, day}]."""
+    from datetime import timedelta
+    out = []
+    for back in range(1, days + 1):
+        d = day - timedelta(days=back)
+        for n in (state.load(d).get("sent") or {}).get("expert_notes") or []:
+            out.append({**n, "day": d.isoformat()})
+    return out
+
+
 def filter_snapshot(snap: dict, sent: dict) -> list[str]:
     """수집 결과에서 이미 쓴 전문가·기사를 뺌 → 뺀 내역(검수 메시지용)."""
     notes = []
@@ -122,7 +154,12 @@ def filter_snapshot(snap: dict, sent: dict) -> list[str]:
     elif views:
         keep = [v for v in views if v.get("name") not in sent.get("experts", []) and v.get("link") not in sent.get("links", [])]
         notes += [f"전문가 제외(오늘 이미 소개): {v.get('firm', '')} {v.get('name', '')}" for v in views if v not in keep]
-        snap["expert_views"] = keep
+        recent = snap.get("recent_experts") or []
+        old = {id(v): r for v in keep for r in recent
+               if r.get("name") == v.get("name") and same_gist(v.get("quote", ""), r.get("quote") or r.get("line", ""))}
+        notes += [f"전문가 제외({old[id(v)]['day']}에 같은 요지 소개): {v.get('firm', '')} {v.get('name', '')}"
+                  for v in keep if id(v) in old]
+        snap["expert_views"] = [v for v in keep if id(v) not in old]
     if snap.get("news"):
         keep = [n for n in snap["news"] if n.get("link") not in sent.get("links", [])]
         if len(keep) < len(snap["news"]):

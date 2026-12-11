@@ -44,7 +44,9 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
   - releases 항목 중 earnings 가 true 인 것(미국 대형주 실적)도 같은 섹션에 lines 를 그대로 쓴다 (EPS 실제치·예상치·예상 상회/하회/부합). 이미 발표된 실적은 '오늘 일정'에 다시 쓰지 않는다.
 16. DATA flow_turns 가 있으면(연속 순매수·순매도 기록이 있던 주체가 오늘 방향을 바꿈) 첫 인사 문장의 중심을 그 전환으로 쓴다. 연속 일수(days, 고유어 '나흘'처럼 써도 됨)와 오늘 금액(amount)은 DATA 값 그대로. 예: '나흘 연속 팔던 외국인이 장중 순매수로 돌아섰습니다'. 장중 값이면 '장중'을 밝힌다.
 17. '보셔도 괜찮겠습니다'는 쓰지 않는다 (반복 표현, 금지 목록).
-18. 수급 연속 기록은 하루 확정치(마감 수급)로만 쓴다: DATA flow_streaks(외국인·기관·개인)·other_streak(기타법인)이 있으면 그 text 형식 그대로('코스피 외국인 4거래일 연속 순매도, 누적 -2조 9,758억 (날짜별 값)'), 순매수·순매도 모두 같은 형식. 장중에 잠깐 방향이 바뀐 것은 기록이 깨진 것이 아니다. 마감시황(체크포인트 포함)에서 '순매도로 돌아선', '순매수로 전환' 같은 전환 표현은 DATA flow_turns 에 그 주체가 있을 때만 쓰고, 장중 흐름과 하루 기록을 한 문장에 섞지 않는다."""
+18. 수급 연속 기록은 하루 확정치(마감 수급)로만 쓴다: DATA flow_streaks(외국인·기관·개인)·other_streak(기타법인)이 있으면 그 text 형식 그대로('코스피 외국인 4거래일 연속 순매도, 누적 -2조 9,758억 (날짜별 값)'), 순매수·순매도 모두 같은 형식. 장중에 잠깐 방향이 바뀐 것은 기록이 깨진 것이 아니다. 마감시황(체크포인트 포함)에서 '순매도로 돌아선', '순매수로 전환' 같은 전환 표현은 DATA flow_turns 에 그 주체가 있을 때만 쓰고, 장중 흐름과 하루 기록을 한 문장에 섞지 않는다.
+19. 쓸 내용이 없는 섹션은 제목째 생략한다. '등록된 일정 없음', '예정된 일정 없음' 같은 빈 섹션 문구를 쓰지 않는다.
+20. 한마디(마스코트 멘트)에는 본문이나 DATA 에 있는 사건만 쓴다. 사이드카·서킷브레이커·상한가·하한가 같은 사건 용어는 본문(또는 DATA)에 그 사건이 있을 때만."""
 
 # 반복돼서 금지한 맺음 표현 (12/10: P1-3 톤 작업 전까지). 들어가면 검증 실패.
 TONE_BANNED = ("보셔도 괜찮겠습니다",)
@@ -299,6 +301,9 @@ def drop_empty_sections(text: str) -> str:
     out = []
     for i, b in enumerate(blocks):
         rows = [x for x in b.splitlines() if x.strip()]
+        if len(rows) >= 2 and not EMPTY_LINE.match(rows[0]) and all(EMPTY_LINE.match(x) for x in rows[1:]):
+            continue                                   # 12/11: '등록된 일정 없음'만 있는 섹션은 제목째
+        rows = [x for x in rows if not EMPTY_LINE.match(x)] if len(rows) >= 2 else rows
         if not rows:
             continue
         lone_heading = len(rows) == 1 and HEADING.match(rows[0]) and len(rows[0]) <= 40 and 0 < i < len(blocks) - 1
@@ -339,6 +344,9 @@ def drop_bad_features(text: str) -> str:
             continue
         out.append(line)
     return drop_empty_sections("\n".join(out))
+
+
+EMPTY_LINE = re.compile(r"^\s*[•·-]?\s*\(?\s*(?:등록된|예정된|예정|주요|발표)?\s*(?:일정|이벤트|발표|지표)[^\n]{0,10}?(?:이\s|은\s|는\s)?없(?:음|습니다|어요)\.?\s*\)?\s*$")
 
 
 def finalize(text: str) -> str:

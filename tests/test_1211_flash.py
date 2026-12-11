@@ -220,3 +220,60 @@ def test_replay_1210_with_bls_and_dol(monkeypatch):
     assert "🚨 미국 11월 CPI(전월비) -0.1% · 예상 -0.1% · 이전 0.4% → 예상 부합" in res["text"]
     late = ARTS + [art("네이버 프리미엄콘텐츠", "미국 11월 소비자물가 근원 0.2%, 예상과 같았다", "22:49")]
     assert flash.evaluate(items, T + timedelta(minutes=19), C, [], off + late)["ok"]
+
+
+# ---- B 11) 아침 발표 결과: 전년비·전월비 라벨 필수 ----
+def test_morning_release_line_has_labels_without_ff():
+    it = {"name": "미국 소비자물가지수(CPI)", "flag": "🇺🇸", "kst": T,
+          "rows": [{"consensus": "-0.1%", "previous": "0.4%", "actual": "-0.1%"},
+                   {"consensus": "3.7%", "previous": "3.7%", "actual": "3.7%"}]}          # [실제: 나스닥]
+    lines, missing, _ = releases.lines_for(it, [], T)                                       # ForexFactory 빈 응답
+    assert not missing and lines == ["미국 11월 CPI: 전년비 3.7%(예상 3.7%) · 전월비 -0.1%(예상 -0.1%) → 예상 부합"]
+
+
+def test_morning_check_fails_unlabeled_values():
+    rels = [{"display": "미국 CPI", "title": "미국 11월 CPI", "actuals": ["-0.1%", "3.7%"],
+             "lines": ["미국 11월 CPI: 전년비 3.7%(예상 3.7%) · 전월비 -0.1%(예상 -0.1%) → 예상 부합"], "time": "12/10 22:30"}]
+    bad = "📢 발표 결과\n• 미국 11월 CPI -0.1% · 3.7% (예상 부합)"                     # [실제: 12/11 아침 초안 꼴]
+    assert any("라벨 없음" in f for f in releases.check(bad, {"releases": rels}))
+    good = "📢 발표 결과\n• 미국 11월 CPI: 전년비 3.7% · 전월비 -0.1% → 예상 부합"
+    assert not any("라벨 없음" in f for f in releases.check(good, {"releases": rels}))
+
+
+# ---- B 12) 전문가 요약의 통화정책 표현 바뀜: Claude 판정이 '같음'이어도 실패 ----
+def test_expert_policy_term_swap_always_checked():
+    from kyungbun import validate
+    snap = {"expert_views": [{"name": "서상영", "quote": "금리 인하 기대가 약화되며 기술주 중심으로 크게 하락했다"}]}  # [임의] 원문 꼴
+    text = "• 미래에셋증권 서상영: 연준 긴축 기대 약화로 크게 하락했다 (뉴시스)"                    # [실제: 12/11 아침 초안 표현]
+    fails = validate.check_experts(text, snap, judge=lambda pairs: {p["name"]: {"same": True} for p in pairs})
+    assert any("원문에 없는 통화정책 표현(긴축)" in f for f in fails)
+
+
+# ---- B 13) 같은 전문가·같은 요지 3일간 반복 금지 (문장은 [임의], 사람·날짜는 [실제: 사용자 지적 12/10 12:30 → 12/11 아침]) ----
+def test_expert_same_gist_across_days():
+    from datetime import date
+    from kyungbun import sentlog, state, validate
+    old_line = "• 키움증권 한지영: 반도체 업종 차익실현 압력이 커지며 지수 상단이 제한될 수 있다 (조선일보)"   # [임의]
+    state.update(date(2026, 12, 10), sent={**sentlog.empty(), "expert_notes": [
+        {"name": "한지영", "firm": "키움증권", "kind": "midday", "quote": "반도체 업종 차익실현 압력이 커지며 지수 상단이 제한될 수 있다",
+         "line": old_line}]})
+    recent = sentlog.recent_experts(date(2026, 12, 11))
+    assert recent and recent[0]["day"] == "2026-12-10"
+    snap = {"recent_experts": recent, "expert_views": [
+        {"name": "한지영", "firm": "키움증권", "quote": "반도체 업종 차익실현 압력에 지수 상단이 제한될 수 있다고 말했다"},   # [임의] 같은 요지
+        {"name": "이경민", "firm": "대신증권", "quote": "금리 인상 이후 외국인 수급이 관건"}]}                         # [임의]
+    notes = sentlog.filter_snapshot(snap, sentlog.empty())
+    assert [v["name"] for v in snap["expert_views"]] == ["이경민"] and "12-10에 같은 요지" in notes[0]
+    text = "• 키움증권 한지영: 반도체 차익실현 압력에 지수 상단 제한 가능 (뉴스1)"
+    assert any("같은 요지 반복" in f for f in validate.check_repeats(text, {"recent_experts": recent}))
+    other = "• 키움증권 한지영: 원/달러 환율 1,500원 돌파 시 외국인 매도 확대 (뉴스1)"                          # [임의] 다른 요지
+    assert not validate.check_repeats(other, {"recent_experts": recent})
+
+
+# ---- B 15) 빈 섹션 생략 ----
+def test_empty_section_dropped():
+    from kyungbun import writer
+    text = ("📅 오늘 일정\n• 등록된 일정 없음\n\n📅 내일 일정 (12/12(금))\n• 22:30 🇺🇸 미국 PPI\n• 예정된 일정 없음\n\n"
+            "🗓 다가오는 주요 일정\n• 등록된 일정 없음")                                                          # [임의]
+    out = writer.drop_empty_sections(text)
+    assert out == "📅 내일 일정 (12/12(금))\n• 22:30 🇺🇸 미국 PPI"

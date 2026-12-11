@@ -619,7 +619,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         if snap["week_start"]:
             snap["last_week_kr"] = _last_week_kr(errors, today)
         nxt = next_trading_day(today, settings.extra_holidays)       # 금요일 아침 → 월요일 일정
-        snap.update(morning_events(settings, errors, today, snap["week_start"], next_day=nxt))
+        snap.update(morning_events(settings, errors, today, snap["week_start"], next_day=nxt, now=now))   # 12/11: 이미 발표된 실적(코스트코) 제외
+        snap["tonight_us"] = []                    # 아침은 '오늘 밤 미국장' 없음 (now 를 넘겨도 전과 같게)
         snap["tomorrow_title"] = (f"내일 일정 ({snap['tomorrow_label']})" if nxt == today + timedelta(days=1)
                                   else f"다음 거래일({snap['tomorrow_label']}) 일정") if snap.get("tomorrow_label") else ""
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=16)
@@ -740,6 +741,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
     if kind != "weekly":           # 오늘 이미 채널로 보낸 전문가·기사는 빼고, 종목·이벤트 이력은 글쓴이·검증에 넘김
         from . import sentlog
         snap["already_sent"] = sentlog.load(now.date())
+        snap["recent_experts"] = sentlog.recent_experts(now.date())     # 지난 3일 전문가 (같은 요지 반복 금지)
         snap["sent_filter_notes"] = sentlog.filter_snapshot(snap, snap["already_sent"]) + snap.pop("us_news_notes", [])
     newsclean.clean(snap)          # 같은 언론사·주제 합치기, 데이터와 다른 기사 속 시세 숫자 삭제
     snap["errors"] = errors

@@ -225,9 +225,9 @@ def lines_for(item: dict, ff_rows: list[dict], kst: datetime | None = None) -> t
         tail = sups[0] if sups[0] else ""
     else:
         tail = " · ".join(f"{lab} {sp}" for lab, _, sp in pairs if sp) if all(labels) else ""
+    if not all(labels):                  # 12/11 요청: 라벨 없는 두 값은 본문에 쓰지 않음 (검수 메시지 경고로)
+        return [], True, sups
     line = f"{name}: " + " · ".join(parts) + (f" → {tail}" if tail else "")
-    if not all(labels):
-        line += " (출처 일정에 전기비·전년비 구분 정보 없음)"
     return [line], False, sups
 
 
@@ -560,6 +560,9 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
         lines, missing, sups = lines_for(it, ff_rows, k)
         if not missing and any(not r.get("actual") for r in it.get("rows") or []):
             warns.append(f"발표치 일부 수집 실패: {title(disp, k)} ({when} 발표) - 확인된 값만 본문에")
+        if missing and all(r.get("actual") for r in it.get("rows") or []):
+            warns.append(f"전년비·전월비 구분 못 함: {title(disp, k)} ({when} 발표) - ForexFactory·크기 추정 모두 실패 → 채널 본문에서 뺌, 직접 확인")
+            continue
         if missing:
             warns.append(f"발표치 수집 실패: {title(disp, k)} ({when} 발표) - 나스닥 일정 미갱신, 기사 2곳 일치 없음 → 채널 본문에서 뺌")
             continue
@@ -577,6 +580,7 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
             rx, day_rx = reactions[k]
         out.append({"name": it["name"], "display": disp, "title": title(disp, k), "kst": k.isoformat(), "time": when,
                     "lines": lines + extra, "reaction": rx, "session": day_rx, "surprise": sups,
+                    "actuals": [r.get("actual") for r in it.get("rows") or [] if r.get("actual")],
                     "fomc": it["name"] == FOMC})
     # 같은 시각 발표가 여럿이면 시장 반응 줄은 마지막 하나에만
     out += earn
@@ -652,7 +656,27 @@ def check(text: str, snap: dict) -> list[str]:
     extra = sorted(_numset(lines[1:]) - allowed - {"0"})
     if extra:
         fails.append(f"발표 결과: DATA 에 없는 숫자 {', '.join(extra[:5])}")
+    fails += label_fails(lines[1:], rels)
     return fails
+
+
+def label_fails(lines: list[str], rels: list[dict]) -> list[str]:
+    """두 줄 지표(CPI 등)는 값마다 전년비·전월비 라벨 필수 (12/11: 아침 초안에 '-0.1% · 3.7%'만 나옴)."""
+    out = []
+    for r in rels:
+        pair, acts = PAIR.get(r.get("display", "")), r.get("actuals") or []
+        if not pair or len(acts) < 2:
+            continue
+        for ln in lines:
+            if all(value_token(a, ln) for a in acts) and not all(lab in ln for lab in pair):
+                out.append(f"발표 결과: {r.get('title', r.get('display'))} 값에 {'·'.join(pair)} 라벨 없음 '{ln[:50]}'")
+                break
+    return out
+
+
+def value_token(v: str, line: str) -> bool:
+    n = num(v)
+    return n is not None and any(abs(float(m) - n) < 1e-9 for m in re.findall(r"-?\d+\.\d+", line))
 
 
 def label_calendar(items: list[dict], ff_rows: list[dict]) -> None:

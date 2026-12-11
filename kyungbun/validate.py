@@ -282,8 +282,18 @@ def check_repeats(text: str, snap: dict) -> list[str]:
     for v in snap.get("expert_views") or []:
         firms.setdefault(v.get("name", ""), v.get("firm", ""))
     # 전문가 섹션의 '증권사 이름' 형식만 (외국인·기관 같은 투자자 주체, 증권사를 모르는 옛 기록은 제외)
-    return [f"오늘 이미 소개한 전문가 반복: {firms[n]} {n}" for n in sent.get("experts", [])
-            if mentions_expert(text, firms.get(n, ""), n)]
+    out = [f"오늘 이미 소개한 전문가 반복: {firms[n]} {n}" for n in sent.get("experts", [])
+           if mentions_expert(text, firms.get(n, ""), n)]
+    from .sentlog import same_gist
+    for line in text.splitlines():                     # 12/11: 날짜를 넘어 3일간 같은 전문가·같은 요지 금지
+        m = EXPERT_LINE.match(line)
+        if not m:
+            continue
+        for r in snap.get("recent_experts") or []:
+            if r.get("name") == m["name"] and same_gist(m["body"], r.get("line") or r.get("quote", "")):
+                out.append(f"전문가 같은 요지 반복: {m['firm']} {m['name']} ({r.get('day')} 소개와 같은 요지)")
+                break
+    return out
 
 
 # 조건·가정·가능성 표현: '~면', '~ㄹ 경우', '가능', '~수 있', '여부', '변수' 등
@@ -294,6 +304,9 @@ EXPERT_LINE = re.compile(r"^\s*[•·-]\s*(?P<firm>\S+)\s+(?P<name>[가-힣]{2,4
 
 def _nums(text: str) -> set[str]:
     return {n.replace(",", "") for n in NUM.findall(text)}
+
+
+POLICY = re.compile(r"긴축|완화|인상|인하|매파|비둘기|동결|피벗")
 
 
 def check_experts(text: str, snap: dict, judge=None) -> list[str]:
@@ -324,6 +337,9 @@ def check_experts(text: str, snap: dict, judge=None) -> list[str]:
         if extra:
             fails.append(f"전문가 대조: {name} - 원문에 없는 숫자 {', '.join(sorted(extra))}")
         pairs.append({"name": name, "quote": src, "summary": body})
+        swapped = sorted(set(POLICY.findall(body)) - set(POLICY.findall(src)))      # 12/11: '인하 기대 약화'→'긴축 기대 약화'
+        if swapped:
+            fails.append(f"전문가 대조: {name} - 원문에 없는 통화정책 표현({', '.join(swapped)}) (Claude 판정과 별개로 항상 검사)")
         if COND.search(src) and not COND.search(body):
             fails.append(f"전문가 대조: {name} - 원문의 조건·가능성 표현이 빠짐")
         for rx, label in ((WEEK_WORDS, "주"), (DAY_WORDS, "날짜")):
