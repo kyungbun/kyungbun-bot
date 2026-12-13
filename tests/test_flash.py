@@ -66,8 +66,10 @@ def test_auto_flash_text_and_gates_pass():
 def test_g1_waits_then_review():
     only_nasdaq = flash.evaluate(items(), T + timedelta(minutes=2), C, FF, [])
     assert not only_nasdaq["ok"] and only_nasdaq["pending"]                  # 기사 기다림
-    late = flash.evaluate(items(), T + timedelta(minutes=7), C, FF, [])
-    assert not late["ok"] and not late["pending"]                             # 6분 지나면 검수 요청
+    still = flash.evaluate(items(), T + timedelta(minutes=7), C, FF, [])
+    assert not still["ok"] and still["pending"]                               # CPI 는 여러 줄 지표: 20분까지 기다림 (12/13)
+    late = flash.evaluate(items(), T + timedelta(minutes=21), C, FF, [])
+    assert not late["ok"] and not late["pending"]                             # 20분 지나면 검수 요청
     preview = [art("한국경제", "미국 11월 CPI 3.8% 예상", minutes=-30)]       # 발표 전 기사는 출처로 안 셈
     assert not flash.evaluate(items(), T + timedelta(minutes=7), C, FF, preview)["ok"]
     wrong_month = [art("연합뉴스", "美 10월 소비자물가 3.8%")]                 # G3: 기준 기간이 다른 기사
@@ -251,6 +253,8 @@ def test_bot_gate_fail_goes_to_review_and_reaction_too(fb):
     run_at(b, fbot, ctx, T + timedelta(minutes=2))
     assert fbot.sent == []                                                    # 기다림
     run_at(b, fbot, ctx, T + timedelta(minutes=7))
+    assert fbot.sent == []                                                    # 여러 줄 지표(CPI): 20분까지 기다림 (12/13)
+    run_at(b, fbot, ctx, T + timedelta(minutes=21))
     assert not [m for m in fbot.sent if m.chat_id == "@test_channel"]
     d = b.store.pending()[0]
     assert d.kind == "flash" and d.text.startswith("🚨 미국 11월 CPI") and any("G1" in c for c in d.checks)
@@ -312,11 +316,11 @@ def test_autopause_commands(fb):
 def test_replay_uses_only_articles_within_wait(monkeypatch):
     from tests.test_bot_flow import make_settings
     s = make_settings()
-    late = art("한국경제", "美 11월 소비자물가 3.8%", minutes=30)                      # 6분 뒤 기사 → 재현에서 제외 [임의]
+    late = art("한국경제", "美 11월 소비자물가 3.8%", minutes=30)                      # 20분 뒤 기사 → 재현에서 제외 [임의]
     monkeypatch.setattr(flash, "schedule", lambda now, get=None: items())
     monkeypatch.setattr(flash, "articles_for", lambda g, st, search=None, age=2: ARTICLES + [late])
     out = flash.replay(s, "2026-12-10 22:30", ff_fetch=lambda: FF, bars_of=lambda sym: [])
-    assert "① 자동 발송" in out and "🚨 미국 11월 CPI(전년비) 3.8%" in out and "기사: 발표 뒤 6분 안에 나온 3건만" in out
+    assert "① 자동 발송" in out and "🚨 미국 11월 CPI(전년비) 3.8%" in out and "기사: 발표 뒤 20분 안에 나온 3건만" in out
     assert "② 시장 반응 값 없음" in out
 
 

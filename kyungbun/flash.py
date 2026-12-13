@@ -54,7 +54,10 @@ DEFAULTS = {
     # (기사 값으로 채우는 데는 안 씀). 12/10 근원 CPI 기사는 대부분 '근원 CPI 2.9%' 꼴이라 이게 없으면 G1 통과 불가
     "corroborate_unlabeled": True,
     "first_check_minutes": 0,        # 발표 정각부터 확인 (12/10 요청)
-    "wait_minutes": 6,               # 이때까지 G1(출처 2곳)이 안 맞으면 검수 요청으로
+    "wait_minutes": 6,               # 이때까지 G1(출처 2곳)이 안 맞으면 검수 요청으로 (한 줄 지표)
+    # 여러 줄 지표(CPI 전년비·전월비 등 같은 지표 행 2개 이상): 근원 전월비 같은 줄의 두 번째 기사가 늦음
+    # (12/10 22:30 재현: 6분 검수 요청, 19분 전부 통과). 모든 줄이 G1 통과하면 기다리지 않고 바로 발송 (12/13 요청)
+    "wait_minutes_multi": 20,
     "reaction_minutes": 15,
     "history_auto": False,           # (예전 키, 안 씀) → history_mode
     "history_mode": "off",           # ③ 과거 사례: off / review(검수 요청) / auto(채널 자동). 미국 CPI 전년비만
@@ -546,6 +549,16 @@ def consensus_check(group: list[dict], ff_rows: list[dict]) -> tuple[str, bool]:
     return ("예상치 출처: " + "; ".join(notes)) if notes else "예상치 출처: 없음", warn
 
 
+def multi_row(items: list[dict]) -> bool:
+    """같은 지표 행이 2개 이상인 지표가 있나 (실업수당 계속 청구는 G1 을 막지 않는 보조 줄이라 제외)."""
+    return any(len(it.get("rows") or []) >= 2 and it.get("name") != CLAIMS for it in items)
+
+
+def wait_for(items: list[dict], c: dict) -> int:
+    """G1 을 기다리는 최대 분: 여러 줄 지표면 wait_minutes_multi, 아니면 wait_minutes."""
+    return int(c.get("wait_minutes_multi", c["wait_minutes"])) if multi_row(items) else int(c["wait_minutes"])
+
+
 def gates(group: list[dict], text: str, c: dict, now: datetime) -> tuple[list[tuple[str, bool, str]], bool]:
     """([(G, 통과, 설명)], 기다리면 G1 이 맞을 수 있나). 행 이름은 row_name (같은 이름 두 줄 중복 방지)."""
     res, pending = [], False
@@ -563,7 +576,7 @@ def gates(group: list[dict], text: str, c: dict, now: datetime) -> tuple[list[tu
                 okl.append(f"{nm} {r['actual']}: {r.get('filled_from') or '나스닥'} + {', '.join(ss)}")
     if miss:
         k = group[0]["item"]["kst"]
-        pending = now < k + timedelta(minutes=c["wait_minutes"])
+        pending = now < k + timedelta(minutes=wait_for([g["item"] for g in group], c))
         res.append(("G1", False, "; ".join(miss)))
     else:
         res.append(("G1", True, "; ".join(okl)))
@@ -811,7 +824,8 @@ def due_groups(items: list[dict], now: datetime, c: dict, st: dict) -> list[list
         t = tier(it["name"], c)
         if not t or k < start_of(c, t):
             continue
-        if not (k + timedelta(minutes=c["first_check_minutes"]) <= now <= k + timedelta(minutes=c["reaction_minutes"] + 10)):
+        until = max(c["reaction_minutes"] + 10, int(c.get("wait_minutes_multi", c["wait_minutes"])) + 5)   # 20분 대기보다 길게
+        if not (k + timedelta(minutes=c["first_check_minutes"]) <= now <= k + timedelta(minutes=until)):
             continue
         groups.setdefault(k, []).append(it)
     out = []
@@ -1151,24 +1165,28 @@ def replay(settings, when: str, get=None, ff_fetch=None, search=None, bars_of=No
         ff_rows = (ff_fetch or ffcal.fetch)() or []
     except Exception:  # noqa: BLE001
         ff_rows = []
-    check_at = k + timedelta(minutes=c["wait_minutes"])
+    wait = wait_for(group, c)
+    check_at = k + timedelta(minutes=wait)
     age = max(2.0, (datetime.now(k.tzinfo) - k).total_seconds() / 3600 + 1)
     arts = [a for a in articles_for(group, settings, search, age) if (a.get("published_ts") or 0) <= check_at.timestamp()]
     res = evaluate(group, check_at, c, ff_rows, arts)
     ev: dict = {}
-    for m in range(c["first_check_minutes"], c["wait_minutes"] + 1):            # 분마다 그때까지 나온 출처로 다시 판정
+    sent_at = None
+    for m in range(c["first_check_minutes"], wait + 1):            # 분마다 그때까지 나온 출처로 다시 판정
         t = k + timedelta(minutes=m)
         part = [a for a in arts if (a.get("published_ts") or 0) <= t.timestamp()]
         r = evaluate(group, t, c, ff_rows, part)
         log_check(ev, k, t, r, part)
         if r["ok"]:
-            res = r
+            res, sent_at = r, m
             break
     tiers = ", ".join(f"{INDICATORS[i['name']][0]} {tier(i['name'], c) or '대상 아님'}등급" for i in group)
     out = [f"[지표 속보 재현] {k:%m/%d %H:%M} 발표 · {tiers}",
-           f"(발표치: 지금 나스닥 값 / 기사: 발표 뒤 {c['wait_minutes']}분 안에 나온 {len(arts)}건만 / 발송 안 함)",
+           f"(발표치: 지금 나스닥 값 / 기사: 발표 뒤 {wait}분 안에 나온 {len(arts)}건만 / 발송 안 함"
+           f" / {'여러 줄 지표' if multi_row(group) else '한 줄 지표'} 대기 {wait}분)",
            "(주의: 나스닥·공식 출처(BLS·노동부)는 지금 받은 값이라 아래 '잡힌 시각' 0분은 그때 시각이 아님 → 서버 /flashlog 날짜)", "",
-           "① " + ("자동 발송" if res["ok"] else "검수 요청으로 전환"), res["text"] or "(발표치 없음 → 속보 안 만듦)", "",
+           "① " + (f"자동 발송 (발표 뒤 {sent_at}분)" if res["ok"] and sent_at is not None else
+                   "자동 발송" if res["ok"] else f"검수 요청으로 전환 ({wait}분까지 G1 미통과)"), res["text"] or "(발표치 없음 → 속보 안 만듦)", "",
            gate_report("검증 게이트", res["gates"]), timeline_text(ev, k),
            f"무음 발송 대상: {'예 (00:00~07:00)' if quiet(k + timedelta(minutes=1), c) else '아니오'}"]
     if any(tier(i["name"], c) == 1 for i in group):
