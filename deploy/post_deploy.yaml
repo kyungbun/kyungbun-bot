@@ -10,3 +10,6 @@ items:
   - id: 2026-12-13-preview-weekly
     cmd: preview weekly --no-ai
     why: "[4] 주간 브리핑 지난주 돌아보기(발표 결과·12/11 사이드카·주간 수급)·일정 라벨 실제 데이터 확인 (AI 없이, 발송 안 함)"
+  - id: 2026-12-13-preview-weekly-stages
+    cmd: preview weekly --no-ai
+    why: "[A] 주간 미리보기 3분 초과 수정 확인: 단계별 시작 시각·소요 초·예산 초과 여부 (AI 없이, 발송 안 함)"

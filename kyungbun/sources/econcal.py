@@ -20,7 +20,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from . import TIMEOUT, ffcal
+from . import req_timeout, sleep as budget_sleep, ffcal
 
 ECON_URL = "https://api.nasdaq.com/api/calendar/economicevents"
 EARN_URL = "https://api.nasdaq.com/api/calendar/earnings"
@@ -95,9 +95,32 @@ def _get_once(url: str, day: date) -> list[dict]:
     # '_' 캐시 회피 값 + 연결 재사용 안 함: 같은 주소로 다시 물으면 앞선 빈 응답(No record found)을
     # 그대로 돌려받는 경우가 많아서, 매번 다른 주소·새 연결로 묻습니다.
     r = requests.get(url, params={"date": day.isoformat(), "_": uuid.uuid4().hex[:8]},
-                     headers={**HEADERS, "Connection": "close"}, timeout=TIMEOUT)
+                     headers={**HEADERS, "Connection": "close"}, timeout=req_timeout(read=NASDAQ_READ))
     r.raise_for_status()
     return ((r.json() or {}).get("data") or {}).get("rows") or []
+
+
+NASDAQ_READ = 15            # [실제: 12/13 23:2x curl] 나스닥 캘린더 응답 8~10초 → 읽기 10초로는 끊김
+FETCH_WORKERS = 6           # 날짜별 요청을 동시에 (순서대로면 16건 x 9초 = 2분 넘음)
+
+
+def fetch_many(pairs: list[tuple[str, date]], get=None, workers: int = FETCH_WORKERS) -> dict:
+    """[(주소, 날짜)] 를 동시에 받아 {(주소, 날짜): rows | 예외}. 시간 예산(contextvars)은 각 작업에 그대로 넘어감."""
+    import contextvars
+    from concurrent.futures import ThreadPoolExecutor
+    get = get or (lambda u, d: _get(u, d))
+    pairs = list(dict.fromkeys(pairs))
+    if not pairs:
+        return {}
+
+    def one(p):
+        try:
+            return get(*p)
+        except Exception as e:  # noqa: BLE001
+            return e
+    with ThreadPoolExecutor(max_workers=min(workers, len(pairs))) as ex:
+        futs = {p: ex.submit(contextvars.copy_context().run, one, p) for p in pairs}
+        return {p: f.result() for p, f in futs.items()}
 
 
 def _get(url: str, day: date, tries: int = 6, wait: float = 1.0) -> list[dict]:
@@ -109,7 +132,7 @@ def _get(url: str, day: date, tries: int = 6, wait: float = 1.0) -> list[dict]:
         if rows:
             return rows
         if i < tries - 1:
-            time.sleep(wait * (i + 1))
+            budget_sleep(wait * (i + 1))
     raise ValueError(f"나스닥 빈 응답 {tries}회 연속 (No record found)")
 
 
@@ -275,7 +298,7 @@ def _odd(a: float, b: float) -> bool:
 
 def latest_eps(sym: str) -> float | None:
     """나스닥 회사별 실적 서프라이즈 표의 가장 최근 분기 실제 EPS."""
-    r = requests.get(SURPRISE_URL.format(sym=sym), headers=HEADERS, timeout=TIMEOUT)
+    r = requests.get(SURPRISE_URL.format(sym=sym), headers=HEADERS, timeout=req_timeout())
     r.raise_for_status()
     rows = ((((r.json() or {}).get("data") or {}).get("earningsSurpriseTable") or {}).get("rows")) or []
     return _eps(rows[0].get("eps")) if rows else None
@@ -338,10 +361,19 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
     items, econ, errors = [], [], []
     ff_rows: list[dict] | None = None
     et_start, d = start - timedelta(days=1), start - timedelta(days=1)
+    days = [et_start + timedelta(days=i) for i in range((end - et_start).days + 1)]
+    days = [x for x in days if x.weekday() < 5]
+    got = fetch_many([(ECON_URL, econ_query_day(x)) for x in days] + [(EARN_URL, x) for x in days])
+
+    def _rows(url, day):
+        v = got.get((url, day))
+        if isinstance(v, Exception):
+            raise v
+        return v if v is not None else _get(url, day)
     while d <= end:
         if d.weekday() < 5:
             try:
-                day_items = parse_econ(_get(ECON_URL, econ_query_day(d)), econ_query_day(d))
+                day_items = parse_econ(_rows(ECON_URL, econ_query_day(d)), econ_query_day(d))
                 # 나스닥은 가끔 일부 지표가 빠진 응답을 줌 → 보조 캘린더에만 있는 주요 지표는 보충
                 if ff_rows is None:
                     try:
@@ -365,7 +397,7 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
                 else:
                     errors.append(f"econ calendar {d}: {type(e).__name__}: {e} (보조 캘린더에도 없음)")
             try:
-                earn = parse_earnings(_get(EARN_URL, d), d, min_cap_billion, earnings_per_day)
+                earn = parse_earnings(_rows(EARN_URL, d), d, min_cap_billion, earnings_per_day)
                 check_eps(earn)
                 items += earn
             except Exception as e:  # noqa: BLE001

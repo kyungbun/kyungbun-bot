@@ -9,7 +9,7 @@ import feedparser
 import requests
 
 from .. import freshness
-from . import TIMEOUT, UA
+from . import req_timeout, sleep as budget_sleep, UA
 
 URL = "https://news.google.com/rss/search?q={q}+when:1d&hl=ko&gl=KR&ceid=KR:ko"
 
@@ -34,7 +34,7 @@ def parse_feed(content: bytes, max_age_hours: float = 18) -> list[dict]:
 
 
 def search(query: str, max_age_hours: float = 18) -> list[dict]:
-    r = requests.get(URL.format(q=quote_plus(query)), headers=UA, timeout=TIMEOUT)
+    r = requests.get(URL.format(q=quote_plus(query)), headers=UA, timeout=req_timeout())
     r.raise_for_status()
     return parse_feed(r.content, max_age_hours)
 

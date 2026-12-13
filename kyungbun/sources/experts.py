@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 import requests
 
 from .. import freshness
-from . import TIMEOUT
+from . import req_timeout, sleep as budget_sleep
 
 URL = "https://naverapihub.apigw.ntruss.com/search/v1/news"
 
@@ -103,7 +103,7 @@ def parse_items(data: dict) -> list[dict]:
 def search(query: str, client_id: str, client_secret: str, display: int = 30) -> dict:
     r = requests.get(URL, params={"query": query, "display": display, "sort": "date"},
                      headers={"X-NCP-APIGW-API-KEY-ID": client_id, "X-NCP-APIGW-API-KEY": client_secret},
-                     timeout=TIMEOUT)
+                     timeout=req_timeout())
     r.raise_for_status()
     return r.json()
 
@@ -161,7 +161,7 @@ def quote_sentences(body: str, name: str, limit: int = 1000) -> str:
 
 
 def fetch_article(url: str) -> tuple[float | None, str]:
-    r = requests.get(url, headers=BROWSER, timeout=TIMEOUT)
+    r = requests.get(url, headers=BROWSER, timeout=req_timeout())
     r.raise_for_status()
     r.encoding = r.encoding if r.encoding and r.encoding.lower() != "iso-8859-1" else r.apparent_encoding
     return _page_ts(r.text), _body(r.text)

@@ -27,12 +27,20 @@ def cmd_preview(settings, kind: str, offline: bool, no_ai: bool):
     if offline:
         snap = json.loads((ROOT / "tests" / "fixtures" / f"snapshot_{kind}.json").read_text(encoding="utf-8"))
     else:
+        import os
+        os.environ["KYUNGBUN_STAGES"] = "1"                   # 단계별 시작·끝 시각을 바로 출력 (시간 초과 원인 찾기)
         snap = build_snapshot(kind, settings)
     mood = pick_mood(snap, settings.mood_threshold_pct)
     writer = TemplateWriter() if no_ai else make_writer(settings)
     if snap.get("errors"):
         print("※ 수집 실패:", *snap["errors"], sep="\n  ", file=sys.stderr)
     print(writer.write(snap, mood))
+    if snap.get("timings"):
+        print("\n[단계별 소요 시간]")
+        for t in snap["timings"]:
+            print(f"  {t['start']} {t['stage']}: {t['sec']}초 ({t['status']})")
+    for w in snap.get("calendar_warnings") or []:
+        print(f"[검수 경고] {w}")
 
 
 def cmd_check(settings):

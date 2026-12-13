@@ -97,8 +97,11 @@ def run(args: list[str], python: str | None = None, timeout: int = TIMEOUT) -> t
         r = subprocess.run([python or sys.executable, "-m", "kyungbun", *args], cwd=ROOT, env=env,
                            capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as e:
-        out = (e.stdout or "") if isinstance(e.stdout, str) else ""
-        return None, out + f"\n(시간 제한 {timeout // 60}분 초과로 중단)"
+        def _s(v):
+            return v.decode("utf-8", "replace") if isinstance(v, bytes) else (v or "")
+        out, err = _s(e.stdout), _s(e.stderr)          # 단계별 시각(stderr)도 남겨서 어디서 멈췄는지 보이게
+        return None, (out + (("\n[stderr]\n" + err) if err.strip() else "")
+                      + f"\n(시간 제한 {timeout // 60}분 초과로 중단)").strip()
     return r.returncode, ((r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr.strip() else "")).strip()
 
 

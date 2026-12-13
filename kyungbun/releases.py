@@ -15,7 +15,7 @@ import re
 from datetime import date, datetime, timedelta
 
 from .market_calendar import is_trading_day
-from .sources import econcal, ffcal, yahoo
+from .sources import econcal, ffcal, req_timeout, yahoo
 
 # 대상 지표 (econcal 한국어 이름) → 표시 이름
 TARGETS = {
@@ -433,7 +433,7 @@ def _money(v) -> float | None:
 
 def surprise_rows(sym: str) -> list[dict]:
     import requests
-    r = requests.get(SURPRISE_URL.format(sym=sym), headers=econcal.HEADERS, timeout=15)
+    r = requests.get(SURPRISE_URL.format(sym=sym), headers=econcal.HEADERS, timeout=req_timeout())
     r.raise_for_status()
     return ((((r.json() or {}).get("data") or {}).get("earningsSurpriseTable") or {}).get("rows")) or []
 
@@ -533,12 +533,23 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
     start = start or window_start(now, settings)
     tol = ((getattr(settings, "raw", {}) or {}).get("release_flash") or {}).get("surprise_tolerance") or {}
     TOLERANCE.update({k: float(v) for k, v in tol.items()})          # 아침 브리핑도 같은 허용 범위
-    get = get or econcal._get
+    base_get = get or (lambda u, d: econcal._get(u, d))
     ff_fetch = ff_fetch or ffcal.fetch
     texts_of = texts_of or (lambda qs: news_texts(qs, settings))
     items: dict[tuple, dict] = {}
     et_start = start.astimezone(econcal.ET).date()
     et_end = now.astimezone(econcal.ET).date()
+    # 날짜별 나스닥 요청을 먼저 동시에 받아 둠 (주간 돌아보기는 7일치: 순서대로면 예산 60초를 넘음, 12/13)
+    wdays = [et_start - timedelta(days=1) + timedelta(days=i) for i in range((et_end - et_start).days + 2)]
+    wdays = [x for x in wdays if x.weekday() < 5]
+    got = econcal.fetch_many([(econcal.ECON_URL, econcal.econ_query_day(x)) for x in wdays if x >= et_start]
+                             + [(econcal.EARN_URL, x) for x in wdays], get=base_get)
+
+    def get(url, day):
+        v = got.get((url, day))
+        if isinstance(v, Exception):
+            raise v
+        return v if v is not None else base_get(url, day)
     d = et_start
     while d <= et_end:
         if d.weekday() >= 5:            # 주말은 지표 없음: 나스닥 빈 응답 재시도(약 15초)를 피함 (주간 돌아보기는 7일 범위)

@@ -9,7 +9,7 @@ from datetime import date
 
 import requests
 
-from . import TIMEOUT
+from . import req_timeout, sleep as budget_sleep
 
 URL = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 MONTHS = {m[:3]: i for i, m in enumerate(
@@ -39,7 +39,7 @@ def parse(html: str) -> set[date]:
 
 
 def decision_days() -> set[date]:
-    r = requests.get(URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=TIMEOUT)
+    r = requests.get(URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=req_timeout())
     r.raise_for_status()
     days = parse(r.text)
     if not days:

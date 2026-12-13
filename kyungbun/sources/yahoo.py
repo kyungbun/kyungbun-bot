@@ -11,7 +11,7 @@ import time
 
 import requests
 
-from . import TIMEOUT, UA, to_float
+from . import req_timeout, sleep as budget_sleep, UA, to_float
 from ..config import DATA_DIR
 
 URL = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
@@ -69,7 +69,7 @@ def get_json(url: str, params: dict | None = None) -> dict:
             _last[0] = time.time()
         host = HOSTS[attempt % 2] if HOSTS[1] not in _bad_hosts else HOSTS[0]
         try:
-            r = requests.get(url.replace(HOSTS[0], host), params=params, headers=UA, timeout=TIMEOUT)
+            r = requests.get(url.replace(HOSTS[0], host), params=params, headers=UA, timeout=req_timeout())
         except requests.RequestException:
             if host == HOSTS[0] or attempt >= len(RETRY_WAITS):
                 raise
@@ -79,7 +79,7 @@ def get_json(url: str, params: dict | None = None) -> dict:
             hit429 = True
             _stat("429")
             if attempt < len(RETRY_WAITS):
-                time.sleep(RETRY_WAITS[attempt] + random.random())
+                budget_sleep(RETRY_WAITS[attempt] + random.random())
                 continue
             _stat("failed")
         r.raise_for_status()

@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from . import TIMEOUT
+from . import req_timeout, sleep as budget_sleep
 
 URLS = ["https://nfs.faireconomy.media/ff_calendar_thisweek.json",
         "https://nfs.faireconomy.media/ff_calendar_nextweek.json"]
@@ -78,7 +78,7 @@ def _download() -> list[dict]:
     rows = []
     for url in URLS:
         try:
-            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=TIMEOUT)
+            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=req_timeout())
             r.raise_for_status()
             rows += r.json() or []
         except Exception:  # noqa: BLE001 - 다음 주 파일은 주 후반에만 있는 등 없을 수 있음

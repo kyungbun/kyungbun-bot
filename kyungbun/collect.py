@@ -20,6 +20,55 @@ from .sources import cnn, dart, econcal, experts, fed, naver, news, yahoo, halts
 KR_INDEXES = ["KOSPI", "KOSDAQ"]
 
 
+# 주간 브리핑 단계별 시간 예산(초). 넘으면 그 단계만 비우고 진행 (12/13: preview weekly 3분 초과)
+WEEKLY_BUDGET = {"금요일 미국장": 40, "주간 등락": 40, "다음 주 일정": 60, "기사": 40, "지난주 돌아보기": 60}
+
+
+def _stage_log(text: str) -> None:
+    import logging
+    import os
+    import sys
+    logging.getLogger(__name__).info(text)
+    if os.environ.get("KYUNGBUN_STAGES") == "1":            # preview 가 켬: 단계 시작·끝을 바로 출력 (시간 초과 때도 남게)
+        print(text, file=sys.stderr, flush=True)
+
+
+def stage(snap: dict, errors: list[str], name: str, fn, budget: float | None = None, default=None):
+    """fn(errs) 를 한 단계로 실행하고 시작 시각·걸린 초를 snap['timings'] 에. budget 이 있으면 그 안에 못 끝내면 default.
+    fn 은 자기 오류 목록(errs)에만 쓰고 값을 돌려줌 (예산을 넘겨 버려진 스레드가 snap 을 건드리지 않게)."""
+    import time as _t
+    from .sources import BudgetExceeded, run_budget
+    kst = ZoneInfo("Asia/Seoul")
+    t0, start = _t.monotonic(), datetime.now(kst).strftime("%H:%M:%S")
+    _stage_log(f"[단계] {start} {name} 시작" + (f" (예산 {budget:g}초)" if budget else ""))
+    errs: list[str] = []
+    status = "완료"
+    if budget:
+        done, res = run_budget(fn, budget, errs)
+        if not done:
+            res, status = default, f"예산 {budget:g}초 초과 → 생략"
+            errors.append(f"{name}: 시간 예산 {budget:g}초 초과 → 이 부분 생략")
+        elif isinstance(res, BaseException):
+            status = "예산 초과로 중단 → 생략" if isinstance(res, BudgetExceeded) else f"실패 {type(res).__name__}"
+            errors.append(f"{name}: {type(res).__name__}: {res}")
+            res = default
+        else:
+            if any("BudgetExceeded" in e or "시간 예산" in e for e in errs):
+                status = "일부 생략(시간 예산)"
+            errors += errs
+    else:
+        try:
+            res = fn(errs)
+        except Exception as e:  # noqa: BLE001
+            res, status = default, f"실패 {type(e).__name__}"
+            errors.append(f"{name}: {type(e).__name__}: {e}")
+        errors += errs
+    sec = round(_t.monotonic() - t0, 1)
+    snap.setdefault("timings", []).append({"stage": name, "start": start, "sec": sec, "status": status})
+    _stage_log(f"[단계] {datetime.now(kst):%H:%M:%S} {name} 끝 {sec}초 ({status})")
+    return res
+
+
 def _try(errors: list[str], label: str, fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
@@ -755,21 +804,42 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["tomorrow_title"] = f"다음 거래일({ev.get('tomorrow_label', '')}) 일정"
         snap["checkpoint_title"] = checkpoint_title(now.date(), nxt)
     elif kind == "weekly":
-        snap["us_last_session"] = _us_last_session(errors)
+        from . import weekreview
+        B = {**WEEKLY_BUDGET, **((getattr(settings, "raw", {}) or {}).get("weekly_budget") or {})}
+        snap["us_last_session"] = stage(snap, errors, "금요일 미국장", _us_last_session, B["금요일 미국장"], {}) or {}
         day = snap["us_last_session"].get("session_date", "직전 거래일")
         snap["basis"] = {"us_close": f"{day} 미국 종가 기준"}
-        rows, errs = yahoo.weekly(yahoo.WEEKLY_SYMBOLS)
-        errors += errs
-        _split_weekly(snap, rows, now)
+
+        def _week_rows(errs):
+            rows, e = yahoo.weekly(yahoo.WEEKLY_SYMBOLS)
+            errs += e
+            return rows
+        _split_weekly(snap, stage(snap, errors, "주간 등락", _week_rows, B["주간 등락"], []) or [], now)
         start, end = events.next_week_range(now.date())
         snap["next_week_range"] = f"{start.isoformat()} ~ {end.isoformat()}"
-        snap["calendar_warnings"] = []
-        snap["next_week_events"] = _calendar(settings, errors, start, end, warnings=snap["calendar_warnings"])
-        snap["news"], errs = news.collect(nq, max_news, max_age_hours=72)
-        errors += errs
-        from . import weekreview
-        snap.update(weekreview.build(settings, now, errors))                  # 🔁 지난주 돌아보기
-        snap["calendar_warnings"] += snap.pop("week_review_warnings", [])
+
+        def _next_week(errs):
+            warns: list[str] = []
+            return _calendar(settings, errs, start, end, warnings=warns), warns
+        snap["next_week_events"], snap["calendar_warnings"] = stage(
+            snap, errors, "다음 주 일정", _next_week, B["다음 주 일정"], ([], [])) or ([], [])
+        snap["calendar_warnings"] = list(snap["calendar_warnings"])
+        if not snap["next_week_events"] and any(e.startswith("다음 주 일정:") for e in errors):
+            snap["calendar_warnings"].append("다음 주 일정 수집이 시간 예산을 넘거나 실패 → 일정 비어 있음 (직접 확인)")
+
+        def _news(errs):
+            items, e = news.collect(nq, max_news, max_age_hours=72)
+            errs += e
+            return items
+        snap["news"] = stage(snap, errors, "기사", _news, B["기사"], []) or []
+        wr = stage(snap, errors, "지난주 돌아보기", lambda errs: weekreview.build(settings, now, errs),
+                   B["지난주 돌아보기"], None)                           # 🔁 지난주 돌아보기 (전체 60초)
+        if wr is None:
+            snap["week_review"] = {}
+            snap["calendar_warnings"].append(f"지난주 돌아보기: 수집이 {B['지난주 돌아보기']:g}초 안에 안 끝나거나 실패 → 섹션 생략 (브리핑은 진행)")
+        else:
+            snap["week_review"] = wr.get("week_review") or {}
+            snap["calendar_warnings"] += wr.get("week_review_warnings", [])
     else:
         raise ValueError(f"unknown briefing kind: {kind}")
 
