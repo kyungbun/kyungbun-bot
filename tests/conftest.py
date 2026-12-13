@@ -5,8 +5,9 @@ from kyungbun import remarks
 
 @pytest.fixture(autouse=True)
 def _isolated_remarks(tmp_path, monkeypatch):
-    """테스트가 실제 data/recent_remarks.json 을 건드리지 않게."""
+    """테스트가 실제 data/recent_remarks.json·발송 기록(drafts.json)을 건드리지 않게."""
     monkeypatch.setattr(remarks, "FILE", tmp_path / "recent_remarks.json")
+    monkeypatch.setattr(remarks, "sent_recent", lambda n=5, drafts_file=None: [])
 
 
 @pytest.fixture(autouse=True)

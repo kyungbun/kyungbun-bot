@@ -321,6 +321,16 @@ def remark_of(text: str) -> tuple[str, str]:
     return "\n".join(rem), "\n".join(out)
 
 
+def check_remark_tone(text: str, snap: dict) -> list[str]:
+    """한마디 구조 검사 (12/13 P1-3): 감정 짐작·권유 어미·최근 발송 5개와 같은 끝맺음이면 실패."""
+    from . import remarks
+    rem = remarks.extract(text)
+    if not rem:
+        return []
+    recent = snap.get("recent_sent_remarks") if "recent_sent_remarks" in (snap or {}) else remarks.sent_recent(5)
+    return [f"한마디 톤: {p}" for p in remarks.tone_problems(rem, recent or [])]
+
+
 def check_remark_events(text: str, snap: dict) -> list[str]:
     """[12/11] 한마디에만 있는 사건 용어(사이드카·서킷브레이커·상한가 등): 본문·수집 데이터에 없으면 실패.
     수집 데이터에 사이드카 발동(market_halts)이 있는데 본문 지수 블록에 없으면 실패."""
@@ -855,6 +865,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_article_prices(text, snap)
     fails += check_repeats(text, snap)
     fails += check_remark_events(text, snap)
+    fails += check_remark_tone(text, snap)
     fails += check_turn_claims(text, snap)
     fails += check_experts(text, snap, judge)
     from . import attribution, sentlog

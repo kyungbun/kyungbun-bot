@@ -45,7 +45,11 @@ def test_prompt_rules_and_recent_remarks():
     p = build_user_prompt(snap("closing"), "down", ["어제 쓴 한마디입니다."])
     assert '"recent_remarks": ["어제 쓴 한마디입니다."]' in p and "대표 대사" not in p and "다옹" not in p
     from kyungbun.writer import SYSTEM_PROMPT
-    assert "고양이 말투" in SYSTEM_PROMPT and "반복하지 않는다" in SYSTEM_PROMPT and "위로와 격려" in SYSTEM_PROMPT
+    assert "고양이 말투" in SYSTEM_PROMPT and "같은 끝맺음" in SYSTEM_PROMPT
+    # 12/13 규칙 9: 원칙만 (감정 짐작·권유 금지, 분위기별 감정 공식 없음), 예시 구절 없음
+    assert "감정·마음·기분을 짐작" in SYSTEM_PROMPT and "감정 공식을 따르지 않는다" in SYSTEM_PROMPT
+    for old in ("위로와 격려", "쉬어가는 것도 괜찮다", "세워 둔 원칙", "버티면 지나간다", "여러분의 성공 투자를 응원합니다"):
+        assert old not in SYSTEM_PROMPT
 
 
 def test_claude_writer_sends_and_stores_recent(monkeypatch):

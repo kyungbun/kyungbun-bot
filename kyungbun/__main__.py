@@ -144,6 +144,7 @@ def main(argv=None):
     rm = sub.add_parser("remarks", help="기간 안 채널 발송본의 '경분이 한마디' 목록 (톤 분석용, 읽기만)")
     rm.add_argument("start", type=date.fromisoformat)
     rm.add_argument("end", type=date.fromisoformat)
+    rm.add_argument("--check", action="store_true", help="한마디 구조 검사(감정 짐작·권유 어미·같은 끝맺음)를 발송본에 적용 (AI 없음)")
     cs = sub.add_parser("cost", help="AI 비용 기록: 추정 잔액, 용도별 하루 평균, 판정 모델 바꾸기 전후 비교 (AI 호출 없음)")
     cs.add_argument("--days", type=int, default=7)
     args = p.parse_args(argv)
@@ -181,8 +182,11 @@ def main(argv=None):
         from . import remarks
         rows = remarks.sent_between(args.start, args.end)
         print(f"채널 발송본 한마디 {len(rows)}개 ({args.start} ~ {args.end}, data/drafts.json 최근 200개 안에서)")
-        for r in rows:
-            print(f"{r['date']} {r['kind']:<8} [{r['mood']}] {r['remark']}")
+        if args.check:
+            print(remarks.check_report(rows))
+        else:
+            for r in rows:
+                print(f"{r['date']} {r['kind']:<8} [{r['mood']}] {r['remark']}")
     elif args.cmd == "cost":
         from . import usage
         print(usage.report(settings.raw.get("budget") or {}, args.days, settings.claude_judge_model))

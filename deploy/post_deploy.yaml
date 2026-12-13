@@ -13,3 +13,6 @@ items:
   - id: 2026-12-13-preview-weekly-stages
     cmd: preview weekly --no-ai
     why: "[A] 주간 미리보기 3분 초과 수정 확인: 단계별 시작 시각·소요 초·예산 초과 여부 (AI 없이, 발송 안 함)"
+  - id: 2026-12-13-remarks-check
+    cmd: remarks 2026-12-07 2026-12-13 --check
+    why: "[B] 한마디 새 구조 검사(감정 짐작·권유 어미·최근 5개와 같은 끝맺음)를 12/7~12/13 실제 발송본에 적용 (AI 없음)"

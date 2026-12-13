@@ -46,7 +46,7 @@ def _when(v: str) -> bool:
 KINDS = ("morning", "early", "midday", "closing", "weekly")
 # 하위 명령 → 인자 검사 (위치 인자 목록, 허용 옵션{이름: 값 검사 또는 None(값 없음)})
 WHITELIST = {
-    "remarks": ([_day, _day], {}),
+    "remarks": ([_day, _day], {"--check": None}),
     "preview": ([lambda v: v in KINDS], {"--offline": None, "--no-ai": None}),
     "replaycheck": ([_day], {"--kind": lambda v: v in KINDS}),
     "flashreplay": ([_when], {}),

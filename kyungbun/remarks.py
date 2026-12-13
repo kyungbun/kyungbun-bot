@@ -16,34 +16,86 @@ FILE = DATA_DIR / "recent_remarks.json"
 KEEP = 30
 MARK = "경분이 한마디:"
 
-# AI 없이 쓸 때 쓰는 문장 모음 (사람이 건네는 말투, 매수·매도 권유 없음)
+# AI 없이 쓸 때 쓰는 문장 모음 (비상용). 12/13 톤 원칙: 독자 감정 짐작·행동 권유 없이, 시장을 보는 관점만.
+# 분위기별 감정 공식(하락=위로, 상승=자제)을 따르지 않도록 같은 성격의 문장을 분위기마다 나눠 둠.
 POOL = {
     "down": [
-        "흔들리는 날은 계좌를 조금 덜 들여다보는 것도 방법입니다. 시장은 늘 그랬듯 제자리를 찾아갑니다.",
-        "급락장에서 가장 비싼 실수는 조급함이라고들 하죠. 오늘은 숨 한번 고르고 가시면 좋겠습니다.",
-        "하락은 언제 겪어도 불편합니다. 그래도 지나고 보면 이런 날들도 결국 지나가 있었습니다.",
-        "오늘 같은 날은 새로운 결정보다 처음 세워둔 원칙을 다시 한번 꺼내 보는 날로 삼으시면 어떨까요.",
-        "변동성이 큰 날에는 쉬는 것도 투자라는 말을 떠올려 봅니다. 마음 너무 상하지 않으셨으면 합니다.",
-        "시장이 겁을 줄수록 내 계획이 무엇이었는지 차분히 돌아보는 게 도움이 됩니다. 오늘도 같이 버텨보시죠.",
-        "비가 오래 와도 그치지 않는 비는 없었습니다. 오늘 하루도 고생 많으셨습니다.",
-        "마음 편한 장만 있을 수는 없겠지요. 너무 자책하지 마시고, 차분하게 함께 지켜보겠습니다.",
+        "하루 등락보다 며칠에 걸친 수급 방향이 더 많은 것을 말해 줄 때가 많습니다.",
+        "지수가 같이 빠진 날에도 업종별로 낙폭 차이는 꽤 벌어지곤 합니다.",
+        "큰 하락이 나온 날의 거래대금은 다음 며칠 흐름을 읽는 단서가 되기도 합니다.",
+        "하락 폭보다 그 하락이 어느 업종에서 시작됐는지가 다음 흐름을 가르는 경우가 많습니다.",
     ],
     "up": [
-        "좋은 날일수록 한 걸음 물러서서 보는 여유가 필요한 것 같습니다.",
-        "분위기가 좋을 때 들뜨지 않는 것, 오래 가는 투자자들의 공통된 습관이라고 생각합니다.",
-        "수익이 난 분들께는 축하를 드립니다. 다만 들뜬 마음은 잠시 내려두셔도 좋겠습니다.",
-        "볕 좋은 날에도 우산은 챙겨두는 것, 시장에서 배운 작은 지혜입니다.",
-        "반가운 흐름이지만 내일도 오늘과 같은 마음으로 차분하게 보겠습니다.",
-        "오르는 장에서도 원칙은 그대로입니다. 오늘의 좋은 흐름을 편하게 즐기시길 바랍니다.",
+        "오른 날은 지수보다 상승을 이끈 업종이 몇 개였는지가 더 오래 남는 정보입니다.",
+        "상승 폭이 큰 날일수록 외국인과 기관의 방향이 같았는지가 다음 흐름의 단서가 됩니다.",
+        "지수 상승이 몇몇 대형주에 몰렸는지 넓게 퍼졌는지는 다음 날 흐름과 자주 연결됩니다.",
+        "오른 날에도 거래대금이 줄었다면 그 상승은 다른 의미일 수 있습니다.",
     ],
     "flat": [
-        "방향이 없는 날은 쉬어가며 다음을 준비하는 날로 삼아도 충분합니다.",
-        "조용한 장은 조금 지루하지만, 생각을 정리하기엔 좋은 시간입니다.",
-        "큰 움직임이 없을 때 내 종목을 한 번 더 들여다봐 두면 나중에 힘이 됩니다.",
-        "급할 것 없는 하루입니다. 오늘도 차분하게 함께 지켜보겠습니다.",
-        "횡보도 시장의 일부입니다. 조급해하지 않는 하루 보내시길 바랍니다.",
+        "지수가 제자리여도 그 안에서 업종 간 자금 이동은 계속되고 있을 때가 많습니다.",
+        "조용한 장에서는 다음 주요 일정이 방향을 정하는 계기가 되곤 합니다.",
+        "보합 마감 아래에서도 외국인과 기관의 순매수 방향은 갈려 있을 수 있습니다.",
+        "변동이 작은 날의 수급 기록은 큰 움직임이 나온 날보다 오래 이어지기도 합니다.",
     ],
 }
+
+# ---- 한마디 구조 검사 (12/13 P1-3) ----
+# 문구 하나를 금지하면 비슷한 말로 바뀌어 나감(12/10 '보셔도 괜찮겠습니다' 금지 뒤 '살펴보셔도/확인하셔도 괜찮겠습니다').
+# 그래서 특정 문구 대신 문장 구조를 검사: ① 독자 감정 짐작 ② 행동 권유로 끝맺음 ③ 최근 발송 5개와 같은 끝맺음 패턴.
+EMOTION_GUESS = re.compile(
+    r"(?:시|셨|으셨|실|으실|셨을|으셨을)(?:을|ㄹ)?\s?(?:수\s?(?:도\s?)?있(?:습니다|겠습니다|을\s?것)|것\s?같습니다|듯합니다|듯싶습니다|지도\s?모르)"
+    r"|(?:마음|기분|심정|속이|속도|불안|걱정|허탈|아쉬움|아쉬우|답답|조급|서운|씁쓸)[^.!?]{0,25}?"
+    r"(?:것\s?같|수\s?(?:도\s?)?있|겠지|으셨|셨을|셨겠|으실|실\s?(?:것|수)|듯)")
+ADVICE = re.compile(
+    r"(?:셔도|으셔도|해도|어도|아도|여도)\s?(?:괜찮|좋|충분|됩|무방)"
+    r"|것도\s?(?:방법|좋|괜찮|하나의)"
+    r"|(?:는|은|하는)\s?편이\s?(?:낫|좋|나을)"
+    r"|(?:시면|으시면)\s?(?:좋|어떨|괜찮|됩)"
+    r"|(?:시길|으시길|하시기를|시기를)\s?바랍니다"
+    r"|(?:보시죠|하시죠|가시죠|세요[.!]?$|십시오)"
+    r"|(?:해|어|아)\s?보시(?:는|면|길|죠)")
+
+
+def _sentences(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
+
+
+def ending_pattern(text: str) -> str:
+    """끝맺음 패턴: 마지막 문장의 끝 어절 + 그 앞 어절의 끝 두 글자 ('살펴보셔도 괜찮겠습니다' → '셔도 괜찮겠습니다')."""
+    sents = _sentences(text)
+    if not sents:
+        return ""
+    words = re.sub(r"[.!?…~\s]+$", "", sents[-1]).split()
+    if not words:
+        return ""
+    return (words[-2][-2:] + " " if len(words) > 1 else "") + words[-1]
+
+
+def tone_problems(remark: str, recent_sent: list[str] | None = None) -> list[str]:
+    """한마디 구조 문제 목록 (비면 통과). recent_sent: 최근 발송 한마디 (최대 5개, 지금 것은 빼고)."""
+    out = []
+    for s in _sentences(remark):
+        m = EMOTION_GUESS.search(s)
+        if m:
+            out.append(f"감정 짐작: '{m.group(0)}' (독자 마음·기분을 짐작하지 않음)")
+            break
+    for s in _sentences(remark):
+        m = ADVICE.search(s)
+        if m:
+            out.append(f"권유 어미: '{m.group(0).strip()}' (행동 권유로 끝내지 않음)")
+            break
+    pat = ending_pattern(remark)
+    same = [r for r in (recent_sent or [])[-5:] if r != remark and pat and ending_pattern(r) == pat]
+    if same:
+        out.append(f"최근 발송 한마디와 같은 끝맺음 '{pat}' ({len(same)}개)")
+    return out
+
+
+def sent_recent(n: int = 5, drafts_file: Path | None = None) -> list[str]:
+    """최근 채널 발송본(published) 한마디 n개 (오래된 것부터)."""
+    from datetime import date, timedelta
+    rows = sent_between(date.today() - timedelta(days=30), date.today() + timedelta(days=1), drafts_file)
+    return [r["remark"] for r in rows][-n:]
 
 
 def recent(n: int = 14, path: Path | None = None) -> list[str]:
@@ -102,3 +154,23 @@ def sent_between(start, end, drafts_file: Path | None = None) -> list[dict]:
             out.append({"date": day, "kind": d.get("kind", ""), "mood": d.get("mood", ""), "remark": r,
                         "created_at": d.get("created_at", "")})
     return sorted(out, key=lambda x: x["created_at"])
+
+
+def check_report(rows: list[dict]) -> str:
+    """remarks --check: 실제 발송본 한마디마다 구조 검사 결과 (최근 발송 5개 비교는 그 시점 앞의 발송본으로). AI 없음."""
+    out, caught, kinds = [], 0, {"감정 짐작": 0, "권유 어미": 0, "같은 끝맺음": 0}
+    pats: dict[str, int] = {}
+    for i, r in enumerate(rows):
+        probs = tone_problems(r["remark"], [x["remark"] for x in rows[max(0, i - 5):i]])
+        pat = ending_pattern(r["remark"])
+        pats[pat] = pats.get(pat, 0) + 1
+        for k in kinds:
+            kinds[k] += any(p.startswith(k) or k in p for p in probs)
+        caught += bool(probs)
+        out.append(f"{'❌' if probs else '✅'} {r['date']} {r['kind']}: {r['remark']}"
+                   + "".join(f"\n    - {p}" for p in probs))
+    top = sorted(pats.items(), key=lambda x: -x[1])[:5]
+    head = (f"[구조 검사] {len(rows)}개 중 {caught}개 걸림 · "
+            + " · ".join(f"{k} {v}" for k, v in kinds.items())
+            + "\n[끝맺음 패턴 상위] " + " · ".join(f"'{p}' {n}" for p, n in top))
+    return head + "\n" + "\n".join(out)
