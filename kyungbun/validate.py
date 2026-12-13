@@ -649,7 +649,8 @@ EVENT_WORDS = ("FOMC", "연준 의장", "파월", "CPI", "소비자물가", "PCE
 
 def check_closing_dups(text: str, snap: dict) -> list[str]:
     """마감시황: 12:30(·10:00)에 다룬 종목·테마의 결말 종목이 특징주로 따로 나오면 실패,
-    '오늘 밤 미국장 미리보기'에 있는 이벤트(FOMC 등)를 '내일 체크포인트'에서 또 쓰면 실패."""
+    '오늘 밤 미국장 미리보기'에 있는 이벤트(FOMC 등)를 '내일(다음 주) 체크포인트'에서 또 쓰면 실패,
+    체크포인트 제목이 DATA checkpoint_title 과 다르면 실패(금요일 → '다음 주 체크포인트')."""
     if snap.get("kind") != "closing":
         return []
     secs = _sections(text)
@@ -663,11 +664,15 @@ def check_closing_dups(text: str, snap: dict) -> list[str]:
         fails.append(f"특징주에 오늘 앞서 다룬 종목: {', '.join(dup)} (테마의 결말에서만)")
     preview = " ".join(sum(([h] + b for h, b in secs.items() if "오늘 밤 미국장" in h), []))
     preview += " " + " ".join(snap.get("tonight_us") or [])
-    tomorrow = sum((b for h, b in secs.items() if "내일 체크포인트" in h), [])
+    cp = [h for h in secs if "체크포인트" in h and ("내일" in h or "다음 주" in h)]
+    want = snap.get("checkpoint_title")
+    if want and cp and not any(want in h for h in cp):
+        fails.append(f"체크포인트 제목: '{cp[0].strip()[:30]}' → '{want}' (다음 거래일 기준)")
+    tomorrow = sum((secs[h] for h in cp), [])
     again = sorted({w for w in EVENT_WORDS for b in tomorrow if w in b and w in preview
                     and (w in ("FOMC", "연준 의장", "파월", "점도표") or "미국" in b or "🇺🇸" in b)})
     if again:
-        fails.append(f"내일 체크포인트가 미국장 미리보기 이벤트를 반복: {', '.join(again)} (미리보기에만)")
+        fails.append(f"{want or '내일 체크포인트'}가 미국장 미리보기 이벤트를 반복: {', '.join(again)} (미리보기에만)")
     return fails
 
 

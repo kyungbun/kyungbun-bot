@@ -407,6 +407,11 @@ TONIGHT_EVENT_WORDS = ("FOMC", "연준 의장", "파월", "CPI", "PCE", "고용�
 US_ONLY_WORDS = ("FOMC", "연준 의장", "파월", "점도표")
 
 
+def checkpoint_title(today: date, next_day: date) -> str:
+    """마감시황 체크포인트 제목: 다음 거래일이 다음 주(금요일, 또는 공휴일로 주를 넘김)면 '다음 주 체크포인트' (12/13 요청)."""
+    return "다음 주 체크포인트" if next_day.isocalendar()[:2] != today.isocalendar()[:2] else "내일 체크포인트"
+
+
 def drop_tonight_dups(tomorrow: list, upcoming: list, tonight: list[str]) -> tuple[list, list]:
     """마감시황: '오늘 밤 미국장 미리보기'에 나온 이벤트(FOMC 등)는 '내일 체크포인트' 일정에서 뺀다."""
     words = {w for w in TONIGHT_EVENT_WORDS if any(w in t for t in tonight)}
@@ -737,6 +742,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
             snap.get("tomorrow_events") or [], snap.get("upcoming_key") or [], snap.get("tonight_us") or [])
         snap["basis"]["tonight"] = f"{now:%H:%M} 기준"
         snap["tomorrow_title"] = f"다음 거래일({ev.get('tomorrow_label', '')}) 일정"
+        snap["checkpoint_title"] = checkpoint_title(now.date(), nxt)
     elif kind == "weekly":
         snap["us_last_session"] = _us_last_session(errors)
         day = snap["us_last_session"].get("session_date", "직전 거래일")

@@ -169,8 +169,8 @@ FORMATS = {
 • DATA tonight_us 가 있으면 한 줄로 ' · '로 이어서: '• FOMC 금리 결정 12/10(목) 04:00 · 연준 의장 기자회견 04:30'
 ※ 선물로 미국장 방향을 단정하지 않는다: '상승 예상', '오를 전망', '강세가 예상' 같은 말 금지. '선물은 소폭 상승 중' 수준의 사실만.
 
-👀 내일 체크포인트 (3개 이내)
-• DATA tomorrow_events 가 있으면 DATA tomorrow_title(예: '다음 거래일(12/14(월)) 일정')을 앞에 붙여 그 일정, DATA upcoming_key 가 있으면 그 항목 그대로(D-N 유지). 달력상 '내일'이라는 말 대신 tomorrow_title 을 쓴다(금요일 마감 → 월요일 일정)
+👀 (DATA checkpoint_title 그대로: '내일 체크포인트', 다음 거래일이 다음 주면 '다음 주 체크포인트') (3개 이내)
+• DATA tomorrow_events 가 있으면 DATA tomorrow_title(예: '다음 거래일(12/14(월)) 일정')을 앞에 붙여 그 일정, DATA upcoming_key 가 있으면 그 항목 그대로(D-N 유지). 달력상 '내일'이라는 말 대신 tomorrow_title 을 쓴다(금요일 마감 → 월요일 일정). checkpoint_title 이 '다음 주 체크포인트'면 본문에서도 '내일'이라고 쓰지 않는다
 • 그 밖에는 DATA 뉴스 근거 있는 관전 포인트만
 • '오늘 밤 미국장 미리보기'에 쓴 이벤트(FOMC·CPI 등)는 여기서 다시 쓰지 않는다
 
