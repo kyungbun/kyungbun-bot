@@ -269,6 +269,27 @@ def weekly(symbols: list[tuple[str, str]], live: dict[str, float] | None = None,
     return rows, errors
 
 
+FLAT_FALLBACK = {"CL=F", "BZ=F", "GC=F", "SI=F", "HG=F", "NG=F"}
+_WD = "월화수목금토일"
+
+
+def last_session_change(symbol: str, get=None) -> dict | None:
+    """일봉 마지막 두 종가로 '마지막 거래일 등락' (12/14 [D]: 월요일 아침 선물 재개 전엔 1일 시세가 전일 종가=현재가라
+    +0.00% 로 나옴 [실제: 12/14 07:58 야후 CL=F 77.20, 일봉 81.91→77.20]). 못 구하면 None."""
+    data = (get or get_json)(URL.format(symbol=symbol), params={"range": "5d", "interval": "1d"})
+    r = data["chart"]["result"][0]
+    pts = [(t, c) for t, c in zip(r.get("timestamp") or [], ((r.get("indicators", {}).get("quote") or [{}])[0].get("close") or []))
+           if c is not None]
+    if len(pts) < 2:
+        return None
+    (_, prev), (t, last) = pts[-2], pts[-1]
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    d = datetime.fromtimestamp(t, ZoneInfo("America/New_York")).date()
+    return {"price": last, "prev_close": prev, "change": last - prev, "change_pct": (last - prev) / prev * 100,
+            "vs": f"{d.month}/{d.day}({_WD[d.weekday()]}) 마감, 전 거래일 대비"}
+
+
 def quotes(symbols: list[tuple[str, str]]) -> tuple[list[dict], list[str]]:
     rows, errors = [], []
     for sym, name in symbols:
@@ -278,6 +299,14 @@ def quotes(symbols: list[tuple[str, str]]) -> tuple[list[dict], list[str]]:
                 # 금리는 %등락률(예: +0.8%)이 아니라 bp 변화로 (4.10%→4.15% = +5bp)
                 q["change_bp"] = round(q["change"] * 100, 1)
                 q["change_pct"] = None
+                # 12/14 [D]: 금리 수준은 소수 둘째 자리로 (아침 '4.883%' / 주간 '4.88%' 섞임). bp 는 반올림 전 값으로 계산
+                q["price"] = round(q["price"], 2) if q.get("price") is not None else None
+                q["prev_close"] = round(q["prev_close"], 2) if q.get("prev_close") is not None else None
+            if sym in FLAT_FALLBACK and q.get("change") == 0 and q.get("price") is not None:
+                try:
+                    q.update(last_session_change(sym) or {})
+                except Exception as e:  # noqa: BLE001
+                    errors.append(f"yahoo {sym} 일봉(마지막 거래일 등락): {e}")
             rows.append({"symbol": sym, "name": name, **q})
         except Exception as e:  # noqa: BLE001 - 한 종목 실패가 전체를 막지 않게
             errors.append(f"yahoo {sym}: {e}")

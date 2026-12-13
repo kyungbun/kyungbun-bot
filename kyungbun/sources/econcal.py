@@ -201,18 +201,21 @@ def parse_econ(rows: list[dict], query_day: date) -> list[dict]:
 
 def _econ_item(it: dict) -> dict:
     extra = []
-    if it.get("consensus"):
+    same = bool(it.get("consensus")) and sorted(it["consensus"]) == sorted(it.get("previous") or [])
+    # 12/14 [D]: 예상=이전이면 예상치가 아니라 이전치를 복사한 것일 수 있음 → 본문엔 '이전 X'만 (관리자 경고는 유지)
+    # [실제: 나스닥 12/15 09:00 한국 수출 예상 100.2%·이전 100.2%, 수입 42.4%·42.4%, 무역수지 48.61B·48.61B]
+    if it.get("consensus") and not same:
         extra.append("예상 " + "·".join(it["consensus"]))
     if it.get("previous"):
         extra.append("이전 " + "·".join(it["previous"]))
     when = it["kst"].strftime("%H:%M ") if it["kst"] else ""
     text = f"{when}{it['flag']} {it['name']}" + (f" ({', '.join(extra)})" if extra else "")
     pri = 1 if any(k in it["name"] for k in TOP_EVENTS) else 2
-    same = bool(it.get("consensus")) and sorted(it["consensus"]) == sorted(it.get("previous") or [])
     return {"kst": it["kst"], "kst_date": it["kst_date"], "et_date": it["et_date"], "name": it["name"],
             "text": text.strip(), "local": it.get("local", ""), "priority": pri, "rows": it.get("rows", []),
             "flag": it.get("flag", ""),
-            "same_forecast_previous": same}
+            "same_forecast_previous": same,
+            **({"same_value": "·".join(it["consensus"])} if same else {})}
 
 
 FOMC_NAMES = {"미국 FOMC 금리 결정": (14, 0), "연준 의장 기자회견": (14, 30)}

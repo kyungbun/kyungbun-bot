@@ -101,6 +101,8 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
     for r in snap.get("global_markets") or []:
         if r.get("symbol") in yahoo.RATE_SYMBOLS and r.get("change") is not None:
             r["change_bp"], r["change_pct"] = round(r["change"] * 100, 1), None
+            if r.get("price") is not None:
+                r["price"] = round(r["price"], 2)                 # 12/14 [D] 금리 소수 둘째 자리
             r["name"] = r["name"].replace("(%)", "")
     # 0-5 기사 필터 (뉴스) - 빠진 기사는 보고서에 남김
     if "news" in snap:

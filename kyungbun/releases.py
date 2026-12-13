@@ -725,10 +725,34 @@ def _distinct_rows(rows: list[dict]) -> list[dict]:
     return out
 
 
-def _row_text(lab: str, r: dict) -> str:
-    vals = "·".join(x for x in ((f"예상 {r['consensus']}" if r.get("consensus") else ""),
+def _same(r: dict) -> bool:
+    return bool(r.get("consensus")) and r.get("consensus") == r.get("previous")
+
+
+def _row_text(lab: str, r: dict, drop_forecast: bool = False) -> str:
+    """행 하나 '전년비 예상 3.8%·이전 3.7%'. drop_forecast(모든 행이 예상=이전)면 '전년비 이전 3.7%' (12/14 [D])."""
+    vals = "·".join(x for x in ((f"예상 {r['consensus']}" if r.get("consensus") and not drop_forecast else ""),
                                 (f"이전 {r['previous']}" if r.get("previous") else "")) if x)
     return f"{lab} {vals}".strip()
+
+
+def _all_same(pairs) -> bool:
+    """모든 행이 예상=이전 → 예상칸에 이전치가 복사된 것으로 봄. 한 행이라도 다르면 예상은 진짜 예상치
+    (예: CPI 전년비 예상 3.7%=이전 3.7%, 전월비 예상 -0.1%≠이전 0.4% → 둘 다 유지)."""
+    return bool(pairs) and all(_same(r) for _, r in pairs)
+
+
+def _pairs_text(pairs) -> str:
+    drop = _all_same(pairs)
+    return ", ".join(_row_text(l, r, drop) for l, r in pairs)
+
+
+def _mark_same(it: dict, pairs) -> None:
+    it["same_forecast_previous"] = _all_same(pairs)
+    if it["same_forecast_previous"]:
+        it["same_value"] = "·".join(f"{l} {r['consensus']}" for l, r in pairs)
+    else:
+        it.pop("same_value", None)
 
 
 def label_calendar(items: list[dict], ff_rows: list[dict]) -> None:
@@ -751,8 +775,9 @@ def label_calendar(items: list[dict], ff_rows: list[dict]) -> None:
                 dep = [r for r in rows if r.get("label") == "예금금리"]
                 pairs = [("예금금리", dep[0])] if dep else []
             if pairs:
-                it["text"] = f"{head} ({', '.join(_row_text(l, r) for l, r in pairs)})".strip()
+                it["text"] = f"{head} ({_pairs_text(pairs)})".strip()
                 it["labels"] = [l for l, _ in pairs]
+                _mark_same(it, pairs)
                 continue
         disp = CAL_DISP.get(it.get("name", ""))
         labels = _labels(dict(it, rows=rows), disp, ff_rows) if disp and len(rows) == 2 else [""] * len(rows)
@@ -766,5 +791,6 @@ def label_calendar(items: list[dict], ff_rows: list[dict]) -> None:
             continue
         order = PAIR.get(disp, tuple(labels))
         pairs = sorted(zip(labels, rows), key=lambda x: order.index(x[0]) if x[0] in order else 9)
-        it["text"] = f"{head} ({', '.join(_row_text(l, r) for l, r in pairs)})".strip()
+        it["text"] = f"{head} ({_pairs_text(pairs)})".strip()
         it["labels"] = [lab for lab, _ in pairs]
+        _mark_same(it, pairs)

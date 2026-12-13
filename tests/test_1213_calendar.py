@@ -78,7 +78,7 @@ def test_body_unlabeled_values_fail():
 
 def test_same_forecast_previous_warning_for_weekly():
     it = _items(MICH, date(2026, 12, 18))["미국 미시간대 소비자심리"]
-    assert collect.calendar_warnings([it]) == ["일정 예상치와 이전치가 같음: 00:00 🇺🇸 미국 미시간대 소비자심리 (예상 55.7, 이전 55.7)"]
+    assert collect.calendar_warnings([it]) == ["일정 예상치와 이전치가 같음(예상 55.7) → 본문엔 이전만: 00:00 🇺🇸 미국 미시간대 소비자심리 (이전 55.7)"]   # 12/14 [D]
 
 
 def _earn(sym, fc, ly):

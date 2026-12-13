@@ -416,7 +416,7 @@ def calendar_warnings(items: list[dict]) -> list[str]:
     out = []
     for i in items:
         if i.get("same_forecast_previous"):
-            out.append(f"일정 예상치와 이전치가 같음: {i['text']}")
+            out.append(f"일정 예상치와 이전치가 같음(예상 {i.get('same_value', '?')}) → 본문엔 이전만: {i['text']}")
         for k in ("calendar_warning", "eps_warning"):
             if i.get(k):
                 out.append(i[k])

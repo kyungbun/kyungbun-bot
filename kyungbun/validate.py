@@ -747,6 +747,46 @@ CAL_FAILED_TEXT = "일정을 불러오지 못했습니다"
 NO_EVENTS_TEXT = "확인된 주요 일정이 없습니다"
 
 
+CHECKPOINT_INDEX = re.compile(r"(?:코스피|코스닥|KOSPI|KOSDAQ)\s*\(?\s*\d{1,2},?\d{3}\.\d{2}")
+
+
+def check_checkpoint_numbers(text: str, snap: dict) -> list[str]:
+    """체크포인트에는 판단 포인트만 - 지수 숫자 줄 금지 (12/14 [D] [실제: 12/14 07:45 아침 초안 '코스피 5,064.32 (🔽-5.36%) · 코스닥 …'])."""
+    out = []
+    for head, lines in _sections(text).items():
+        if "체크포인트" not in head:
+            continue
+        for ln in lines:
+            if CHECKPOINT_INDEX.search(ln):
+                out.append(f"체크포인트에 지수 숫자 줄: '{ln[:40]}' → 지수 값은 국내 지수 블록에만, 체크포인트는 판단 포인트만")
+    return out
+
+
+COMMODITY_SYMBOLS = {"CL=F", "BZ=F", "GC=F", "SI=F", "HG=F", "NG=F"}
+COMMODITY_WORDS = re.compile(r"WTI|유가|브렌트|원유|(?:^|\s)금\s|은\s|구리|천연가스")
+
+
+def check_live_title(text: str, snap: dict) -> list[str]:
+    """'💱 환율·원자재' 제목인데 원자재 줄이 없으면 실패 (12/14 [D] [실제: 12/14 07:45 아침 초안, 유가 급락 기사는 있는데 원자재 줄 없음]).
+    원자재 값이 DATA 에 있으면 WTI 줄을 쓰고, 없으면 제목을 '💱 환율'로."""
+    names = {r.get("name") for r in (snap or {}).get("global_markets") or [] if r.get("symbol") in COMMODITY_SYMBOLS}
+    out = []
+    for head, lines in _sections(text).items():
+        if not head.startswith("💱") or "원자재" not in head:
+            continue
+        if not any(COMMODITY_WORDS.search(ln) or any(n and n in ln for n in names) for ln in lines):
+            out.append("'💱 환율·원자재' 제목인데 원자재 줄 없음 → WTI 유가 줄을 쓰거나(데이터에 있으면) 제목을 '💱 환율'로")
+    return out
+
+
+RATE_3DEC = re.compile(r"(?:10년물|2년물|국채|금리)[^\n%]{0,20}?\d+\.\d{3,}\s?%")
+
+
+def check_rate_decimals(text: str, snap: dict) -> list[str]:
+    """금리 수준은 소수 둘째 자리 (12/14 [D] [실제: 12/14 아침 '미국 10년물 4.883%', 주간은 4.88%])."""
+    return [f"금리 소수 자리: '{m.group(0)[-12:].strip()}' → 소수 둘째 자리(예: 4.88%)" for m in RATE_3DEC.finditer(text)]
+
+
 def check_calendar_failed(text: str, snap: dict) -> list[str]:
     """일정 수집 실패와 '일정 0건'을 구분 (12/14 요청): 실패면 '일정을 불러오지 못했습니다', 0건 문구 금지."""
     failed = bool((snap or {}).get("next_week_events_failed") if (snap or {}).get("kind") == "weekly"
@@ -876,6 +916,9 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_tonight_preview(text)
     fails += check_calendar_labels(text)
     fails += check_calendar_failed(text, snap)
+    fails += check_checkpoint_numbers(text, snap)
+    fails += check_live_title(text, snap)
+    fails += check_rate_decimals(text, snap)
     fails += check_weekly_kr_point(text, snap)
     fails += check_week_review(text, snap)
     from . import releases, usnews

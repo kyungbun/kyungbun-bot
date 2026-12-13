@@ -73,7 +73,9 @@ FORMATS = {
 ※ us_session.intraday 가 true 면(미국 장이 열려 있는 시간에 만든 초안) 제목은 '🇺🇸 미국 장중 (DATA basis.us_close)' 그대로 쓰고, '마감', '종가', '마쳤다' 같은 말을 쓰지 않는다 (아직 장중인 값).
 
 💱 환율·원자재 (DATA basis.live)
-• 원/달러, 유가, 금, 비트코인 중 의미 있는 것 (미국 지수 선물은 여기 쓰지 않고 국장 출발 신호 블록에)
+• 원/달러, WTI 유가, 금, 비트코인 (WTI 유가는 DATA 에 있으면 반드시 한 줄. 미국 지수 선물은 여기 쓰지 않고 국장 출발 신호 블록에)
+※ 원자재(유가·금) 값이 DATA 에 하나도 없으면 제목을 '💱 환율 (DATA basis.live)'로 쓴다. 제목에 '원자재'가 있으면 원자재 줄이 꼭 있어야 한다 (12/14 요청, 검증 실패)
+※ 금리(미국 10년물 등) 수준은 소수 둘째 자리 그대로(DATA price): '4.88%' (세 자리 '4.883%' 금지)
 ※ 값에 vs 가 있으면 줄 끝 괄호에 그대로 쓴다: 원/달러 '(전일 서울 종가 대비)'.
 
 🇰🇷 국장 출발 신호 (DATA basis.kr_open) (DATA global_markets 중 section 이 kr_open 인 것. 첫 줄 한국 ETF(EWY) 등락률, 바로 아래 줄 미국 지수 선물. 미국 블록·환율 블록에는 다시 쓰지 않는다)
@@ -85,9 +87,11 @@ FORMATS = {
 🎙 전문가 시각 (DATA expert_views 가 비었으면 이 섹션 생략, 최대 4명)
 • 증권사 이름: 발언 요약 (언론사)
 
+🇰🇷 (DATA kr_previous_session.label) 국내 지수 (DATA basis.kr_previous) (week_start 가 false 일 때만, 한 줄: '• 코스피 2,645.90 🔺+0.31% · 코스닥 749.80 🔽-0.12%'. week_start 가 true 면 위 '📊 지난주 코스피·코스닥' 줄로 대신하고 이 블록은 생략)
+
 🇰🇷 오늘 국장 체크포인트 (3개 이내)
-• 미국장 흐름이 국내 어떤 업종에 연결될지 (근거 있는 것만)
-• 코스피/코스닥 종가 (DATA basis.kr_previous 를 괄호로)
+• 판단 포인트만: 미국장 흐름이 국내 어떤 업종에 연결될지, 오늘 일정·수급에서 볼 것 (근거 있는 것만)
+※ 체크포인트에는 지수 숫자 줄('코스피 5,064.32 (🔽-5.36%) · 코스닥 …')을 쓰지 않는다. 지수 값은 위 국내 지수 블록에만 (12/14 요청, 검증 실패)
 
 📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
 📅 이번 주 주요 일정 (week_start 가 true 일 때 DATA this_week_events 를 요일별로 전부 쓴다. 이미 중요도 순으로 골라 둔 목록이라 하나도 빼거나 더하지 않는다. 비었으면 생략. 시각은 한국 시간)
@@ -577,7 +581,8 @@ class TemplateWriter:
             lines.append(title + (f" ({basis['us_close']})" if basis.get("us_close") else ""))
             lines += [f"• {r['name']} {_fmt_row(r)}" for r in closes]
             if lives:
-                lines.append("\n💱 환율·원자재" + (f" ({basis['live']})" if basis.get("live") else ""))
+                has_cmd = any(r.get("symbol") in {"CL=F", "BZ=F", "GC=F", "SI=F", "HG=F", "NG=F"} for r in lives)
+                lines.append(("\n💱 환율·원자재" if has_cmd else "\n💱 환율") + (f" ({basis['live']})" if basis.get("live") else ""))
                 lines += [f"• {r['name']} {_fmt_row(r)}" for r in lives]
             if kr_open:
                 kb = basis.get("kr_open") or basis.get("us_close")
