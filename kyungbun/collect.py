@@ -407,6 +407,16 @@ TONIGHT_EVENT_WORDS = ("FOMC", "연준 의장", "파월", "CPI", "PCE", "고용�
 US_ONLY_WORDS = ("FOMC", "연준 의장", "파월", "점도표")
 
 
+def _save_halts(day: date, found: list[dict]) -> None:
+    """그날 확인된 사이드카·서킷브레이커를 상태 파일에 누적 (같은 문구는 한 번)."""
+    if not found:
+        return
+    have = list(state.load(day).get("market_halts") or [])
+    texts = {h.get("text") for h in have}
+    have += [h for h in found if h.get("text") not in texts]
+    state.update(day, market_halts=have)
+
+
 def checkpoint_title(today: date, next_day: date) -> str:
     """마감시황 체크포인트 제목: 다음 거래일이 다음 주(금요일, 또는 공휴일로 주를 넘김)면 '다음 주 체크포인트' (12/13 요청)."""
     return "다음 주 체크포인트" if next_day.isocalendar()[:2] != today.isocalendar()[:2] else "내일 체크포인트"
@@ -570,9 +580,8 @@ def _split_weekly(snap: dict, rows: list[dict], now: datetime) -> None:
             r["name"] = f"{r['name']}({_day_label(date.fromisoformat(r['date']))})" if r.get("date") else r["name"]
         snap["basis"]["last_week"] = "시장별 마지막 종가(괄호 날짜), 1주 전 대비"
     if lives:
-        snap["basis"]["last_week_live"] = (f"{_hm(now)} 실시간, 7일 전 대비"
-                                           if all("실시간" in str(r.get("basis", "")) for r in lives)
-                                           else "실시간 또는 괄호 날짜 기준, 7일 전 대비")
+        # 12/13 요청: 설명문 축약. 시세 날짜가 다른 항목만 이름 뒤에 '(12/12(토) 기준)'이 붙음 (위)
+        snap["basis"]["last_week_live"] = "1주 전 대비"
 
 
 LAST_WEEK_KR = [("^KS11", "코스피"), ("^KQ11", "코스닥")]
@@ -686,6 +695,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["fx"] = fx
         snap["rankings"] = _rankings(errors, size=15)
         snap["market_halts"] = _try(errors, "사이드카·서킷브레이커 확인", halts.detect, now) or []
+        _save_halts(now.date(), snap["market_halts"])                          # 주간 브리핑 '지난주 돌아보기'용
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=3 if kind == "early" else 5)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
@@ -719,6 +729,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["fx"] = fx
         snap["rankings"] = _rankings(errors, size=15)
         snap["market_halts"] = _try(errors, "사이드카·서킷브레이커 확인", halts.detect, now) or []
+        _save_halts(now.date(), snap["market_halts"])                          # 주간 브리핑 '지난주 돌아보기'용
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=10)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
@@ -756,6 +767,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["next_week_events"] = _calendar(settings, errors, start, end, warnings=snap["calendar_warnings"])
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=72)
         errors += errs
+        from . import weekreview
+        snap.update(weekreview.build(settings, now, errors))                  # 🔁 지난주 돌아보기
+        snap["calendar_warnings"] += snap.pop("week_review_warnings", [])
     else:
         raise ValueError(f"unknown briefing kind: {kind}")
 

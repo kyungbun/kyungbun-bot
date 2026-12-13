@@ -491,6 +491,9 @@ def earnings_results(start: datetime, now: datetime, errors: list[str], get=None
     out, warns = [], []
     d, end = start.astimezone(econcal.ET).date() - timedelta(days=1), now.astimezone(econcal.ET).date()
     while d <= end:
+        if d.weekday() >= 5:
+            d += timedelta(days=1)
+            continue
         try:
             rows = get(econcal.EARN_URL, d)
         except Exception as e:  # noqa: BLE001
@@ -522,10 +525,12 @@ def wants_reaction(name: str, sups: list[str]) -> bool:
 
 
 def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None, bars_of=None,
-            texts_of=None, state=None, daily_of=None, surprise_of=None) -> tuple[list[dict], list[str]]:
+            texts_of=None, state=None, daily_of=None, surprise_of=None, start: datetime | None = None,
+            reactions_on: bool = True) -> tuple[list[dict], list[str]]:
     """(이번 브리핑에 넣을 발표 결과 [{name, title, time, lines, reaction, ...}], 검수 메시지용 경고)
-    발표치를 못 구한 지표는 채널 본문에서 빼고 경고로만."""
-    start = window_start(now, settings)
+    발표치를 못 구한 지표는 채널 본문에서 빼고 경고로만.
+    start: 기간 시작(기본은 직전 브리핑 수집 시각). reactions_on=False: 시장 반응·점도표 기사 없이 결과 줄만 (주간 브리핑 돌아보기)."""
+    start = start or window_start(now, settings)
     tol = ((getattr(settings, "raw", {}) or {}).get("release_flash") or {}).get("surprise_tolerance") or {}
     TOLERANCE.update({k: float(v) for k, v in tol.items()})          # 아침 브리핑도 같은 허용 범위
     get = get or econcal._get
@@ -536,6 +541,9 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
     et_end = now.astimezone(econcal.ET).date()
     d = et_start
     while d <= et_end:
+        if d.weekday() >= 5:            # 주말은 지표 없음: 나스닥 빈 응답 재시도(약 15초)를 피함 (주간 돌아보기는 7일 범위)
+            d += timedelta(days=1)
+            continue
         try:
             qd = econcal.econ_query_day(d)
             for it in econcal.parse_econ(get(econcal.ECON_URL, qd), qd):
@@ -575,13 +583,13 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
             warns.append(f"발표치 수집 실패: {title(disp, k)} ({when} 발표) - 나스닥 일정 미갱신, 기사 2곳 일치 없음 → 채널 본문에서 뺌")
             continue
         extra = []
-        if it["name"] == FOMC:
+        if it["name"] == FOMC and reactions_on:
             dots, src = dots_from_news(texts_of(["FOMC 점도표", "점도표 내년 말 금리"]))
             if dots:
                 extra.append(dots)
                 warns.append(f"발표 결과 확인 필요: {src}")
         rx, day_rx = "", ""
-        if wants_reaction(it["name"], sups):
+        if reactions_on and wants_reaction(it["name"], sups):
             if k not in reactions:     # 자동 속보 ② 저장값이 있으면 그대로, 없으면 지금 계산
                 reactions[k] = (stored_reaction(k, state) or reaction(k, now, bars_of),
                                 session_reaction(k, now, daily_of))

@@ -723,6 +723,34 @@ def check_fact_sources(text: str) -> list[str]:
     return fails
 
 
+KR_POINT = re.compile(r"🇰🇷|코스피|코스닥|국내|한국|외국인|기관|개인|옵션만기|원/달러")
+
+
+def check_weekly_kr_point(text: str, snap: dict) -> list[str]:
+    """주간 브리핑 '다음 주 … 주목하는 포인트'에 한국 시장 한 줄 필수 (12/13 요청)."""
+    if snap.get("kind") != "weekly":
+        return []
+    secs = _sections(text)
+    heads = [h for h in secs if "주목" in h and "포인트" in h]
+    if not heads:
+        return []
+    if not any(KR_POINT.search(b) for h in heads for b in secs[h]):
+        return ["다음 주 주목 포인트에 한국 시장 줄 없음 → '🇰🇷' 한 줄(국내 일정·주간 수급·코스피·코스닥 근거)"]
+    return []
+
+
+def check_week_review(text: str, snap: dict) -> list[str]:
+    """주간 브리핑: DATA week_review 가 있으면 '지난주 돌아보기' 섹션 필수, 수급·시장 조치 문구는 DATA 그대로."""
+    wr = (snap or {}).get("week_review") or {}
+    if snap.get("kind") != "weekly" or not wr:
+        return []
+    if "지난주 돌아보기" not in text:
+        return ["'🔁 지난주 돌아보기' 섹션 없음 (DATA week_review 있음)"]
+    flat = text.replace("  ", " ")
+    miss = [x["text"] for x in (wr.get("halts") or []) + (wr.get("flows") or []) if x["text"] not in flat]
+    return [f"지난주 돌아보기에 DATA 문구 그대로 없음: '{m[:40]}'" for m in miss]
+
+
 UNLABELED_PAIR = re.compile(r"(?:예상|이전)\s?[-+]?\$?\d[\d.,]*\s?[%KMB]?\s?·\s?[-+]?\$?\d")
 
 
@@ -808,6 +836,8 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_repro_block(text, snap)
     fails += check_tonight_preview(text)
     fails += check_calendar_labels(text)
+    fails += check_weekly_kr_point(text, snap)
+    fails += check_week_review(text, snap)
     from . import releases, usnews
     fails += releases.check(text, snap)
     fails += usnews.check_moves(text, snap)[0]

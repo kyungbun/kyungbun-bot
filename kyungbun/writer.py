@@ -200,6 +200,12 @@ FORMATS = {
 • DATA last_week 에 없는 지수는 쓰지 않는다
 💱 주간 환율·비트코인 (DATA basis.last_week_live) (DATA last_week_live 가 있을 때만, 위 블록과 섞지 않는다. 고점·저점 없이 수준+등락률)
 
+🔁 지난주 돌아보기 (DATA week_review 가 있을 때만. 비었으면 제목째 생략)
+• 발표 결과: DATA week_review.releases 줄을 그대로 하나씩 (전년비·전월비 라벨과 예상 대비 판정을 빼거나 바꾸지 않는다)
+• 시장 조치: DATA week_review.halts 의 text 그대로 (없으면 이 줄 생략)
+• 주간 수급: DATA week_review.flows 의 text 그대로 (없으면 이 줄 생략)
+• 이 섹션에는 해석·전망을 붙이지 않는다. DATA 에 없는 지난주 사건을 기사에서 가져와 더하지 않는다
+
 📅 다음 주 주요 일정 (next_week_range)
 • next_week_events 를 요일별로 정리한다. 시각은 모두 한국 시간이다: '12/15(화) 22:30 🇺🇸 미국 PPI (전년비 이전 6.5%, 전월비 예상 -0.2%·이전 0.3%)'
 • 각 일정의 괄호(예상·이전, 전년비·전월비·예금금리 같은 기준, '구분 확인 필요')는 DATA 문구 그대로 옮긴다. 기준을 빼고 숫자만 합치지 않는다
@@ -208,7 +214,8 @@ FORMATS = {
 
 📰 읽어볼 기사 (3개 이내, 제목 그대로 + 언론사)
 
-👀 다음 주 경분이가 주목하는 포인트 (2개 이내, 위 데이터·일정·기사 근거만)
+👀 다음 주 경분이가 주목하는 포인트 (3개 이내, 위 데이터·일정·기사 근거만)
+• 그중 한 줄은 반드시 '🇰🇷'로 시작하는 한국 시장 포인트: 국내 일정(옵션만기·한국 지표), DATA week_review.flows(주간 수급), 지난주 코스피·코스닥 성적표 근거만. 근거 없는 국내 전망은 쓰지 않는다
 
 🐱 경분이 한마디: (1~2문장, 규칙 9)""",
 }
@@ -711,6 +718,12 @@ class TemplateWriter:
         if snap.get("last_week_live"):
             lines.append("\n💱 주간 환율·비트코인" + (f" ({basis['last_week_live']})" if basis.get("last_week_live") else ""))
             lines += [f"• {r['name']} {_fmt_row(r)}" for r in snap["last_week_live"]]
+        wr = snap.get("week_review") or {}
+        if wr:
+            lines.append("\n🔁 지난주 돌아보기")
+            lines += [f"• {t}" for t in wr.get("releases") or []]
+            lines += [f"• {h['text']}" for h in wr.get("halts") or []]
+            lines += [f"• {f['text']}" for f in wr.get("flows") or []]
         lines.append("\n📅 다음 주 주요 일정")
         if snap.get("next_week_events"):
             for day in snap["next_week_events"]:

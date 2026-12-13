@@ -80,3 +80,22 @@ def pick(mood: str, rng: random.Random | None = None, path: Path | None = None) 
     if fresh:
         return rng.choice(fresh)
     return min(pool, key=lambda p: used.index(p) if p in used else -1)
+
+
+def sent_between(start, end, drafts_file: Path | None = None) -> list[dict]:
+    """채널로 나간(published) 초안의 한마디 [{date, kind, mood, remark}] (톤 분석용, 읽기만 함, AI·외부 요청 없음)."""
+    p = drafts_file or DATA_DIR / "drafts.json"
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8") or "{}")
+    except (OSError, ValueError):
+        return []
+    out = []
+    for d in raw.values():
+        day = str(d.get("created_at", ""))[:10]
+        if d.get("status") != "published" or d.get("test") or not (start.isoformat() <= day <= end.isoformat()):
+            continue
+        r = extract(d.get("text", ""))
+        if r:
+            out.append({"date": day, "kind": d.get("kind", ""), "mood": d.get("mood", ""), "remark": r,
+                        "created_at": d.get("created_at", "")})
+    return sorted(out, key=lambda x: x["created_at"])
