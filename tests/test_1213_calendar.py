@@ -104,3 +104,16 @@ def test_eps_outlier():
     its = econcal.parse_earnings([_earn("ACN", "$3.90", "$3.94")], d)
     econcal.check_eps(its, latest_of=lambda s: 1 / 0)
     assert "eps_warning" not in its[0]
+
+
+def test_eps_small_values_use_gap_not_ratio():
+    """예상·비교값 둘 다 $1 미만: 배수 대신 차이 $0.50 이상만 이상치. 값은 모두 [임의]."""
+    assert not econcal._odd(0.36, 0.10)          # 3.6배지만 차이 0.26 → 정상
+    assert not econcal._odd(-0.05, 0.12)         # 부호 달라도 차이 0.17 → 정상
+    assert econcal._odd(0.90, 0.20)              # 차이 0.70 → 이상치
+    assert econcal._odd(0.60, 0.10) and not econcal._odd(0.59, 0.10)   # 경계: 0.50 이상
+    assert econcal._odd(3.90, 0.30)              # 한쪽이 $1 이상이면 기존 배수 기준 (13배)
+    d = date(2026, 12, 17)
+    its = econcal.parse_earnings([_earn("XYZ", "$0.36", "$0.10")], d)
+    econcal.check_eps(its, latest_of=lambda s: 1 / 0)        # 작년 대비 정상 → 직전 분기 조회 안 함
+    assert "예상 EPS $0.36" in its[0]["text"] and "eps_warning" not in its[0]

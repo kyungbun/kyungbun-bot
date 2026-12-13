@@ -250,6 +250,8 @@ def parse_earnings(rows: list[dict], et_day: date, min_cap_billion: float = 100,
 
 SURPRISE_URL = "https://api.nasdaq.com/api/company/{sym}/earnings-surprise"
 EPS_RATIO = 3.0          # 예상 EPS 가 비교값의 3배 넘게 크거나 1/3 아래면(또는 부호가 다르면) 이상치 후보
+EPS_SMALL = 1.0          # 예상·비교값이 둘 다 $1 미만이면 배수 대신 차이로 (작은 EPS 오탐 방지, 12/13 요청)
+EPS_SMALL_GAP = 0.50     # 그때 차이가 $0.50 이상이면 이상치
 
 
 def _eps(v) -> float | None:
@@ -263,6 +265,8 @@ def _eps(v) -> float | None:
 
 
 def _odd(a: float, b: float) -> bool:
+    if abs(a) < EPS_SMALL and abs(b) < EPS_SMALL:
+        return round(abs(a - b), 2) >= EPS_SMALL_GAP          # 센트 단위로 (부동소수 경계 오차 방지)
     if b == 0 or (a < 0) != (b < 0):
         return a != b
     r = abs(a / b)
