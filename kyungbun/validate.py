@@ -718,6 +718,19 @@ def check_fact_sources(text: str) -> list[str]:
     return fails
 
 
+UNLABELED_PAIR = re.compile(r"(?:예상|이전)\s?[-+]?\$?\d[\d.,]*\s?[%KMB]?\s?·\s?[-+]?\$?\d")
+
+
+def check_calendar_labels(text: str) -> list[str]:
+    """일정 줄에 기준 없는 값 두 개('예상 -0.2%, 이전 6.5%·0.3%')가 나오면 실패 (12/13 주간 브리핑 PPI·소매판매·ECB).
+    행마다 '전년비 예상 X·이전 Y, 전월비 …' 처럼 기준을 붙이거나, 모르면 값을 빼야 함."""
+    out = []
+    for line in text.splitlines():
+        if UNLABELED_PAIR.search(line):
+            out.append(f"일정 값에 기준(전년비·전월비 등) 없이 두 값: '{line.strip()[:60]}' → 수집 일정 문구 그대로")
+    return out
+
+
 FORECAST_PREV = re.compile(r"예상\s*([^,()\n]+?)\s*,\s*이전\s*([^,()\n]+?)\s*\)")
 
 
@@ -789,6 +802,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_closing_dups(text, snap)
     fails += check_repro_block(text, snap)
     fails += check_tonight_preview(text)
+    fails += check_calendar_labels(text)
     from . import releases, usnews
     fails += releases.check(text, snap)
     fails += usnews.check_moves(text, snap)[0]

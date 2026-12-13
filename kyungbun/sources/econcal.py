@@ -73,6 +73,10 @@ KEY_EVENTS = [
     ("Euro Zone", r"Deposit Facility Rate|ECB Interest Rate Decision|^Interest Rate Decision$", "유럽중앙은행(ECB) 금리 결정"),
 ]
 
+# 같은 지표의 행이 이름으로 구분되는 경우 (12/13 주간 브리핑 'ECB (예상 2.75%·2.90%, 이전 2.50%·2.65%)'):
+# 나스닥 행 이름 → 라벨. ForexFactory 'Main Refinancing Rate' 는 to_nasdaq_rows 에서 'ECB Interest Rate Decision' 으로 바뀜
+ROW_LABELS = {"Deposit Facility Rate": "예금금리", "ECB Interest Rate Decision": "기준금리(재융자)"}
+
 # 실적 발표를 꼭 챙길 미국 종목 (시가총액 기준과 별개로 항상 포함)
 EARN_NAMES = {
     "NVDA": "엔비디아", "AAPL": "애플", "MSFT": "마이크로소프트", "GOOGL": "알파벳", "GOOG": "알파벳",
@@ -163,8 +167,11 @@ def parse_econ(rows: list[dict], query_day: date) -> list[dict]:
             v = _clean(r.get(field))
             if v and v not in item[field]:
                 item[field].append(v)
-        item.setdefault("rows", []).append({"event": event, "consensus": _clean(r.get("consensus")),
-                                            "previous": _clean(r.get("previous")), "actual": _clean(r.get("actual"))})     # 수집 원본 (나중에 대조용)
+        row = {"event": event, "consensus": _clean(r.get("consensus")),
+               "previous": _clean(r.get("previous")), "actual": _clean(r.get("actual"))}
+        if event in ROW_LABELS:
+            row["label"] = ROW_LABELS[event]
+        item.setdefault("rows", []).append(row)     # 수집 원본 (나중에 대조용)
     return [_econ_item(it) for it in picked.values()]
 
 
@@ -234,11 +241,71 @@ def parse_earnings(rows: list[dict], et_day: date, min_cap_billion: float = 100,
             kst_date, when = et_day, "미국 시간 미정"
         eps = _clean(r.get("epsForecast"))
         text = f"🇺🇸 {name}({sym}) 실적 발표 ({when}" + (f", 예상 EPS {eps}" if eps else "") + ")"
-        out.append({"kst": None, "kst_date": kst_date, "text": text,
+        out.append({"kst": None, "kst_date": kst_date, "text": text, "last_year_eps": _clean(r.get("lastYearEPS")),
                     "priority": 2 if sym in EARN_NAMES else 3,   # 꼭 챙길 종목은 2순위
                     "earnings": {"symbol": sym, "name": name, "et_day": et_day.isoformat(), "release_kst": release,
                                  "eps_forecast": eps, "eps": _clean(r.get("eps")), "surprise": _clean(r.get("surprise"))}})
     return out
+
+
+SURPRISE_URL = "https://api.nasdaq.com/api/company/{sym}/earnings-surprise"
+EPS_RATIO = 3.0          # 예상 EPS 가 비교값의 3배 넘게 크거나 1/3 아래면(또는 부호가 다르면) 이상치 후보
+
+
+def _eps(v) -> float | None:
+    m = re.search(r"-?\(?\$?-?\d+(?:\.\d+)?", str(v or "").replace(",", ""))
+    if not m:
+        return None
+    t = m.group()
+    neg = t.startswith("-") or "(" in t or "$-" in t
+    x = float(re.sub(r"[^\d.]", "", t))
+    return -x if neg else x
+
+
+def _odd(a: float, b: float) -> bool:
+    if b == 0 or (a < 0) != (b < 0):
+        return a != b
+    r = abs(a / b)
+    return r > EPS_RATIO or r < 1 / EPS_RATIO
+
+
+def latest_eps(sym: str) -> float | None:
+    """나스닥 회사별 실적 서프라이즈 표의 가장 최근 분기 실제 EPS."""
+    r = requests.get(SURPRISE_URL.format(sym=sym), headers=HEADERS, timeout=TIMEOUT)
+    r.raise_for_status()
+    rows = ((((r.json() or {}).get("data") or {}).get("earningsSurpriseTable") or {}).get("rows")) or []
+    return _eps(rows[0].get("eps")) if rows else None
+
+
+def check_eps(items: list[dict], latest_of=None) -> None:
+    """실적 일정의 예상 EPS 이상치 (12/13 '마이크론 예상 EPS $38.01' 요청).
+    1) 작년 같은 분기 EPS(같은 응답) 대비 3배 안이면 정상. 2) 벗어나면 직전 분기 실제 EPS(나스닥 서프라이즈 표)와
+    비교: 3배 안이면 정상(급성장), 벗어나면 본문에서 EPS 를 빼고 it['eps_warning']. 3) 직전 분기를 못 받으면 EPS 는 두고 경고만.
+    [실제: 나스닥 12/13 22:2x 조회] MU 예상 38.01, 작년 같은 분기 4.61, 직전 분기(2026년 8월 분기) 실제 33.19 → 정상."""
+    latest_of = latest_of or latest_eps
+    for it in items:
+        e = it.get("earnings") or {}
+        f = _eps(e.get("eps_forecast"))
+        if f is None:
+            continue
+        ly = _eps(it.get("last_year_eps"))
+        if ly is not None and not _odd(f, ly):
+            continue
+        try:
+            last = latest_of(e["symbol"])
+        except Exception as ex:  # noqa: BLE001
+            it["eps_warning"] = (f"실적 예상 EPS 확인 못 함: {e['name']}({e['symbol']}) 예상 {e['eps_forecast']}, "
+                                 f"작년 같은 분기 {it.get('last_year_eps') or '-'} (직전 분기 조회 실패 {type(ex).__name__})")
+            continue
+        if last is None:
+            it["eps_warning"] = (f"실적 예상 EPS 확인 못 함: {e['name']}({e['symbol']}) 예상 {e['eps_forecast']}, "
+                                 f"작년 같은 분기 {it.get('last_year_eps') or '-'} (직전 분기 실제치 없음)")
+            continue
+        if not _odd(f, last):
+            continue
+        it["text"] = re.sub(r", 예상 EPS [^)]+", "", it["text"])
+        it["eps_warning"] = (f"실적 예상 EPS 이상치 → 본문에서 뺌: {e['name']}({e['symbol']}) 예상 {e['eps_forecast']}, "
+                             f"직전 분기 실제 {last}, 작년 같은 분기 {it.get('last_year_eps') or '-'}")
 
 
 def kr_option_expiry(start: date, end: date, is_trading_day) -> list[dict]:
@@ -294,7 +361,9 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
                 else:
                     errors.append(f"econ calendar {d}: {type(e).__name__}: {e} (보조 캘린더에도 없음)")
             try:
-                items += parse_earnings(_get(EARN_URL, d), d, min_cap_billion, earnings_per_day)
+                earn = parse_earnings(_get(EARN_URL, d), d, min_cap_billion, earnings_per_day)
+                check_eps(earn)
+                items += earn
             except Exception as e:  # noqa: BLE001
                 errors.append(f"earnings calendar {d}: {type(e).__name__}: {e}")
         d += timedelta(days=1)

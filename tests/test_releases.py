@@ -206,11 +206,12 @@ def test_calendar_cpi_labels_fixed_order():
     it = {"name": "미국 소비자물가지수(CPI)", "flag": "🇺🇸", "kst": None, "rows": rows, "text": "x"}
     releases.label_calendar([it], [])
     assert "전년비 예상 3.7%·이전 3.7%, 전월비 예상 -0.1%·이전 0.4%" in it["text"]
-    # 크기로도 못 가리면 그대로: 둘 다 1% 미만 [임의]
+    # 크기로도 못 가리면 합친 숫자를 쓰지 않고 '구분 확인 필요' + 검수 경고 (12/13 요청): 둘 다 1% 미만 [임의]
     low = [{"consensus": "0.2%", "previous": "0.1%"}, {"consensus": "0.4%", "previous": "0.3%"}]
     it = {"name": "미국 소비자물가지수(CPI)", "flag": "🇺🇸", "kst": None, "rows": low, "text": "그대로"}
     releases.label_calendar([it], [])
-    assert it["text"] == "그대로"
+    assert it["text"] == "🇺🇸 미국 소비자물가지수(CPI) (전년비·전월비 구분 확인 필요)"
+    assert "0.2%" not in it["text"] and "값 생략" in it["calendar_warning"]
 
 
 # ---- 12/10 요청 4: 아침 브리핑은 자동 속보 ② 저장값 + 미국장 하루 반응(종가 기준) ----

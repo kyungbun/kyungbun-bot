@@ -353,12 +353,30 @@ def drop_released(items: list[dict], now: datetime | None) -> list[dict]:
     return [i for i in items if not ((i.get("earnings") or {}).get("release_kst") and i["earnings"]["release_kst"] <= now)]
 
 
-def _calendar(settings: Settings, errors, start: date, end: date, now: datetime | None = None) -> list[dict]:
-    """직접 등록한 일정 + 자동 수집 일정(경제지표·미국 대형주 실적·국내 옵션만기)을 날짜별로."""
+def calendar_warnings(items: list[dict]) -> list[str]:
+    """검수 DM 경고: 예상=이전(수집 칸 섞임 의심), 기준(전년비·전월비) 모름으로 값 생략, 실적 EPS 이상치.
+    본문 문구는 그대로 두고 관리자에게만 (12/13 주간 브리핑 '미시간 (예상 55.7, 이전 55.7)')."""
+    out = []
+    for i in items:
+        if i.get("same_forecast_previous"):
+            out.append(f"일정 예상치와 이전치가 같음: {i['text']}")
+        for k in ("calendar_warning", "eps_warning"):
+            if i.get(k):
+                out.append(i[k])
+    return out
+
+
+def _calendar(settings: Settings, errors, start: date, end: date, now: datetime | None = None,
+              warnings: list | None = None) -> list[dict]:
+    """직접 등록한 일정 + 자동 수집 일정(경제지표·미국 대형주 실적·국내 옵션만기)을 날짜별로.
+    warnings 를 넘기면 실제로 싣는 일정의 검수 경고를 채움."""
     items, manual = _calendar_items(settings, errors, start, end)
     items = drop_released(items, now)
     cfg = settings.raw.get("calendar", {}) or {}
-    return econcal.group(econcal.top(items, int(cfg.get("max_items", 14))), manual)
+    picked = econcal.top(items, int(cfg.get("max_items", 14)))
+    if warnings is not None:
+        warnings += calendar_warnings(picked)
+    return econcal.group(picked, manual)
 
 
 UPCOMING_DAYS = 6          # 다가오는 주요 일정: 오늘부터 6일 뒤까지
@@ -410,10 +428,11 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool, ne
     - 화~금: 오늘 일정 + 내일 일정 + 모레 이후 1주일 안의 주요 이벤트(FOMC·CPI 등)는 'D-2'처럼 남은 날짜와 함께
     D-N 표시는 '다가오는 주요 일정'에만 (내일 일정에는 붙이지 않음)."""
     if week_start:
-        week = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()), now=now)
+        warns: list[str] = []
+        week = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()), now=now, warnings=warns)
         todays = [d for d in week if d["date"] == today.isoformat()]
         return {"this_week_events": week, "today_events": todays[0]["items"] if todays else [],
-                "tomorrow_events": [], "upcoming_key": []}
+                "tomorrow_events": [], "upcoming_key": [], "calendar_warnings": warns}
     tomorrow = next_day or today + timedelta(days=1)     # 마감시황은 다음 거래일 (금요일 → 월요일)
     items, manual = _calendar_items(settings, errors, today, max(tomorrow, today + timedelta(days=UPCOMING_DAYS)))
     items = drop_released(items, now)
@@ -438,8 +457,7 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool, ne
             # 수집 원본(예상·이전 칸 그대로)과 예상=이전 경고 → 파싱·출처 문제를 나중에 스냅샷으로 대조
             "calendar_rows": [{"text": i["text"], "rows": i.get("rows", [])} for i in near + far[:UPCOMING_MAX]
                               if i.get("rows")],
-            "calendar_warnings": [f"일정 예상치와 이전치가 같음: {i['text']}" for i in near + far[:UPCOMING_MAX]
-                                  if i.get("same_forecast_previous")]}
+            "calendar_warnings": calendar_warnings(near + far[:UPCOMING_MAX])}
 
 
 def _us_last_session(errors) -> dict:
@@ -728,7 +746,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         _split_weekly(snap, rows, now)
         start, end = events.next_week_range(now.date())
         snap["next_week_range"] = f"{start.isoformat()} ~ {end.isoformat()}"
-        snap["next_week_events"] = _calendar(settings, errors, start, end)
+        snap["calendar_warnings"] = []
+        snap["next_week_events"] = _calendar(settings, errors, start, end, warnings=snap["calendar_warnings"])
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=72)
         errors += errs
     else:

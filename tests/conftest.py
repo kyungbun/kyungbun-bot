@@ -14,6 +14,7 @@ def _no_calendar_network(monkeypatch):
     """자동 일정 수집이 테스트 중 인터넷에 나가지 않게 (빈 캘린더)."""
     from kyungbun.sources import econcal
     monkeypatch.setattr(econcal, "_get", lambda url, day: [])
+    monkeypatch.setattr(econcal, "latest_eps", lambda sym: None)      # 실적 EPS 이상치 확인(직전 분기)도 막음
     from kyungbun.sources import fed
     monkeypatch.setattr(fed, "decision_days", lambda: set())
 

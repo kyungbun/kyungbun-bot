@@ -30,7 +30,9 @@ TARGETS = {
 }
 FOMC = "미국 FOMC 금리 결정"
 FF_CUR = {"🇺🇸": "USD", "🇨🇳": "CNY", "🇰🇷": "KRW"}
-FF_BASE = {"미국 CPI": r"^CPI ", "미국 근원 CPI": r"^Core CPI ", "한국 GDP": r"GDP", "중국 CPI": r"^CPI "}
+FF_BASE = {"미국 CPI": r"^CPI ", "미국 근원 CPI": r"^Core CPI ", "한국 GDP": r"GDP", "중국 CPI": r"^CPI ",
+           "미국 PPI": r"^PPI ", "미국 근원 PPI": r"^Core PPI ", "미국 소매판매": r"^Retail Sales ",
+           "미국 근원 소매판매": r"^Core Retail Sales "}
 SUFFIX = {"y/y": "전년비", "q/y": "전년비", "m/m": "전월비", "q/q": "전기비"}
 # 1등급(FOMC·CPI 등) 반응: 나스닥100 선물·미국 10년물·달러인덱스·원/달러 (12/10: 아침엔 원/달러만 나왔음)
 REACTION = (("NQ=F", "나스닥100 선물", "%"), ("^TNX", "미국 10년물", "bp"), ("DX-Y.NYB", "달러인덱스", "%"),
@@ -95,7 +97,13 @@ def window_start(now: datetime, settings) -> datetime:
 CORE = {FOMC, "미국 소비자물가지수(CPI)", "미국 근원 소비자물가지수(CPI)", "미국 비농업 고용", "미국 실업률"}
 # 두 행일 때 표시 순서와 짝 (한쪽만 알면 나머지는 짝으로)
 PAIR = {"한국 GDP": ("전기비", "전년비"), "중국 CPI": ("전년비", "전월비"),
-        "미국 CPI": ("전년비", "전월비"), "미국 근원 CPI": ("전년비", "전월비")}
+        "미국 CPI": ("전년비", "전월비"), "미국 근원 CPI": ("전년비", "전월비"),
+        # 12/13 [실제: 나스닥 12/13 22:16 조회] PPI·근원 PPI·소매판매도 이름 같은 두 행(전년비 행은 예상치 없음)
+        "미국 PPI": ("전년비", "전월비"), "미국 근원 PPI": ("전년비", "전월비"),
+        "미국 소매판매": ("전년비", "전월비"), "미국 근원 소매판매": ("전년비", "전월비")}
+# 일정 라벨용 표시 이름 (발표 결과 대상 TARGETS 에 더해 일정에만 쓰는 지표)
+CAL_DISP = {**TARGETS, "미국 생산자물가지수(PPI)": "미국 PPI", "미국 근원 생산자물가지수(PPI)": "미국 근원 PPI",
+            "미국 소매판매": "미국 소매판매", "미국 근원 소매판매": "미국 근원 소매판매"}
 MONTHLY = {"미국 CPI", "미국 근원 CPI", "미국 비농업 고용", "미국 실업률", "중국 CPI", "중국 무역수지"}
 
 
@@ -679,23 +687,57 @@ def value_token(v: str, line: str) -> bool:
     return n is not None and any(abs(float(m) - n) < 1e-9 for m in re.findall(r"-?\d+\.\d+", line))
 
 
+def _distinct_rows(rows: list[dict]) -> list[dict]:
+    """예상·이전이 똑같은 행(나스닥+보조 캘린더 중복 등)은 하나로, 예상·이전이 모두 빈 행(성명 등)은 뺌."""
+    out, seen = [], set()
+    for r in rows:
+        k = (r.get("consensus", ""), r.get("previous", ""), r.get("label", ""))
+        if (r.get("consensus") or r.get("previous")) and k not in seen:
+            seen.add(k)
+            out.append(r)
+    return out
+
+
+def _row_text(lab: str, r: dict) -> str:
+    vals = "·".join(x for x in ((f"예상 {r['consensus']}" if r.get("consensus") else ""),
+                                (f"이전 {r['previous']}" if r.get("previous") else "")) if x)
+    return f"{lab} {vals}".strip()
+
+
 def label_calendar(items: list[dict], ff_rows: list[dict]) -> None:
-    """일정의 두 줄 지표(CPI 등)에 기준을 붙이고 순서 고정 (12/10: 날마다 '예상 -0.1%·3.7%' / '3.7%·-0.1%'로 바뀜).
+    """여러 행 지표에 행마다 기준을 붙이고 순서 고정 (12/10: 날마다 '예상 -0.1%·3.7%' / '3.7%·-0.1%'로 바뀜,
+    12/13: PPI·소매판매·ECB 가 '예상 -0.2%, 이전 6.5%·0.3%'처럼 짝이 사라진 채 나감).
     '22:30 🇺🇸 미국 소비자물가지수(CPI) (전년비 예상 3.7%·이전 3.7%, 전월비 예상 -0.1%·이전 0.4%)'.
-    기준을 모르면(ForexFactory 는 이번 주만) 그대로."""
+    - 행 이름으로 구분되는 지표(ECB 예금금리·기준금리)는 행 라벨 사용. 일부만 알면 예금금리 한 값만.
+    - 기준을 끝내 모르면 합친 숫자를 쓰지 않고 '(전년비·전월비 구분 확인 필요)' + it['calendar_warning'] (검수 경고)."""
     for it in items:
-        disp = TARGETS.get(it.get("name", ""))
-        rows = it.get("rows") or []
-        if not disp or len(rows) != 2:
+        rows = _distinct_rows(it.get("rows") or [])
+        if len(rows) < 2:
             continue
-        labels = _labels(it, disp, ff_rows)
+        when = it["kst"].strftime("%H:%M ") if it.get("kst") else ""
+        head = f"{when}{it.get('flag', '')} {it['name']}"
+        named = [r.get("label", "") for r in rows]
+        if any(named):
+            if all(named) and len(set(named)) == len(named):
+                pairs = list(zip(named, rows))
+            else:
+                dep = [r for r in rows if r.get("label") == "예금금리"]
+                pairs = [("예금금리", dep[0])] if dep else []
+            if pairs:
+                it["text"] = f"{head} ({', '.join(_row_text(l, r) for l, r in pairs)})".strip()
+                it["labels"] = [l for l, _ in pairs]
+                continue
+        disp = CAL_DISP.get(it.get("name", ""))
+        labels = _labels(dict(it, rows=rows), disp, ff_rows) if disp and len(rows) == 2 else [""] * len(rows)
         if not all(labels):
+            pair = PAIR.get(disp or "")
+            it["text"] = f"{head} ({'·'.join(pair) if pair else '값'} 구분 확인 필요)".strip()
+            it["labels"] = []
+            raw = " / ".join(f"{r.get('event', '')} 예상 {r.get('consensus') or '-'} 이전 {r.get('previous') or '-'}"
+                             for r in rows)
+            it["calendar_warning"] = f"일정 기준(전년비·전월비 등) 모름 → 값 생략: {it['name']} [원본 {raw}]"
             continue
         order = PAIR.get(disp, tuple(labels))
         pairs = sorted(zip(labels, rows), key=lambda x: order.index(x[0]) if x[0] in order else 9)
-        parts = [f"{lab} " + "·".join(x for x in ((f"예상 {r['consensus']}" if r.get("consensus") else ""),
-                                                   (f"이전 {r['previous']}" if r.get("previous") else "")) if x)
-                 for lab, r in pairs]
-        when = it["kst"].strftime("%H:%M ") if it.get("kst") else ""
-        it["text"] = f"{when}{it.get('flag', '')} {it['name']} ({', '.join(parts)})".strip()
+        it["text"] = f"{head} ({', '.join(_row_text(l, r) for l, r in pairs)})".strip()
         it["labels"] = [lab for lab, _ in pairs]
