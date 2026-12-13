@@ -31,11 +31,12 @@ def test_run_pending_once_and_rejects(tmp_path):
                            "  - id: b\n    cmd: regen 2026-12-11\n")
     done, sent, calls = tmp_path / "done.json", [], []
     runner = lambda a: (calls.append(a), (0, "줄1\n" * 2000))[1]          # noqa: E731 - 긴 출력 → 나눠 보냄
-    ran = postcheck.run_pending(sent.append, plan, done, runner=runner)
+    ran = postcheck.run_pending(sent.append, plan, done, runner=runner, commit="abc1234 제목")   # [임의] 커밋
     assert ran == ["a", "b"] and calls == [["remarks", "2026-12-07", "2026-12-13"]]
-    assert sent[0].startswith("🧪 배포 뒤 점검 [a] - 한마디\n$ kyungbun remarks 2026-12-07 2026-12-13\n종료 코드: 0")
+    assert sent[0].startswith("서버 커밋: abc1234 제목\n🧪 배포 뒤 점검 [a] - 한마디\n$ kyungbun remarks 2026-12-07 2026-12-13\n종료 코드: 0")
     assert len(sent) > 2 and all(len(m) <= 4000 for m in sent) and "(2/" in sent[1]
-    assert sent[-1].startswith("🚫 배포 뒤 점검 [b] 거부: 허용되지 않은 명령 'regen'")
+    assert not sent[1].startswith("서버 커밋")                                       # 이어지는 조각엔 안 붙임
+    assert sent[-1].startswith("서버 커밋: abc1234 제목\n🚫 배포 뒤 점검 [b] 거부: 허용되지 않은 명령 'regen'")
     assert postcheck.load_done(done)["a"]["code"] == 0 and postcheck.load_done(done)["b"]["code"] == "거부"
     assert postcheck.run_pending(sent.append, plan, done, runner=runner) == []          # 두 번 안 돌림
 
@@ -96,3 +97,15 @@ def test_bot_run_readonly(setup, monkeypatch):
     assert replies == []
     asyncio.run(b.cmd_run(upd(ADMIN), SimpleNamespace(args=["remarks", "x"], bot=fbot, job_queue=jq)))
     assert replies and replies[0].startswith("🚫 실행 안 함")
+
+
+def test_current_commit(tmp_path):
+    """12/14: DM 맨 위 '서버 커밋' — 이 저장소의 실제 HEAD 와 같아야 함, git 아닌 곳은 '확인 못 함'."""
+    import subprocess
+    head = subprocess.run(["git", "log", "-1", "--format=%h"], cwd=postcheck.ROOT, capture_output=True, text=True).stdout.strip()
+    assert postcheck.current_commit().split()[0] == head
+    assert postcheck.current_commit(tmp_path) == "확인 못 함"
+    sent = []
+    postcheck.run_pending(sent.append, _plan(tmp_path, "  - id: a\n    cmd: check\n"), tmp_path / "d.json",
+                          runner=lambda a: (0, "ok"))
+    assert sent[0].startswith(f"서버 커밋: {head} ")

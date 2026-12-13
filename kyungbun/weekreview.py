@@ -42,17 +42,29 @@ def _snapshot_halts(day: date, snap_dir: Path | None) -> list[dict]:
     return []
 
 
-def halts(days: list[date], snap_dir: Path | None = None, load=None) -> list[dict]:
-    """[{date, text}] '12/11(금) 코스피 매도 사이드카 발동 (09:07)'."""
+def halts(days: list[date], snap_dir: Path | None = None, load=None, news_fill=None) -> list[dict]:
+    """[{date, text}] '12/11(금) 코스피 매도 사이드카 발동 (09:07)'.
+    news_fill(빠진 날짜들) → {날짜 iso: [..]}: 서버 기록(상태·스냅샷)이 없는 날만 기사 2곳 이상으로 보충 (12/14 [C]).
+    보충한 줄은 basis 에 '기사 N곳'이 남음 (검수 경고용)."""
     load = load or (lambda d: state.load(d).get("market_halts") or _snapshot_halts(d, snap_dir))
+    stored = {d: load(d) or [] for d in days}
+    filled = {}
+    missing = [d for d in days if not stored[d]]
+    if news_fill and missing:
+        try:
+            filled = news_fill(missing) or {}
+        except Exception:  # noqa: BLE001
+            filled = {}
     out = []
     for d in days:
         seen = set()
-        for h in load(d) or []:
+        from_news = not stored[d]
+        for h in stored[d] or filled.get(d.isoformat()) or []:
             t = h.get("text")
             if t and t not in seen:
                 seen.add(t)
-                out.append({"date": d.isoformat(), "text": f"{_label(d)} {t}"})
+                out.append({"date": d.isoformat(), "text": f"{_label(d)} {t}",
+                            **({"basis": h.get("basis") or "기사"} if from_news else {})})
     return out
 
 
@@ -89,7 +101,8 @@ def release_lines(settings, now: datetime, errors: list[str], days: list[date], 
     if not days:
         return [], []
     start = datetime.combine(days[0], time(0, 0), tzinfo=now.tzinfo)
-    rels, warns = (collect or releases.collect)(settings, now, errors, start=start, reactions_on=False)
+    rels, warns = (collect or releases.collect)(settings, now, errors, start=start, reactions_on=False,
+                                       extra_targets=releases.WEEKLY_EXTRA)          # 12/14 [C]: 실업수당 포함
     lines = []
     for r in rels:
         for i, ln in enumerate(r.get("lines") or []):
@@ -97,14 +110,25 @@ def release_lines(settings, now: datetime, errors: list[str], days: list[date], 
     return lines, warns
 
 
-def build(settings, now: datetime, errors: list[str], snap_dir: Path | None = None, collect=None) -> dict:
+def _halt_news(missing: list[date], now: datetime) -> dict:
+    from .sources import halts as halts_src
+    return halts_src.detect_days(missing, now)
+
+
+def build(settings, now: datetime, errors: list[str], snap_dir: Path | None = None, collect=None,
+          halt_news=None) -> dict:
     days = week_days(now.date(), getattr(settings, "extra_holidays", ()) or ())
     rel, warns = [], []
     try:
         rel, warns = release_lines(settings, now, errors, days, collect)
     except Exception as e:  # noqa: BLE001
         errors.append(f"지난주 발표 결과: {type(e).__name__}: {e}")
-    out = {"releases": rel, "halts": halts(days, snap_dir), "flows": flows(days, snap_dir),
+    if halt_news is None:
+        halt_news = lambda miss: _halt_news(miss, now)                     # noqa: E731
+    hs = halts(days, snap_dir, news_fill=halt_news)
+    warns = list(warns) + [f"지난주 돌아보기: {h['text']} 은 서버 기록이 없어 기사로 보충 ({h['basis']}) - 확인 필요"
+                           for h in hs if h.get("basis")]
+    out = {"releases": rel, "halts": hs, "flows": flows(days, snap_dir),
            "days": [d.isoformat() for d in days]}
     return {"week_review": out if (out["releases"] or out["halts"] or out["flows"]) else {},
             "week_review_warnings": warns}

@@ -322,13 +322,23 @@ def remark_of(text: str) -> tuple[str, str]:
 
 
 def check_remark_tone(text: str, snap: dict) -> list[str]:
-    """한마디 구조 검사 (12/13 P1-3): 감정 짐작·권유 어미·최근 발송 5개와 같은 끝맺음이면 실패."""
+    """한마디 구조 검사 (12/13 P1-3): 감정 짐작·권유 어미면 실패. 같은 끝맺음은 remark_ending_warnings(경고)."""
     from . import remarks
     rem = remarks.extract(text)
     if not rem:
         return []
-    recent = snap.get("recent_sent_remarks") if "recent_sent_remarks" in (snap or {}) else remarks.sent_recent(5)
-    return [f"한마디 톤: {p}" for p in remarks.tone_problems(rem, recent or [])]
+    return [f"한마디 톤: {p}" for p in remarks.tone_problems(rem, [])]
+
+
+def remark_ending_warnings(text: str, snap: dict | None) -> list[str]:
+    """검수 경고: 최근 발송 한마디 5개와 같은 끝맺음 (12/14 결정: 실패 → 경고, 1주일 관찰)."""
+    from . import remarks
+    rem = remarks.extract(text)
+    if not rem:
+        return []
+    snap = snap or {}
+    recent = snap.get("recent_sent_remarks") if "recent_sent_remarks" in snap else remarks.sent_recent(5)
+    return [f"한마디 톤: {p}" for p in remarks.same_ending(rem, recent or [])]
 
 
 def check_remark_events(text: str, snap: dict) -> list[str]:
@@ -733,6 +743,24 @@ def check_fact_sources(text: str) -> list[str]:
     return fails
 
 
+CAL_FAILED_TEXT = "일정을 불러오지 못했습니다"
+NO_EVENTS_TEXT = "확인된 주요 일정이 없습니다"
+
+
+def check_calendar_failed(text: str, snap: dict) -> list[str]:
+    """일정 수집 실패와 '일정 0건'을 구분 (12/14 요청): 실패면 '일정을 불러오지 못했습니다', 0건 문구 금지."""
+    failed = bool((snap or {}).get("next_week_events_failed") if (snap or {}).get("kind") == "weekly"
+                  else (snap or {}).get("calendar_failed"))
+    out = []
+    if failed and NO_EVENTS_TEXT in text:
+        out.append(f"일정 수집 실패인데 '{NO_EVENTS_TEXT}' → '{CAL_FAILED_TEXT}'")
+    if failed and CAL_FAILED_TEXT not in text:
+        out.append(f"일정 수집 실패 표시 없음 → '• {CAL_FAILED_TEXT}'")
+    if not failed and CAL_FAILED_TEXT in text:
+        out.append(f"일정 수집은 됐는데 '{CAL_FAILED_TEXT}' 문구가 있음")
+    return out
+
+
 KR_POINT = re.compile(r"🇰🇷|코스피|코스닥|국내|한국|외국인|기관|개인|옵션만기|원/달러")
 
 
@@ -815,6 +843,7 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     out += usnews.check_moves(text, snap)[1]
     out += snap.get("release_warnings") or []
     out += forecast_previous_warnings(text, snap)
+    out += remark_ending_warnings(text, snap)
     miss = (snap.get("theme_outcome") or {}).get("missing") or []
     if miss:
         out.append(f"테마의 결말: 마감 등락률을 못 구해 빠진 종목 - {', '.join(miss)}")
@@ -846,6 +875,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_repro_block(text, snap)
     fails += check_tonight_preview(text)
     fails += check_calendar_labels(text)
+    fails += check_calendar_failed(text, snap)
     fails += check_weekly_kr_point(text, snap)
     fails += check_week_review(text, snap)
     from . import releases, usnews

@@ -28,9 +28,10 @@ def _stage_log(text: str) -> None:
     import logging
     import os
     import sys
-    logging.getLogger(__name__).info(text)
     if os.environ.get("KYUNGBUN_STAGES") == "1":            # preview 가 켬: 단계 시작·끝을 바로 출력 (시간 초과 때도 남게)
-        print(text, file=sys.stderr, flush=True)
+        print(text, file=sys.stderr, flush=True)            # 12/14 [C]: 로그(INFO)와 같은 줄이 두 번 나오던 것 → 출력할 땐 로그 생략
+    else:
+        logging.getLogger(__name__).info(text)
 
 
 def stage(snap: dict, errors: list[str], name: str, fn, budget: float | None = None, default=None):
@@ -377,16 +378,23 @@ def _experts(settings: Settings, kind: str, errors, now: datetime, max_age_hours
     return rows
 
 
-def _calendar_items(settings: Settings, errors, start: date, end: date) -> tuple[list[dict], list[dict]]:
-    """(자동 수집 일정 원본 목록[priority 포함], 직접 등록한 일정[날짜별])."""
+def _calendar_items(settings: Settings, errors, start: date, end: date,
+                    status: dict | None = None) -> tuple[list[dict], list[dict]]:
+    """(자동 수집 일정 원본 목록[priority 포함], 직접 등록한 일정[날짜별]).
+    status 를 넘기면 수집 자체가 실패했을 때 status['failed']=True ('일정 없음'과 구분, 12/14 요청)."""
     cfg = settings.raw.get("calendar", {}) or {}
     manual = events.between(start, end)
     if not cfg.get("auto", True):
         return [], manual
     fomc_days = _try(errors, "fed calendar", fed.decision_days)
-    items, errs = econcal.collect(start, end, lambda d: is_trading_day(d, settings.extra_holidays),
-                                  float(cfg.get("earnings_min_market_cap_billion", 100)),
-                                  int(cfg.get("earnings_per_day", 6)), fomc_days=fomc_days)
+    try:
+        items, errs = econcal.collect(start, end, lambda d: is_trading_day(d, settings.extra_holidays),
+                                      float(cfg.get("earnings_min_market_cap_billion", 100)),
+                                      int(cfg.get("earnings_per_day", 6)), fomc_days=fomc_days)
+    except Exception as e:  # noqa: BLE001
+        items, errs = [], [f"{econcal.CALENDAR_FAILED}: {type(e).__name__}: {e}"]
+    if status is not None and any(e.startswith(econcal.CALENDAR_FAILED) for e in errs):
+        status["failed"] = True
     errors += errs
     from . import releases
     from .sources import ffcal
@@ -416,10 +424,10 @@ def calendar_warnings(items: list[dict]) -> list[str]:
 
 
 def _calendar(settings: Settings, errors, start: date, end: date, now: datetime | None = None,
-              warnings: list | None = None) -> list[dict]:
+              warnings: list | None = None, status: dict | None = None) -> list[dict]:
     """직접 등록한 일정 + 자동 수집 일정(경제지표·미국 대형주 실적·국내 옵션만기)을 날짜별로.
     warnings 를 넘기면 실제로 싣는 일정의 검수 경고를 채움."""
-    items, manual = _calendar_items(settings, errors, start, end)
+    items, manual = _calendar_items(settings, errors, start, end, status)
     items = drop_released(items, now)
     cfg = settings.raw.get("calendar", {}) or {}
     picked = econcal.top(items, int(cfg.get("max_items", 14)))
@@ -493,12 +501,16 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool, ne
     D-N 표시는 '다가오는 주요 일정'에만 (내일 일정에는 붙이지 않음)."""
     if week_start:
         warns: list[str] = []
-        week = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()), now=now, warnings=warns)
+        st: dict = {}
+        week = _calendar(settings, errors, today, today + timedelta(days=6 - today.weekday()), now=now, warnings=warns,
+                         status=st)
         todays = [d for d in week if d["date"] == today.isoformat()]
         return {"this_week_events": week, "today_events": todays[0]["items"] if todays else [],
-                "tomorrow_events": [], "upcoming_key": [], "calendar_warnings": warns}
+                "tomorrow_events": [], "upcoming_key": [], "calendar_warnings": warns,
+                "calendar_failed": bool(st.get("failed"))}
     tomorrow = next_day or today + timedelta(days=1)     # 마감시황은 다음 거래일 (금요일 → 월요일)
-    items, manual = _calendar_items(settings, errors, today, max(tomorrow, today + timedelta(days=UPCOMING_DAYS)))
+    st: dict = {}
+    items, manual = _calendar_items(settings, errors, today, max(tomorrow, today + timedelta(days=UPCOMING_DAYS)), st)
     items = drop_released(items, now)
     cfg = settings.raw.get("calendar", {}) or {}
 
@@ -521,7 +533,8 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool, ne
             # 수집 원본(예상·이전 칸 그대로)과 예상=이전 경고 → 파싱·출처 문제를 나중에 스냅샷으로 대조
             "calendar_rows": [{"text": i["text"], "rows": i.get("rows", [])} for i in near + far[:UPCOMING_MAX]
                               if i.get("rows")],
-            "calendar_warnings": calendar_warnings(near + far[:UPCOMING_MAX])}
+            "calendar_warnings": calendar_warnings(near + far[:UPCOMING_MAX]),
+            "calendar_failed": bool(st.get("failed"))}
 
 
 def _us_last_session(errors) -> dict:
@@ -619,17 +632,17 @@ def _split_weekly(snap: dict, rows: list[dict], now: datetime) -> None:
     closes = [r for r in rows if r not in lives]
     for r in lives:
         if "실시간" not in str(r.get("basis", "")) and r.get("date"):     # 실시간 실패 → 마지막 시세 날짜 표시
-            r["name"] = f"{r['name']}({_day_label(date.fromisoformat(r['date']))} 기준)"
+            r["name"] = f"{r['name']} · {_day_label(date.fromisoformat(r['date']))} 기준"   # 12/14 [C]: 괄호 겹침 방지
     snap["last_week"], snap["last_week_live"] = closes, lives
     dates = sorted({r["date"] for r in closes if r.get("date")})
     if len(dates) == 1:
         snap["basis"]["last_week"] = f"{_day_label(date.fromisoformat(dates[0]))} 종가, 1주 전 대비"
     elif dates:      # 휴장 등으로 시장마다 마지막 종가 날짜가 다르면 줄마다 날짜를 붙임
         for r in closes:
-            r["name"] = f"{r['name']}({_day_label(date.fromisoformat(r['date']))})" if r.get("date") else r["name"]
-        snap["basis"]["last_week"] = "시장별 마지막 종가(괄호 날짜), 1주 전 대비"
+            r["name"] = f"{r['name']} · {_day_label(date.fromisoformat(r['date']))}" if r.get("date") else r["name"]
+        snap["basis"]["last_week"] = "시장별 마지막 종가(이름 뒤 날짜), 1주 전 대비"
     if lives:
-        # 12/13 요청: 설명문 축약. 시세 날짜가 다른 항목만 이름 뒤에 '(12/12(토) 기준)'이 붙음 (위)
+        # 12/13 요청: 설명문 축약. 시세 날짜가 다른 항목만 이름 뒤에 ' · 12/12(토) 기준'이 붙음 (위)
         snap["basis"]["last_week_live"] = "1주 전 대비"
 
 
@@ -797,7 +810,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         nxt = next_trading_day(now.date(), settings.extra_holidays)
         ev = morning_events(settings, errors, now.date(), week_start=False, next_day=nxt, now=now)
         snap.update({k: ev.get(k) for k in ("tomorrow_events", "tomorrow_label", "upcoming_key",
-                                            "calendar_rows", "calendar_warnings", "tonight_us")})
+                                            "calendar_rows", "calendar_warnings", "tonight_us", "calendar_failed")})
         snap["tomorrow_events"], snap["upcoming_key"] = drop_tonight_dups(
             snap.get("tomorrow_events") or [], snap.get("upcoming_key") or [], snap.get("tonight_us") or [])
         snap["basis"]["tonight"] = f"{now:%H:%M} 기준"
@@ -820,12 +833,14 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
 
         def _next_week(errs):
             warns: list[str] = []
-            return _calendar(settings, errs, start, end, warnings=warns), warns
-        snap["next_week_events"], snap["calendar_warnings"] = stage(
-            snap, errors, "다음 주 일정", _next_week, B["다음 주 일정"], ([], [])) or ([], [])
+            st: dict = {}
+            return _calendar(settings, errs, start, end, warnings=warns, status=st), warns, bool(st.get("failed"))
+        res = stage(snap, errors, "다음 주 일정", _next_week, B["다음 주 일정"], None)
+        snap["next_week_events"], snap["calendar_warnings"], failed = res if res else ([], [], True)
         snap["calendar_warnings"] = list(snap["calendar_warnings"])
-        if not snap["next_week_events"] and any(e.startswith("다음 주 일정:") for e in errors):
-            snap["calendar_warnings"].append("다음 주 일정 수집이 시간 예산을 넘거나 실패 → 일정 비어 있음 (직접 확인)")
+        snap["next_week_events_failed"] = failed       # 예산 초과·실패: 본문 '일정을 불러오지 못했습니다' (0건과 구분)
+        if failed:
+            snap["calendar_warnings"].append("다음 주 일정 수집이 시간 예산을 넘거나 실패 → 본문 '일정을 불러오지 못했습니다'")
 
         def _news(errs):
             items, e = news.collect(nq, max_news, max_age_hours=72)

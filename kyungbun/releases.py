@@ -28,6 +28,10 @@ TARGETS = {
     "중국 소비자물가지수": "중국 CPI",
     "중국 무역수지": "중국 무역수지",
 }
+# 주간 '지난주 돌아보기'에만 더하는 지표 (12/14 [C]: 실업수당 누락). 아침·장중 발표 결과는 자동 속보가 다룸.
+CLAIMS = "미국 신규 실업수당 청구건수"
+WEEKLY_EXTRA = {CLAIMS: CLAIMS}
+NAMES = {**TARGETS, **WEEKLY_EXTRA}
 FOMC = "미국 FOMC 금리 결정"
 FF_CUR = {"🇺🇸": "USD", "🇨🇳": "CNY", "🇰🇷": "KRW"}
 FF_BASE = {"미국 CPI": r"^CPI ", "미국 근원 CPI": r"^Core CPI ", "한국 GDP": r"GDP", "중국 CPI": r"^CPI ",
@@ -119,6 +123,9 @@ def title(disp: str, kst: datetime) -> str:
             return f"한국 {((m - 2) % 12) // 3 + 1}분기 GDP 속보"
         if m in (3, 6, 9, 12):                                         # 분기 끝 석 달째: 직전 분기 잠정
             return f"한국 {((m - 4) % 12) // 3 + 1}분기 GDP 잠정"
+    if disp == CLAIMS:                    # 목요일 발표 = 직전 토요일로 끝나는 주 (자동 속보와 같은 꼴 '(12월 5일 주간)')
+        w = kst.astimezone(econcal.ET).date() - timedelta(days=(kst.astimezone(econcal.ET).weekday() - 5) % 7)
+        return f"{disp}({w.month}월 {w.day}일 주간)"
     return disp
 
 
@@ -199,7 +206,7 @@ def _fomc_line(r: dict) -> str:
 def lines_for(item: dict, ff_rows: list[dict], kst: datetime | None = None) -> tuple[list[str], bool, list[str]]:
     """(줄, 발표치가 빠졌나, 서프라이즈들). 같은 지표 두 줄은 한 줄로:
     '중국 11월 CPI: 전년비 0.6%(예상 0.6%) · 전월비 -0.2%(예상 -0.2%) → 예상 부합'."""
-    disp = TARGETS[item["name"]]
+    disp = NAMES[item["name"]]
     rows = item.get("rows") or []
     if not rows or not any(r.get("actual") for r in rows):
         return [], True, []
@@ -526,11 +533,12 @@ def wants_reaction(name: str, sups: list[str]) -> bool:
 
 def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None, bars_of=None,
             texts_of=None, state=None, daily_of=None, surprise_of=None, start: datetime | None = None,
-            reactions_on: bool = True) -> tuple[list[dict], list[str]]:
+            reactions_on: bool = True, extra_targets: dict | None = None) -> tuple[list[dict], list[str]]:
     """(이번 브리핑에 넣을 발표 결과 [{name, title, time, lines, reaction, ...}], 검수 메시지용 경고)
     발표치를 못 구한 지표는 채널 본문에서 빼고 경고로만.
     start: 기간 시작(기본은 직전 브리핑 수집 시각). reactions_on=False: 시장 반응·점도표 기사 없이 결과 줄만 (주간 브리핑 돌아보기)."""
     start = start or window_start(now, settings)
+    targets = {**TARGETS, **(extra_targets or {})}
     tol = ((getattr(settings, "raw", {}) or {}).get("release_flash") or {}).get("surprise_tolerance") or {}
     TOLERANCE.update({k: float(v) for k, v in tol.items()})          # 아침 브리핑도 같은 허용 범위
     base_get = get or (lambda u, d: econcal._get(u, d))
@@ -558,7 +566,7 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
         try:
             qd = econcal.econ_query_day(d)
             for it in econcal.parse_econ(get(econcal.ECON_URL, qd), qd):
-                if it["name"] in TARGETS and it.get("kst") and start < it["kst"] <= now:
+                if it["name"] in targets and it.get("kst") and start < it["kst"] <= now:
                     items.setdefault((it["name"], it["kst"]), it)
         except Exception as e:  # noqa: BLE001
             errors.append(f"발표 결과 일정 {d}: {type(e).__name__}: {e}")
@@ -579,7 +587,7 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
         ff_rows = []
     out, warns, reactions = [], [], {}
     for it in sorted(items.values(), key=lambda i: i["kst"]):
-        disp, k = TARGETS[it["name"]], it["kst"]
+        disp, k = targets[it["name"]], it["kst"]
         when = f"{k.month}/{k.day} {k:%H:%M}"
         note = fill_from_news(it, disp, k, texts_of)
         if note:

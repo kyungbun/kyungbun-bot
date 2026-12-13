@@ -881,7 +881,7 @@ class BriefingBot:
             return
         await update.message.reply_text(f"🐱 kyungbun {' '.join(parsed)} 실행 중이다옹… (최대 3분, 읽기 전용)")
         code, out = await asyncio.to_thread(postcheck.run, parsed)
-        for msg in postcheck.report("/run", "", parsed, code, out):
+        for msg in postcheck.report("/run", "", parsed, code, out, postcheck.current_commit()):
             await update.message.reply_text(msg)
 
     async def cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE):

@@ -43,7 +43,11 @@ POOL = {
 # 문구 하나를 금지하면 비슷한 말로 바뀌어 나감(12/10 '보셔도 괜찮겠습니다' 금지 뒤 '살펴보셔도/확인하셔도 괜찮겠습니다').
 # 그래서 특정 문구 대신 문장 구조를 검사: ① 독자 감정 짐작 ② 행동 권유로 끝맺음 ③ 최근 발송 5개와 같은 끝맺음 패턴.
 EMOTION_GUESS = re.compile(
-    r"(?:시|셨|으셨|실|으실|셨을|으셨을)(?:을|ㄹ)?\s?(?:수\s?(?:도\s?)?있(?:습니다|겠습니다|을\s?것)|것\s?같습니다|듯합니다|듯싶습니다|지도\s?모르)"
+    # 12/14 보완 [실제: 12/11 early '화면 보기가 쉽지 않으시겠지만 … 마음이 덜 흔들립니다' 가 통과]:
+    # '~(으)시겠지만/~으시겠' = 독자 상태 짐작, '마음이 덜/더 + 동사' = 독자 마음 서술
+    r"(?:으)?(?:시|셨)겠(?:지만|지요|죠|네요|군요|구나)|않으시겠|으시겠(?:습니다|어요)"
+    r"|마음이\s?(?:덜|더|한결|조금|좀)\s?[가-힣]+"
+    r"|(?:시|셨|으셨|실|으실|셨을|으셨을)(?:을|ㄹ)?\s?(?:수\s?(?:도\s?)?있(?:습니다|겠습니다|을\s?것)|것\s?같습니다|듯합니다|듯싶습니다|지도\s?모르)"
     r"|(?:마음|기분|심정|속이|속도|불안|걱정|허탈|아쉬움|아쉬우|답답|조급|서운|씁쓸)[^.!?]{0,25}?"
     r"(?:것\s?같|수\s?(?:도\s?)?있|겠지|으셨|셨을|셨겠|으실|실\s?(?:것|수)|듯)")
 ADVICE = re.compile(
@@ -84,11 +88,15 @@ def tone_problems(remark: str, recent_sent: list[str] | None = None) -> list[str
         if m:
             out.append(f"권유 어미: '{m.group(0).strip()}' (행동 권유로 끝내지 않음)")
             break
+    out += same_ending(remark, recent_sent)
+    return out
+
+
+def same_ending(remark: str, recent_sent: list[str] | None = None) -> list[str]:
+    """최근 발송 5개와 같은 끝맺음 (12/14 결정: 검증 실패 아닌 검수 경고, 1주 관찰)."""
     pat = ending_pattern(remark)
     same = [r for r in (recent_sent or [])[-5:] if r != remark and pat and ending_pattern(r) == pat]
-    if same:
-        out.append(f"최근 발송 한마디와 같은 끝맺음 '{pat}' ({len(same)}개)")
-    return out
+    return [f"최근 발송 한마디와 같은 끝맺음 '{pat}' ({len(same)}개)"] if same else []
 
 
 def sent_recent(n: int = 5, drafts_file: Path | None = None) -> list[str]:
@@ -158,7 +166,7 @@ def sent_between(start, end, drafts_file: Path | None = None) -> list[dict]:
 
 def check_report(rows: list[dict]) -> str:
     """remarks --check: 실제 발송본 한마디마다 구조 검사 결과 (최근 발송 5개 비교는 그 시점 앞의 발송본으로). AI 없음."""
-    out, caught, kinds = [], 0, {"감정 짐작": 0, "권유 어미": 0, "같은 끝맺음": 0}
+    out, caught, warned, kinds = [], 0, 0, {"감정 짐작": 0, "권유 어미": 0, "같은 끝맺음": 0}
     pats: dict[str, int] = {}
     for i, r in enumerate(rows):
         probs = tone_problems(r["remark"], [x["remark"] for x in rows[max(0, i - 5):i]])
@@ -166,11 +174,13 @@ def check_report(rows: list[dict]) -> str:
         pats[pat] = pats.get(pat, 0) + 1
         for k in kinds:
             kinds[k] += any(p.startswith(k) or k in p for p in probs)
-        caught += bool(probs)
-        out.append(f"{'❌' if probs else '✅'} {r['date']} {r['kind']}: {r['remark']}"
+        fail = [p for p in probs if "같은 끝맺음" not in p]      # 12/14 결정: 같은 끝맺음은 검수 경고(⚠️)
+        caught += bool(fail)
+        warned += bool(probs) and not fail
+        out.append(f"{'❌' if fail else '⚠️' if probs else '✅'} {r['date']} {r['kind']}: {r['remark']}"
                    + "".join(f"\n    - {p}" for p in probs))
     top = sorted(pats.items(), key=lambda x: -x[1])[:5]
-    head = (f"[구조 검사] {len(rows)}개 중 {caught}개 걸림 · "
+    head = (f"[구조 검사] {len(rows)}개 중 {caught}개 걸림(검증 실패) · 경고만 {warned}개 · "
             + " · ".join(f"{k} {v}" for k, v in kinds.items())
             + "\n[끝맺음 패턴 상위] " + " · ".join(f"'{p}' {n}" for p, n in top))
     return head + "\n" + "\n".join(out)

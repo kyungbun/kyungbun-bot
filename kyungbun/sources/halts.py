@@ -45,30 +45,60 @@ def detect(now: datetime, search=None) -> list[dict]:
         from . import news
         search = news.search
     start = now.replace(hour=OPEN[0], minute=OPEN[1], second=0, microsecond=0)
-    seen: dict[tuple, dict] = {}
+    rows = []
     for q in QUERIES:
         try:
-            rows = search(q, max(1.0, (now - start).total_seconds() / 3600 + 0.5))
+            rows += search(q, max(1.0, (now - start).total_seconds() / 3600 + 0.5))
         except Exception:  # noqa: BLE001
             continue
-        for r in rows:
-            t, ts = r.get("title", ""), r.get("published_ts") or 0
-            if not ts or ts < start.timestamp() or ts > now.timestamp() + 60 or NOT_NOW.search(t) \
-                    or ("발동" not in t and not _markets(t)):
-                continue
-            kind = _kind(t)
-            if not kind:
-                continue
-            for mk in _markets(t) or ["코스피"]:
-                ev = seen.setdefault((mk, kind), {"market": mk, "kind": kind, "sources": set(), "first_ts": ts, "times": []})
-                ev["sources"].add(r.get("source") or t[:12])
-                ev["first_ts"] = min(ev["first_ts"], ts)
-                m = TIME_HM.search(t)
-                if m and 9 <= int(m.group(1)) <= 15:
-                    ev["times"].append(f"{int(m.group(1)):02d}:{int(m.group(2)):02d}")
-                m = AFTER_OPEN.search(t)
-                if m:
-                    ev["times"].append(f"{(start + timedelta(minutes=int(m.group(1)))):%H:%M}")
+    return _events(rows, start, now)
+
+
+def detect_days(days: list, now: datetime, search=None) -> dict:
+    """지난 날짜들의 시장 조치 {날짜 iso: [..]} - 서버 기록이 없는 날 보충용 (12/14 [C] 사이드카 기사 보충).
+    검색은 검색어마다 한 번(최근 7일), 날짜마다 그날 09:00~24:00 KST 에 나온 기사 중 같은 시장·같은 조치를
+    서로 다른 언론사 2곳 이상이 쓴 것만."""
+    if not days:
+        return {}
+    if search is None:
+        from . import news
+        search = lambda q, h: news.search(q, h, when="7d", cache_ttl=news.CACHE_TTL)    # noqa: E731
+    first = datetime(days[0].year, days[0].month, days[0].day, OPEN[0], OPEN[1], tzinfo=now.tzinfo)
+    rows = []
+    for q in QUERIES:
+        try:
+            rows += search(q, max(1.0, (now - first).total_seconds() / 3600 + 0.5))
+        except Exception:  # noqa: BLE001
+            continue
+    out = {}
+    for d in days:
+        st = datetime(d.year, d.month, d.day, OPEN[0], OPEN[1], tzinfo=now.tzinfo)
+        evs = _events(rows, st, min(now, st.replace(hour=23, minute=59, second=59)))
+        if evs:
+            out[d.isoformat()] = evs
+    return out
+
+
+def _events(rows: list[dict], start: datetime, end: datetime) -> list[dict]:
+    seen: dict[tuple, dict] = {}
+    for r in rows:
+        t, ts = r.get("title", ""), r.get("published_ts") or 0
+        if not ts or ts < start.timestamp() or ts > end.timestamp() + 60 or NOT_NOW.search(t) \
+                or ("발동" not in t and not _markets(t)):
+            continue
+        kind = _kind(t)
+        if not kind:
+            continue
+        for mk in _markets(t) or ["코스피"]:
+            ev = seen.setdefault((mk, kind), {"market": mk, "kind": kind, "sources": set(), "first_ts": ts, "times": []})
+            ev["sources"].add(r.get("source") or t[:12])
+            ev["first_ts"] = min(ev["first_ts"], ts)
+            m = TIME_HM.search(t)
+            if m and 9 <= int(m.group(1)) <= 15:
+                ev["times"].append(f"{int(m.group(1)):02d}:{int(m.group(2)):02d}")
+            m = AFTER_OPEN.search(t)
+            if m:
+                ev["times"].append(f"{(start + timedelta(minutes=int(m.group(1)))):%H:%M}")
     # '사이드카'(방향 모름)는 같은 시장의 매수·매도 사이드카가 있으면 합침
     for (mk, kind), ev in list(seen.items()):
         if kind == "사이드카":
@@ -85,7 +115,7 @@ def detect(now: datetime, search=None) -> list[dict]:
             when = max(set(ev["times"]), key=ev["times"].count)
             basis = f"기사 {len(ev['sources'])}곳, 시각은 기사 본문 표기"
         else:
-            when = f"{datetime.fromtimestamp(ev['first_ts'], now.tzinfo):%H:%M}"
+            when = f"{datetime.fromtimestamp(ev['first_ts'], start.tzinfo):%H:%M}"
             basis = f"기사 {len(ev['sources'])}곳, 시각은 첫 보도 시각(발동 시각 아님)"
         out.append({"market": ev["market"], "kind": ev["kind"], "time": when, "basis": basis,
                     "sources": sorted(ev["sources"])[:5],

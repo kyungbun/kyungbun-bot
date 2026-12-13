@@ -100,6 +100,7 @@ def _get_once(url: str, day: date) -> list[dict]:
     return ((r.json() or {}).get("data") or {}).get("rows") or []
 
 
+CALENDAR_FAILED = "경제지표 일정: 모든 날짜 수집 실패 (나스닥·보조 캘린더 모두)"   # 본문 '일정을 불러오지 못했습니다' 표시용
 NASDAQ_READ = 15            # [실제: 12/13 23:2x curl] 나스닥 캘린더 응답 8~10초 → 읽기 10초로는 끊김
 FETCH_WORKERS = 6           # 날짜별 요청을 동시에 (순서대로면 16건 x 9초 = 2분 넘음)
 
@@ -365,6 +366,8 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
     days = [x for x in days if x.weekday() < 5]
     got = fetch_many([(ECON_URL, econ_query_day(x)) for x in days] + [(EARN_URL, x) for x in days])
 
+    failed_days = 0
+
     def _rows(url, day):
         v = got.get((url, day))
         if isinstance(v, Exception):
@@ -389,12 +392,16 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
             except Exception as e:  # noqa: BLE001
                 # 나스닥이 실패한 날은 보조 캘린더(ForexFactory)로 채움
                 if ff_rows is None:
-                    ff_rows = ffcal.fetch()
+                    try:
+                        ff_rows = ffcal.fetch()
+                    except Exception:  # noqa: BLE001
+                        ff_rows = []
                 backup = ffcal.to_nasdaq_rows(ff_rows, d)
                 if backup:
                     econ += parse_econ(backup, econ_query_day(d))
                     errors.append(f"econ calendar {d}: 나스닥 {type(e).__name__} → 보조 캘린더(ForexFactory)로 대체")
                 else:
+                    failed_days += 1
                     errors.append(f"econ calendar {d}: {type(e).__name__}: {e} (보조 캘린더에도 없음)")
             try:
                 earn = parse_earnings(_rows(EARN_URL, d), d, min_cap_billion, earnings_per_day)
@@ -403,6 +410,8 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
             except Exception as e:  # noqa: BLE001
                 errors.append(f"earnings calendar {d}: {type(e).__name__}: {e}")
         d += timedelta(days=1)
+    if days and failed_days == len(days):
+        errors.insert(0, CALENDAR_FAILED)
     if fomc_days is not None:
         econ = check_fomc(econ, fomc_days, et_start, end)
     items += econ

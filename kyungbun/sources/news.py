@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import calendar
+import re
 import time
 from urllib.parse import quote_plus
 
@@ -11,7 +12,25 @@ import requests
 from .. import freshness
 from . import req_timeout, sleep as budget_sleep, UA
 
-URL = "https://news.google.com/rss/search?q={q}+when:1d&hl=ko&gl=KR&ceid=KR:ko"
+URL = "https://news.google.com/rss/search?q={q}+when:{w}&hl=ko&gl=KR&ceid=KR:ko"
+
+# 12/14 [C] 무관 기사 제외 [실제: 12/13 23:25 주간 미리보기에 'VN 지수 … 전망 (Vietnam.vn)' 이 들어감]:
+# 다른 나라 증시만 다룬 기사(한국·미국 시장 낱말 없음)와 그 나라 매체(.vn 등)는 뺌
+FOREIGN_MARKET = re.compile(r"VN\s?-?\s?(?:지수|Index)|베트남|호치민|하노이|Sensex|센섹스|니프티|인도\s?증시|"
+                            r"자카르타|인도네시아\s?증시|필리핀\s?증시|태국\s?증시|말레이시아\s?증시", re.I)
+HOME_MARKET = re.compile(r"코스피|코스닥|국내\s?증시|한국\s?증시|국장|뉴욕\s?증시|미국\s?증시|미국장|S&P|나스닥|다우|"
+                         r"외국인|원/달러|원·달러|FOMC|연준")
+FOREIGN_SOURCE = re.compile(r"\.(?:vn|in|id|ph|th|my)$", re.I)
+
+
+def unrelated(item: dict) -> str:
+    """한국·미국 시장과 관계없는 기사면 사유, 아니면 ''."""
+    title, src = item.get("title", ""), item.get("source", "")
+    if FOREIGN_SOURCE.search(src.strip()):
+        return f"해외 매체({src})"
+    if FOREIGN_MARKET.search(title) and not HOME_MARKET.search(title):
+        return "다른 나라 증시 기사"
+    return ""
 
 
 def parse_feed(content: bytes, max_age_hours: float = 18) -> list[dict]:
@@ -33,19 +52,46 @@ def parse_feed(content: bytes, max_age_hours: float = 18) -> list[dict]:
     return rows
 
 
-def search(query: str, max_age_hours: float = 18) -> list[dict]:
-    r = requests.get(URL.format(q=quote_plus(query)), headers=UA, timeout=req_timeout())
-    r.raise_for_status()
-    return parse_feed(r.content, max_age_hours)
+RETRY_429 = (2.0, 4.0)       # 12/14 [C]: 구글 뉴스 429 [실제: 12/13 23:25 미리보기 오류] → 예산 안에서 두 번 더 시도
+RETRY_AFTER_MAX = 8.0
+CACHE_TTL = 300              # 브리핑 수집(collect)만 씀: 같은 검색어를 5분 안에 다시 받지 않음 (자동 속보는 캐시 안 씀)
+_cache: dict[str, tuple[float, bytes]] = {}
+
+
+def _fetch(url: str, get=None) -> bytes:
+    get = get or requests.get
+    waits = list(RETRY_429)
+    while True:
+        r = get(url, headers=UA, timeout=req_timeout())
+        if r.status_code != 429 or not waits:
+            r.raise_for_status()
+            return r.content
+        try:
+            w = min(float(r.headers.get("Retry-After", "")), RETRY_AFTER_MAX)
+        except (TypeError, ValueError):
+            w = waits[0]
+        waits.pop(0)
+        budget_sleep(max(w, 0.5))          # 예산이 모자라면 BudgetExceeded (기다리지 않음)
+
+
+def search(query: str, max_age_hours: float = 18, cache_ttl: float = 0, get=None, when: str = "1d") -> list[dict]:
+    url = URL.format(q=quote_plus(query), w=when)
+    hit = _cache.get(url) if cache_ttl else None
+    if hit and time.time() - hit[0] < cache_ttl:
+        return parse_feed(hit[1], max_age_hours)
+    content = _fetch(url, get)
+    if cache_ttl:
+        _cache[url] = (time.time(), content)
+    return parse_feed(content, max_age_hours)
 
 
 def collect(queries: list[str], max_items: int, max_age_hours: float = 18) -> tuple[list[dict], list[str]]:
     seen, rows, errors = set(), [], []
     for q in queries:
         try:
-            for item in search(q, max_age_hours):
+            for item in search(q, max_age_hours, cache_ttl=CACHE_TTL):
                 key = item["title"][:40]
-                if key in seen:
+                if key in seen or unrelated(item):
                     continue
                 seen.add(key)
                 rows.append({**item, "query": q, "collected_ts": time.time()})

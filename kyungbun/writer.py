@@ -51,7 +51,7 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
 16. DATA flow_turns 가 있으면(연속 순매수·순매도 기록이 있던 주체가 오늘 방향을 바꿈) 첫 인사 문장의 중심을 그 전환으로 쓴다. 연속 일수(days, 고유어 '나흘'처럼 써도 됨)와 오늘 금액(amount)은 DATA 값 그대로. 예: '나흘 연속 팔던 외국인이 장중 순매수로 돌아섰습니다'. 장중 값이면 '장중'을 밝힌다.
 17. '보셔도 괜찮겠습니다'는 쓰지 않는다 (반복 표현, 금지 목록).
 18. 수급 연속 기록은 하루 확정치(마감 수급)로만 쓴다: DATA flow_streaks(외국인·기관·개인)·other_streak(기타법인)이 있으면 그 text 형식 그대로('코스피 외국인 4거래일 연속 순매도, 누적 -2조 9,758억 (날짜별 값)'), 순매수·순매도 모두 같은 형식. 장중에 잠깐 방향이 바뀐 것은 기록이 깨진 것이 아니다. 마감시황(체크포인트 포함)에서 '순매도로 돌아선', '순매수로 전환' 같은 전환 표현은 DATA flow_turns 에 그 주체가 있을 때만 쓰고, 장중 흐름과 하루 기록을 한 문장에 섞지 않는다.
-19. 쓸 내용이 없는 섹션은 제목째 생략한다. '등록된 일정 없음', '예정된 일정 없음' 같은 빈 섹션 문구를 쓰지 않는다.
+19. 쓸 내용이 없는 섹션은 제목째 생략한다. '등록된 일정 없음', '예정된 일정 없음' 같은 빈 섹션 문구를 쓰지 않는다. 단 DATA calendar_failed(주간은 next_week_events_failed)가 true 면 일정을 못 불러온 것이므로, 일정 섹션 자리에 '📅 일정' 제목과 '• 일정을 불러오지 못했습니다' 한 줄을 쓰고 일정이 없다고 쓰지 않는다.
 20. 한마디(마스코트 멘트)에는 본문이나 DATA 에 있는 사건만 쓴다. 사이드카·서킷브레이커·상한가·하한가 같은 사건 용어는 본문(또는 DATA)에 그 사건이 있을 때만.
 21. DATA market_halts 가 있으면(사이드카·서킷브레이커 발동, 기사 2곳 이상 확인) 국내 지수 블록 안에 각 항목의 text 를 그대로 한 줄로 쓴다 ('• 코스피 매도 사이드카 발동 (09:07)'). 없으면 쓰지 않는다.
 22. 장중(10:00·12:30) DATA flow_runs 가 있으면 장중 수급 줄 바로 다음에 그 text 를 그대로 쓴다 ('코스피 외국인 5거래일 연속 순매도 흐름 (오늘 장중 -2,345억 잠정, 확정은 마감 기준)'). 장중에는 '연속 순매도 기록' 같은 확정 표현 대신 '흐름'으로만 쓴다."""
@@ -218,7 +218,7 @@ FORMATS = {
 • next_week_events 를 요일별로 정리한다. 시각은 모두 한국 시간이다: '12/15(화) 22:30 🇺🇸 미국 PPI (전년비 이전 6.5%, 전월비 예상 -0.2%·이전 0.3%)'
 • 각 일정의 괄호(예상·이전, 전년비·전월비·예금금리 같은 기준, '구분 확인 필요')는 DATA 문구 그대로 옮긴다. 기준을 빼고 숫자만 합치지 않는다
 • 실적 발표는 '브로드컴(AVGO) 실적 (12/12 새벽)'처럼. 이미 중요도 순으로 골라 둔 목록이라 하나도 빼거나 더하지 않는다
-• next_week_events 가 비었으면 '확인된 주요 일정이 없습니다'라고 쓰고, 기사에서 일정을 지어내지 않는다
+• DATA next_week_events_failed 가 true 면 '• 일정을 불러오지 못했습니다' 한 줄만 쓴다. 실패가 아니고 next_week_events 가 비었을 때만 '확인된 주요 일정이 없습니다'. 어느 경우도 기사에서 일정을 지어내지 않는다
 
 📰 읽어볼 기사 (3개 이내, 제목 그대로 + 언론사)
 
@@ -289,7 +289,7 @@ def normalize_arrows(text: str) -> str:
     for line in text.split("\n"):
         st = line.strip()
         if st and not st.startswith(("•", "-", "·")):
-            inside = "발표 결과" in st
+            inside = "발표 결과" in st or "지난주 돌아보기" in st     # 12/14: 돌아보기의 발표 결과 줄도 같음
         elif inside and st.startswith("•") and "시장 반응" not in st:
             kept.append(re.sub(r"[🔽🔺]\s*", "", line))
             line = f"\x00{len(kept) - 1}\x00"
@@ -672,7 +672,9 @@ class TemplateWriter:
                 for day in snap["this_week_events"]:
                     _, mm, dd = day["date"].split("-")
                     lines += [f"• {int(mm)}/{int(dd)}({day['weekday']}) {item}" for item in day["items"]]
-        else:
+        if snap.get("calendar_failed"):
+            lines += ["\n📅 일정", "• 일정을 불러오지 못했습니다"]         # 0건과 구분 (12/14 요청)
+        if not snap.get("week_start"):
             if snap.get("today_events"):
                 lines.append("\n📅 오늘 일정")
                 lines += [f"• {e}" for e in snap["today_events"]]
@@ -733,12 +735,14 @@ class TemplateWriter:
             lines += [f"• {h['text']}" for h in wr.get("halts") or []]
             lines += [f"• {f['text']}" for f in wr.get("flows") or []]
         lines.append("\n📅 다음 주 주요 일정")
+        if snap.get("next_week_events_failed"):
+            lines.append("• 일정을 불러오지 못했습니다")
         if snap.get("next_week_events"):
             for day in snap["next_week_events"]:
                 _, mm, dd = day["date"].split("-")
                 lines += [f"• {int(mm)}/{int(dd)}({day['weekday']}) {item}" for item in day["items"]]
-        else:
-            lines.append("• 확인된 주요 일정이 없습니다")
+        elif not snap.get("next_week_events_failed"):
+            lines.append("• 확인된 주요 일정이 없습니다")              # 실제로 0건일 때만
         if snap.get("news"):
             lines.append("\n📰 읽어볼 기사")
             lines += [f"• {n['title']} ({n['source']})" for n in snap["news"][:3]]

@@ -58,5 +58,5 @@ def test_remarks_check_report(tmp_path):
             for i, t in enumerate(REAL_FRAGMENTS[1:] + ["외국인 매도 규모는 매일 줄었습니다."])}   # [실제 구절] + [임의] 1개
     f.write_text(json.dumps(rows), encoding="utf-8")
     rep = remarks.check_report(remarks.sent_between(date(2026, 12, 7), date(2026, 12, 13), f))
-    assert rep.startswith("[구조 검사] 5개 중 4개 걸림 · 감정 짐작 0 · 권유 어미 4 · 같은 끝맺음 2")
+    assert rep.startswith("[구조 검사] 5개 중 4개 걸림(검증 실패) · 경고만 0개 · 감정 짐작 0 · 권유 어미 4 · 같은 끝맺음 2")
     assert postcheck.parse("remarks 2026-12-07 2026-12-13 --check")[0][-1] == "--check"

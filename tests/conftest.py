@@ -106,3 +106,10 @@ def _no_surprise_network(monkeypatch):
 def _no_halts_network(monkeypatch):
     from kyungbun.sources import halts
     monkeypatch.setattr(halts, "detect", lambda now, search=None: [])
+
+
+@pytest.fixture(autouse=True)
+def _no_halt_news_network(monkeypatch):
+    """주간 돌아보기의 사이드카 기사 보충(구글 뉴스)이 테스트 중 인터넷에 나가지 않게."""
+    from kyungbun import weekreview
+    monkeypatch.setattr(weekreview, "_halt_news", lambda missing, now: {})

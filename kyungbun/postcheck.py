@@ -123,8 +123,20 @@ def chunks(text: str, size: int = CHUNK) -> list[str]:
     return out or [""]
 
 
-def report(item_id: str, why: str, args: list[str], code: int | None, output: str) -> list[str]:
-    head = (f"🧪 배포 뒤 점검 [{item_id}]" + (f" - {why}" if why else "") +
+def current_commit(root: Path | None = None) -> str:
+    """서버에 지금 깔린 커밋 '짧은해시 제목' (12/14 요청: DM 맨 위에 표시해 배포 여부 확인). 못 구하면 '확인 못 함'."""
+    try:
+        r = subprocess.run(["git", "log", "-1", "--format=%h %s"], cwd=str(root or ROOT),
+                           capture_output=True, text=True, timeout=10)
+        out = (r.stdout or "").strip()
+        return out[:80] if r.returncode == 0 and out else "확인 못 함"
+    except (OSError, subprocess.SubprocessError):
+        return "확인 못 함"
+
+
+def report(item_id: str, why: str, args: list[str], code: int | None, output: str,
+           commit: str = "") -> list[str]:
+    head = (f"서버 커밋: {commit}\n" if commit else "") + (f"🧪 배포 뒤 점검 [{item_id}]" + (f" - {why}" if why else "") +
             f"\n$ kyungbun {' '.join(args)}\n종료 코드: {'시간 초과' if code is None else code}\n")
     parts = chunks(output or "(출력 없음)")
     n = len(parts)
@@ -156,27 +168,30 @@ def _mark(item_id: str, code, path: Path | None = None) -> None:
 
 
 def run_pending(send, plan: Path | None = None, done: Path | None = None, python: str | None = None,
-                should_stop=lambda: "", runner=None) -> list[str]:
+                should_stop=lambda: "", runner=None, commit: str | None = None) -> list[str]:
     """아직 안 돌린 항목 실행 → send(text) 로 DM. 돌린 id 목록. should_stop() 이 사유를 주면 그 자리에서 멈춤(다음에 이어서).
     거부된 항목도 기록하고 사유를 DM (같은 거부를 2분마다 반복하지 않게)."""
     runner = runner or (lambda a: run(a, python))
     ran = []
+    head = None
     for it in load_plan(plan):
         iid = str(it["id"])
         if iid in load_done(done):
             continue
         if should_stop():
             break
+        if head is None:
+            head = commit if commit is not None else current_commit()
         args, why_not = parse(str(it["cmd"]))
         if args is None:
             _mark(iid, "거부", done)
-            send(f"🚫 배포 뒤 점검 [{iid}] 거부: {why_not}\n명령: {it['cmd']}")
+            send(f"서버 커밋: {head}\n🚫 배포 뒤 점검 [{iid}] 거부: {why_not}\n명령: {it['cmd']}")
             ran.append(iid)
             continue
         _mark(iid, "실행 중", done)              # 도중에 죽어도 같은 항목을 무한 반복하지 않게
         code, out = runner(args)
         _mark(iid, code, done)
-        for msg in report(iid, str(it.get("why") or ""), args, code, out):
+        for msg in report(iid, str(it.get("why") or ""), args, code, out, head):
             send(msg)
             time.sleep(0.3)
         ran.append(iid)

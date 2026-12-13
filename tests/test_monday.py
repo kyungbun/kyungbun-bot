@@ -97,4 +97,4 @@ def test_always_open_never_in_close_block():
     collect._split_weekly(snap, rows, datetime(2026, 12, 7, 7, 40))
     assert [r["symbol"] for r in snap["last_week"]] == ["^KS11"]
     assert snap["basis"]["last_week"] == "12/4(금) 종가, 1주 전 대비"
-    assert snap["last_week_live"][0]["name"] == "비트코인(달러)(12/6(일) 기준)"
+    assert snap["last_week_live"][0]["name"] == "비트코인(달러) · 12/6(일) 기준"   # 12/14 [C] 괄호 겹침 없앰
