@@ -1,0 +1,12 @@
+# 배포 뒤 자동 점검 목록 (kyungbun/postcheck.py, deploy/autodeploy.py 가 배포 뒤 실행 → 관리자 DM)
+# - id 는 한 번만 실행됨 (기록: data/post_deploy_done.json). 다시 돌리려면 새 id 로 추가.
+# - cmd 는 kyungbun 하위 명령 화이트리스트(읽기 전용)만: remarks, preview, replaycheck, flashreplay, cost, check
+#   채널 발송·regen·셸 명령은 거부. 항목당 3분 제한. 상태·초안 파일은 쓰지 않음(KYUNGBUN_READONLY).
+# - why: DM 에 같이 보일 설명 (어떤 작업의 확인인지)
+items:
+  - id: 2026-12-13-remarks
+    cmd: remarks 2026-12-07 2026-12-13
+    why: "[5] 한마디 톤 분석: 12/7~12/13 채널 발송본 한마디"
+  - id: 2026-12-13-preview-weekly
+    cmd: preview weekly --no-ai
+    why: "[4] 주간 브리핑 지난주 돌아보기(발표 결과·12/11 사이드카·주간 수급)·일정 라벨 실제 데이터 확인 (AI 없이, 발송 안 함)"

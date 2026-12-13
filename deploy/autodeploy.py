@@ -9,13 +9,16 @@
       (pytest 가 없으면 requirements-dev.txt 로 설치. 설치가 안 되면 역시 배포 보류)
  3. 검사 통과 시에만 실제 폴더를 새 커밋으로 올리고(fast-forward) 봇 재시작 → 켜졌는지 확인
     재시작 후 봇이 안 켜지면 이전 커밋으로 되돌리고 다시 재시작
+ 5. 배포 뒤 점검: deploy/post_deploy.yaml 에서 아직 안 돌린 항목을 읽기 전용으로 실행해 관리자 DM (kyungbun/postcheck.py).
+    배포 직후와, 새 커밋이 없을 때도 매 주기 남은 항목 확인. 작성 시간대·작성 중이면 미룸. 화이트리스트 밖 명령은 거부.
  4. 결과를 관리자에게만 텔레그램으로: 성공 "✅ 배포 완료 (커밋 메시지)" + [regen 오늘] 버튼, 실패 사유 한 줄
  실패 알림: 새로운 실패는 바로 한 번, 같은 실패가 반복되면 1시간마다 요약만 (몇 번째, 언제부터).
  코드 검사에 실패한 커밋은 다시 검사하지 않습니다(새 커밋을 기다림). 병합 실패 등 서버 상태 때문인
  실패는 2분마다 다시 시도합니다(서버 상태가 고쳐지면 자동 복구).
  병합 전 점검: 새 커밋에 실행 데이터(data/ 아래, 예시 data/events.yaml 제외)가 git 추적 대상으로 들어 있으면 경고.
 
-임의 명령을 받지 않습니다. 입력은 git 저장소 상태와 data/deploy_request 파일(요청 여부만) 뿐입니다.
+임의 명령을 받지 않습니다. 입력은 git 저장소 상태(배포 뒤 점검 목록 포함, 읽기 전용 화이트리스트만 실행)와
+data/deploy_request 파일(요청 여부만) 뿐입니다.
 """
 from __future__ import annotations
 
@@ -268,6 +271,18 @@ def postpone(reason: str, requested: bool, now: str) -> int:
     return 0
 
 
+def run_post_checks() -> list[str]:
+    """배포 뒤 점검 남은 항목 실행 (실패해도 배포 결과에는 영향 없음)."""
+    try:
+        if str(APP) not in sys.path:
+            sys.path.insert(0, str(APP))
+        from kyungbun import postcheck
+        return postcheck.run_pending(notify, python=str(PY), should_stop=quiet_reason)
+    except Exception as e:  # noqa: BLE001
+        notify(f"⚠️ 배포 뒤 점검 실행 실패: {type(e).__name__}: {str(e)[:200]}")
+        return []
+
+
 def main() -> int:
     os.chdir(APP)
     requested = REQUEST.exists()
@@ -285,6 +300,8 @@ def main() -> int:
     if old == new:
         if requested:
             notify(f"ℹ️ 이미 최신입니다: {sh('git', 'log', '-1', '--format=%h %s')}")
+        if not quiet_reason():
+            run_post_checks()                            # 남은 배포 뒤 점검 (지난 주기에 미뤘거나 중단된 것)
         return 0
     reason = quiet_reason()
     if reason:                                           # 작성 시간대·작성 중: 검사·재시작 모두 미룸
@@ -342,6 +359,7 @@ def main() -> int:
     save_state(last_deploy=now, deployed_commit=new, deployed_message=msg, failed_check_commit=None,
                failed_commit=None, last_result=f"배포 완료 {short}")
     notify(f"✅ 배포 완료 ({msg})\n{old[:7]} → {short} · 테스트 {tests or '통과'}{recovered}", regen_button=True)
+    run_post_checks()
     return 0
 
 

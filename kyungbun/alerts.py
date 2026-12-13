@@ -31,6 +31,9 @@ def load_state(today: str, path: Path = STATE_FILE) -> dict:
 
 
 def save_state(st: dict, path: Path = STATE_FILE) -> None:
+    from .state import readonly
+    if readonly():
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(st, ensure_ascii=False), encoding="utf-8")
 

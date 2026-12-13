@@ -24,3 +24,8 @@
 - push 전 테스트 게이트: `git config core.hooksPath .githooks` (작업 환경에서 항상 설정). `--no-verify` 는 사용자가 명시적으로 요청할 때만.
 - 실행 데이터(`data/*`, 예시 `data/events.yaml` 제외)는 커밋하지 않는다. `.env` 와 키 값은 출력·커밋하지 않는다.
 - 테스트: `.venv/bin/python -m pytest -q`
+- 배포 뒤 자동 점검: `deploy/post_deploy.yaml` 항목(id·cmd·why)을 서버 자동 배포가 배포 뒤 한 번씩 실행해 관리자 DM 으로 보낸다
+  (kyungbun 하위 명령 화이트리스트 remarks·preview·replaycheck·flashreplay·cost·check 만, 읽기 전용 KYUNGBUN_READONLY, 항목당 3분,
+  기록 data/post_deploy_done.json, 작성 시간대엔 배포와 같이 미룸). 관리자는 텔레그램 `/run <하위명령> <인자>` 로 즉시 실행 가능. - 2026-12-13
+- 서버 확인이 필요한 작업은 사용자에게 명령을 묻지 말고 `deploy/post_deploy.yaml` 에 새 id 로 항목을 추가해 커밋한다.
+  보고에는 "배포 뒤 DM으로 올 항목" 목록만 적는다. AI 비용이 드는 preview 는 기본 `--no-ai`. - 2026-12-13

@@ -101,6 +101,9 @@ def load_state(path: Path | None = None) -> dict:
 
 
 def save_state(st: dict, path: Path | None = None) -> None:
+    from .state import readonly
+    if readonly():
+        return
     p = path or STATE_FILE
     p.parent.mkdir(parents=True, exist_ok=True)
     days = dict(sorted(st.get("days", {}).items())[-14:])          # 최근 2주만

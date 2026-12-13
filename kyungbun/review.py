@@ -46,6 +46,9 @@ class DraftStore:
             self._drafts = {k: Draft(**v) for k, v in raw.items()}
 
     def _save(self):
+        from .state import readonly
+        if readonly():
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # 최근 200개만 보관
         items = sorted(self._drafts.values(), key=lambda d: d.created_at)[-200:]

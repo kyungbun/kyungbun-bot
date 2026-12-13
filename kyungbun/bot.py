@@ -844,6 +844,10 @@ class BriefingBot:
             return
         args = list(context.args or [])
         kind = args[0] if args else ""
+        from . import postcheck
+        if kind in postcheck.WHITELIST:          # 읽기 전용 점검 명령 (배포 뒤 점검과 같은 화이트리스트)
+            await self._run_readonly(update, args)
+            return
         source = ""
         if len(args) > 1:
             if args[1].lower() == "live":
@@ -856,7 +860,9 @@ class BriefingBot:
                 "사용법: /run morning | early | midday | closing | weekly [날짜|live]\n"
                 "• 시간대 안: 실시간 데이터로 정식 초안\n"
                 "• 시간대 밖: 오늘 그 시간대 스냅샷으로 재현(테스트, 발송 불가)\n"
-                "• 날짜(예: 12/4): 그날 스냅샷 재현 · live: 지금 데이터로 테스트")
+                "• 날짜(예: 12/4): 그날 스냅샷 재현 · live: 지금 데이터로 테스트\n"
+                "읽기 전용 점검: /run remarks 2026-12-07 2026-12-13 | preview weekly --no-ai | replaycheck 날짜 [--kind k] | "
+                "flashreplay 2026-12-10 22:30 | cost [--days N] | check")
             return
         await update.message.reply_text(f"🐱 {KIND_LABEL[kind]} 만드는 중이다옹… (1~2분)")
         try:
@@ -864,6 +870,19 @@ class BriefingBot:
         except Exception as e:  # noqa: BLE001
             log.exception("manual run failed")
             await update.message.reply_text(f"🚨 실패: {type(e).__name__}: {e}")
+
+    async def _run_readonly(self, update: Update, args: list[str]):
+        import asyncio
+
+        from . import postcheck
+        parsed, why = postcheck.parse(args)
+        if parsed is None:
+            await update.message.reply_text(f"🚫 실행 안 함: {why}")
+            return
+        await update.message.reply_text(f"🐱 kyungbun {' '.join(parsed)} 실행 중이다옹… (최대 3분, 읽기 전용)")
+        code, out = await asyncio.to_thread(postcheck.run, parsed)
+        for msg in postcheck.report("/run", "", parsed, code, out):
+            await update.message.reply_text(msg)
 
     async def cmd_status(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not self._is_admin(update):

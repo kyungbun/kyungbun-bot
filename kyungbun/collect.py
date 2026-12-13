@@ -795,6 +795,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
 
 def save_snapshot(snap: dict, test: bool = False) -> Path:
     """정규 실행분은 data/snapshots/, 테스트 실행분은 data/snapshots/test/ (재현·regen 원본과 섞이지 않게)."""
+    if state.readonly():
+        raise RuntimeError("읽기 전용 실행(KYUNGBUN_READONLY)에서는 스냅샷을 저장하지 않음")
     folder = DATA_DIR / "snapshots" / ("test" if test else "")
     folder.mkdir(parents=True, exist_ok=True)
     stamp = snap["as_of"].replace(" ", "_").replace(":", "")[:15]

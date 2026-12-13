@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import date
 from pathlib import Path
 
@@ -26,9 +27,16 @@ def load(day: date, folder: Path | None = None) -> dict:
         return {}
 
 
+def readonly() -> bool:
+    """배포 뒤 점검·/run 읽기 전용 실행 (postcheck 가 KYUNGBUN_READONLY=1 로 띄움): 상태·초안·기록 파일을 쓰지 않음."""
+    return os.environ.get("KYUNGBUN_READONLY") == "1"
+
+
 def update(day: date, folder: Path | None = None, **values) -> dict:
     data = load(day, folder)
     data.update(values)
+    if readonly():
+        return data
     p = path(day, folder)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")

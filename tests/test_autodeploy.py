@@ -49,6 +49,8 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(ad, "check_candidate", check)
     monkeypatch.setattr(ad, "restart_and_wait", lambda seconds=20: st["restart"].pop(0) if st["restart"] else True)
     monkeypatch.setattr(ad, "notify", lambda text, regen_button=False: st["notes"].append((text, regen_button)))
+    st["post"] = []
+    monkeypatch.setattr(ad, "run_post_checks", lambda: st["post"].append(st["head"][:1]) or [])   # 배포 뒤 점검: 호출만 기록
     return st
 
 
@@ -242,3 +244,21 @@ def test_bot_marks_producing_while_writing(tmp_path, monkeypatch):
             pass
         seen.append(botmod.BUSY_FILE.exists())                  # 안쪽 작업이 끝나도 바깥 작업 중이면 유지
     assert seen == [True, True] and not botmod.BUSY_FILE.exists()
+
+
+def test_post_checks_after_deploy_and_on_idle_cycles(fake, monkeypatch):
+    """배포 뒤 점검: 배포 성공 직후 + 새 커밋 없는 주기에도 남은 항목 확인, 작성 시간대엔 미룸 (12/13)."""
+    assert ad.main() == 0 and fake["post"] == ["b"]                       # 배포 직후
+    assert ad.main() == 0 and fake["post"] == ["b", "b"]                  # 새 커밋 없음 → 남은 항목 확인
+    monkeypatch.setattr(ad, "quiet_reason", lambda now=None: "작성 시간대")
+    assert ad.main() == 0 and fake["post"] == ["b", "b"]                  # 작성 시간대 → 안 돌림
+
+
+def test_run_post_checks_uses_whitelist_runner(tmp_path, monkeypatch):
+    """실제 run_post_checks: postcheck.run_pending 에 알림 함수·venv 파이썬·작성 시간대 검사를 넘김."""
+    from kyungbun import postcheck
+    seen = {}
+    monkeypatch.setattr(postcheck, "run_pending", lambda send, python=None, should_stop=None: seen.update(
+        send=send, python=python, stop=should_stop) or ["x"])
+    assert ad.run_post_checks() == ["x"]
+    assert seen["send"] is ad.notify and seen["python"] == str(ad.PY) and seen["stop"] is ad.quiet_reason

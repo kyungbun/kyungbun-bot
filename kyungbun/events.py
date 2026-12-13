@@ -37,6 +37,9 @@ def load(path: Path | None = None) -> dict[str, list[str]]:
 
 
 def save(events: dict[str, list[str]], path: Path | None = None) -> None:
+    from .state import readonly
+    if readonly():
+        return
     path = path or EVENTS_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     clean = {k: v for k, v in sorted(events.items()) if v}

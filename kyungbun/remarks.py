@@ -59,6 +59,9 @@ def recent(n: int = 14, path: Path | None = None) -> list[str]:
 def add(text: str, path: Path | None = None) -> None:
     if not text:
         return
+    from .state import readonly
+    if readonly():
+        return
     path = path or FILE
     items = [t for t in recent(KEEP, path) if t != text] + [text]
     path.parent.mkdir(parents=True, exist_ok=True)
