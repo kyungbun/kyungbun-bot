@@ -43,7 +43,7 @@ def update(day: date, folder: Path | None = None, **values) -> dict:
     return data
 
 
-def prev_close_from_indexes(rows: list[dict], today: date | None = None) -> dict[str, float]:
+def prev_close_from_indexes(rows: list[dict], today: date | None = None, preopen: bool = False) -> dict[str, float]:
     """오늘의 '전일 종가'.
 
     - 시세가 오늘 거래된 값이면: 지금가 - 등락폭
@@ -55,7 +55,10 @@ def prev_close_from_indexes(rows: list[dict], today: date | None = None) -> dict
             continue
         traded = str(r.get("traded_at") or "")[:10]
         key = r.get("code") or r["symbol"]
-        if today and traded and traded < today.isoformat():
+        # preopen(09:00 전 아침): 장이 안 열렸으니 보이는 값이 곧 전일 종가. 12/14 [실제: 작업 환경 08:00 아침 미리보기가
+        # 코스피 5,351.09(목요일 종가)를 기준으로 저장 → 마감 미리보기 '코스피 -4.11%' (네이버 +1.32%)]. 시세 날짜가 비어
+        # '지금가 - 등락폭'(금요일 등락을 뺀 목요일 값)으로 간 것으로 보임 (그 시각 응답은 못 봐서 원인 확정 못 함)
+        if preopen or (today and traded and traded < today.isoformat()):
             out[key] = r["price"]
         elif r.get("change") is not None:
             out[key] = round(r["price"] - r["change"], 2)

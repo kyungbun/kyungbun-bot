@@ -787,6 +787,50 @@ def check_rate_decimals(text: str, snap: dict) -> list[str]:
     return [f"금리 소수 자리: '{m.group(0)[-12:].strip()}' → 소수 둘째 자리(예: 4.88%)" for m in RATE_3DEC.finditer(text)]
 
 
+OTHER_AMOUNT = re.compile(r"기타법인(?!\s?\(추정\))[^\n]{0,40}?(?:[+-]?\d[\d,]*\s?억|조|\d+\s?거래일|연속)")
+BIG_STREAK = re.compile(r"연속\s?(?:큰|대규모|대량)\s?순(?:매수|매도)")
+
+
+def check_other_estimate(text: str, snap: dict) -> list[str]:
+    """기타법인 값이 추정(3주체 합의 반대)이면 값·연속 기록 줄에 '(추정)' 필수, '연속 큰 순매수'의 '큰' 금지
+    (12/14 [D] [실제: 12/14 10:00·12:30·16:00 초안 '(추정)' 누락, 마감 '6거래일 연속 큰 순매수'])."""
+    snap = snap or {}
+    flows = list((snap.get("investor_flows") or {}).values()) + list((snap.get("investor_flows_intraday") or {}).values())
+    est = any(isinstance(f, dict) and f.get("기타법인(억원)") is None for f in flows) or any(
+        (v or {}).get("estimated") for v in (snap.get("other_streak") or {}).values())
+    out = []
+    for ln in text.splitlines():
+        if est and "추정" not in ln and OTHER_AMOUNT.search(ln):
+            out.append(f"기타법인 추정 값인데 '(추정)' 표시 없음: '{ln.strip()[:40]}'")
+        if BIG_STREAK.search(ln):
+            out.append(f"기준 없는 수식어 '{BIG_STREAK.search(ln).group(0)}' → '연속 순매수/순매도'")
+    return out
+
+
+def check_materials(text: str, snap: dict) -> list[str]:
+    """12:30 등 '재료' 섹션 (12/14 [D] [실제: 12/14 12:30 초안 엔키화이트햇 재료·강세 중복, 'HMM이 하락' 등락률 없음]):
+    강세·약세 종목 섹션에 쓴 종목은 재료에 쓰지 않고, 재료 줄의 종목엔 그 줄에 등락률(%)이 있어야 함."""
+    stocks = set(_registry(snap or {})["stock"])
+    if not stocks:
+        return []
+    secs = _sections(text)
+    listed = {n for h, ls in secs.items() if re.search(r"강세|약세", h) for ln in ls for n in stocks
+              if re.search(_name_pattern(n), ln)}
+    out = []
+    for h, ls in secs.items():
+        if "재료" not in h:
+            continue
+        for ln in ls:
+            for n in stocks:
+                if not re.search(_name_pattern(n), ln):
+                    continue
+                if n in listed:
+                    out.append(f"재료·종목 섹션 중복: {n} → 종목 섹션에 있으니 재료에서 빼기")
+                elif "%" not in ln:
+                    out.append(f"재료 줄 종목 등락률 없음: {n} → 수집 등락률을 붙이거나 종목명 빼기")
+    return out
+
+
 def check_calendar_failed(text: str, snap: dict) -> list[str]:
     """일정 수집 실패와 '일정 0건'을 구분 (12/14 요청): 실패면 '일정을 불러오지 못했습니다', 0건 문구 금지."""
     failed = bool((snap or {}).get("next_week_events_failed") if (snap or {}).get("kind") == "weekly"
@@ -917,6 +961,8 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_calendar_labels(text)
     fails += check_calendar_failed(text, snap)
     fails += check_checkpoint_numbers(text, snap)
+    fails += check_other_estimate(text, snap)
+    fails += check_materials(text, snap)
     fails += check_live_title(text, snap)
     fails += check_rate_decimals(text, snap)
     fails += check_weekly_kr_point(text, snap)

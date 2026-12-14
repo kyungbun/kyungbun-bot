@@ -113,3 +113,10 @@ def _no_halt_news_network(monkeypatch):
     """주간 돌아보기의 사이드카 기사 보충(구글 뉴스)이 테스트 중 인터넷에 나가지 않게."""
     from kyungbun import weekreview
     monkeypatch.setattr(weekreview, "_halt_news", lambda missing, now: {})
+
+
+@pytest.fixture(autouse=True)
+def _no_bar_network(monkeypatch):
+    """마감 장중 고저 시각(야후 5분봉)이 테스트 중 인터넷에 나가지 않게."""
+    from kyungbun import closingctx
+    monkeypatch.setattr(closingctx, "bar_extremes", lambda ranges, bars_of=None: {})

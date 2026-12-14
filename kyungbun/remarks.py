@@ -159,13 +159,38 @@ def sent_between(start, end, drafts_file: Path | None = None) -> list[dict]:
             continue
         r = extract(d.get("text", ""))
         if r:
+            body = d.get("text", "").split(MARK)[0]
             out.append({"date": day, "kind": d.get("kind", ""), "mood": d.get("mood", ""), "remark": r,
-                        "created_at": d.get("created_at", "")})
+                        "created_at": d.get("created_at", ""), "body": body})
     return sorted(out, key=lambda x: x["created_at"])
+
+
+SUBJECTS = re.compile(r"외국인|기관|개인|기타법인|연기금|코스피|코스닥|반도체|삼성전자|SK하이닉스|원/달러|환율|나스닥|S&P500|필라델피아")
+FIGURE = re.compile(r"\d+\s?거래일|[+-]?\d[\d,]*(?:\.\d+)?\s?(?:%|억|조|원|bp|포인트)|(?:이틀|사흘|나흘|닷새|엿새|이레|열흘)")
+
+
+def body_overlap(remark: str, body: str) -> list[str]:
+    """한마디가 본문과 같은 주체 + 같은 숫자·연속일수를 되풀이하나 (12/14 [D] 관찰용 - 검증·발송엔 안 씀).
+    ['외국인 + 6거래일'] 처럼 본문 한 줄에 둘 다 있는 쌍."""
+    subs = set(SUBJECTS.findall(remark))
+    figs = {re.sub(r"\s", "", f) for f in FIGURE.findall(remark)}
+    if not subs or not figs:
+        return []
+    out = []
+    for ln in (body or "").splitlines():
+        flat = re.sub(r"\s", "", ln)
+        for sj in subs:
+            if sj not in ln:
+                continue
+            for fg in figs:
+                if fg in flat and f"{sj} + {fg}" not in out:
+                    out.append(f"{sj} + {fg}")
+    return out
 
 
 def check_report(rows: list[dict]) -> str:
     """remarks --check: 실제 발송본 한마디마다 구조 검사 결과 (최근 발송 5개 비교는 그 시점 앞의 발송본으로). AI 없음."""
+    dups = 0
     out, caught, warned, kinds = [], 0, 0, {"감정 짐작": 0, "권유 어미": 0, "같은 끝맺음": 0}
     pats: dict[str, int] = {}
     for i, r in enumerate(rows):
@@ -177,10 +202,14 @@ def check_report(rows: list[dict]) -> str:
         fail = [p for p in probs if "같은 끝맺음" not in p]      # 12/14 결정: 같은 끝맺음은 검수 경고(⚠️)
         caught += bool(fail)
         warned += bool(probs) and not fail
+        dup = body_overlap(r["remark"], r.get("body", ""))
+        dups += bool(dup)
         out.append(f"{'❌' if fail else '⚠️' if probs else '✅'} {r['date']} {r['kind']}: {r['remark']}"
-                   + "".join(f"\n    - {p}" for p in probs))
+                   + "".join(f"\n    - {p}" for p in probs)
+                   + (f"\n    - 본문 중복 의심(관찰용, 검증 아님): {', '.join(dup)}" if dup else ""))
     top = sorted(pats.items(), key=lambda x: -x[1])[:5]
     head = (f"[구조 검사] {len(rows)}개 중 {caught}개 걸림(검증 실패) · 경고만 {warned}개 · "
             + " · ".join(f"{k} {v}" for k, v in kinds.items())
+            + f" · 본문 중복 의심 {dups}"
             + "\n[끝맺음 패턴 상위] " + " · ".join(f"'{p}' {n}" for p, n in top))
     return head + "\n" + "\n".join(out)

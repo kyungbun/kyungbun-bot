@@ -45,6 +45,18 @@ def _other(f: dict) -> float | None:
     return None if any(v is None for v in vals) else round(-sum(vals))
 
 
+def _other_est(f: dict | None) -> bool:
+    """기타법인 값이 실제가 아니라 3주체 합의 반대로 추정한 값인가 (네이버는 3주체만 줌)."""
+    return bool(f) and f.get("기타법인(억원)") is None
+
+
+def _actor_label(actor: str, key, f: dict | None, prev_fs=()) -> str:
+    """기타법인이 추정 값이면 '기타법인(추정)' (12/14 [D]: 10:00·12:30·마감 연속 기록 줄에 (추정) 누락)."""
+    if key is None and (_other_est(f) or any(_other_est(p) for p in prev_fs)):
+        return f"{actor}(추정)"
+    return actor
+
+
 def flow_lead(flows: dict) -> dict:
     """{code: {lead, amount, others: [(이름, 억원)], text}} 순매수 규모가 가장 큰 주체."""
     out = {}
@@ -110,18 +122,22 @@ def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holiday
             continue
         sign = 1 if v > 0 else -1
         amounts = [(today.isoformat(), v)]
+        used = [f]
         for d in _prev_days(today, STREAK_LOOKBACK, holidays):
             pf = (load(d) or {}).get(code)
             pv = _other(pf) if pf else None
             if pv is None or pv * sign < OTHER_BIG:
                 break
             amounts.append((d.isoformat(), pv))
+            used.append(pf)
         if len(amounts) >= 2:
             side = "순매수" if sign > 0 else "순매도"
             total = round(sum(a for _, a in amounts), 1)
             days = " · ".join(f"{d[5:].replace('-', '/')} {a:+,.0f}억" for d, a in reversed(amounts))
-            out[code] = {"days": len(amounts), "side": side, "amounts": amounts, "total": total,
-                         "text": f"{INDEX_NAME.get(code, code)} 기타법인 {len(amounts)}거래일 연속 큰 {side}, "
+            est = any(_other_est(x) for x in used)
+            # 12/14 [D]: '큰' 삭제 (기준 없는 수식어), 추정 값이 섞이면 '기타법인(추정)'
+            out[code] = {"days": len(amounts), "side": side, "amounts": amounts, "total": total, "estimated": est,
+                         "text": f"{INDEX_NAME.get(code, code)} 기타법인{'(추정)' if est else ''} {len(amounts)}거래일 연속 {side}, "
                                  f"누적 {fmt_eok(total)} ({days})"}
     return out
 
@@ -178,19 +194,21 @@ def flow_turns(today: date, flows: dict, holidays=(), load=None, snap_dir: Path 
             if not now_v:
                 continue
             sign = 1 if now_v > 0 else -1
-            days = 0
+            days, used = 0, []
             for _, pf in prev:
                 pv = (_other(pf[code]) if key is None else pf[code].get(key)) if code in pf else None
                 if not pv or pv * sign > 0:          # 값 없음·0·오늘과 같은 방향이면 기록 끝
                     break
                 days += 1
+                used.append(pf[code])
+            name = _actor_label(actor, key, f, used)
             if days < TURN_MIN:
                 continue
             prev_side, side = ("순매도", "순매수") if sign > 0 else ("순매수", "순매도")
             when = "오늘 장중" if live else "오늘"
             out.append({"code": code, "actor": actor, "days": days, "prev_side": prev_side, "side": side,
                         "amount": now_v,
-                        "text": f"{INDEX_NAME.get(code, code)} {actor}: {days}거래일({KOR_DAYS.get(days, f'{days}일')}) 연속 "
+                        "text": f"{INDEX_NAME.get(code, code)} {name}: {days}거래일({KOR_DAYS.get(days, f'{days}일')}) 연속 "
                                 f"{prev_side} 뒤 {when} {now_v:+,.0f}억 {side}로 전환"})
     return out
 
@@ -210,17 +228,19 @@ def flow_runs(today: date, flows: dict, holidays=(), load=None, snap_dir: Path |
             if not now_v:
                 continue
             sign = 1 if now_v > 0 else -1
-            days = 0
+            days, used = 0, []
             for _, pf in prev:
                 pv = (_other(pf[code]) if key is None else pf[code].get(key)) if code in pf else None
                 if not pv or pv * sign < 0:          # 값 없음·0·반대 방향이면 기록 끝
                     break
                 days += 1
+                used.append(pf[code])
+            name = _actor_label(actor, key, f, used)
             if days + 1 < RUN_MIN:
                 continue
             side = "순매수" if sign > 0 else "순매도"
             out.append({"code": code, "actor": actor, "days": days + 1, "side": side, "amount": now_v,
-                        "text": f"{INDEX_NAME.get(code, code)} {actor} {days + 1}거래일 연속 {side} 흐름 "
+                        "text": f"{INDEX_NAME.get(code, code)} {name} {days + 1}거래일 연속 {side} 흐름 "
                                 f"(오늘 장중 {now_v:+,.0f}억 잠정, 확정은 마감 기준)"})
     return out
 
@@ -237,11 +257,54 @@ def _slot_pct(day: date, kind: str, code: str, snap_dir: Path | None, settings) 
     return next((r.get("change_pct") for r in rows if r.get("code") == code), None)
 
 
+YAHOO_INDEX = {"KOSPI": "^KS11", "KOSDAQ": "^KQ11"}
+
+
+def bar_extremes(ranges: dict, bars_of=None) -> dict:
+    """장중 고점·저점 시각을 5분봉으로 (12/14 [D]: 코스피는 속보 기록이 없어 시각 없음).
+    5분봉의 최저·최고가 네이버 장중 고저와 같을 때(0.02 이내)만 그 봉 구간 'HH:MM~HH:MM'.
+    [실제: 12/14 야후 ^KS11 5분봉 저점 5,115.62(14:40 봉)·고점 5,192.72(10:05 봉) = 네이버 고저]"""
+    if bars_of is None:
+        from .sources import yahoo
+
+        def bars_of(sym):
+            d = yahoo.get_json(yahoo.URL.format(symbol=sym), params={"range": "1d", "interval": "5m"})
+            r = d["chart"]["result"][0]
+            q = (r.get("indicators", {}).get("quote") or [{}])[0]
+            return [(t, lo, hi) for t, lo, hi in zip(r.get("timestamp") or [], q.get("low") or [], q.get("high") or [])
+                    if lo is not None and hi is not None]
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo
+    kst = ZoneInfo("Asia/Seoul")
+    out = {}
+    for code, rg in (ranges or {}).items():
+        if code not in YAHOO_INDEX or not rg or not rg.get("prev_close"):
+            continue
+        try:
+            bars = bars_of(YAHOO_INDEX[code]) or []
+        except Exception:  # noqa: BLE001
+            continue
+        if not bars:
+            continue
+        ex = {}
+        for side, pick, idx in (("low", min, 1), ("high", max, 2)):
+            b = pick(bars, key=lambda x: x[idx])
+            if abs(b[idx] - rg[side]) <= 0.02:
+                t = _dt.fromtimestamp(b[0], kst)
+                t2 = _dt.fromtimestamp(b[0] + 300, kst)
+                ex[side] = {"pct": round((rg[side] - rg["prev_close"]) / rg["prev_close"] * 100, 2),
+                            "time": f"{t:%H:%M}~{t2:%H:%M}"}
+        if ex:
+            out[code] = ex
+    return out
+
+
 def intraday_path(day: date, kr_indexes: list[dict], ranges: dict, extremes: dict,
-                  slots: dict) -> dict:
+                  slots: dict, bar_ex: dict | None = None) -> dict:
     """{code: {points: [(라벨, %)], low, high, text}}
     ranges: {code: {prev_close, high, low}} (네이버) / extremes: 속보 점검 기록 {code: {low:{pct,time}, high:{...}}}
-    slots: {code: {"10:00": %, "12:30": %}}"""
+    bar_ex: 5분봉으로 찾은 시각 (속보 기록이 없거나 값이 다를 때) / slots: {code: {"10:00": %, "12:30": %}}
+    12/14 [D]: 고점·저점 시각은 모든 지수·양쪽 모두 있을 때만 쓰고, 하나라도 없으면 전부 생략."""
     out = {}
     for r in kr_indexes or []:
         code = r.get("code")
@@ -250,21 +313,29 @@ def intraday_path(day: date, kr_indexes: list[dict], ranges: dict, extremes: dic
         pts = [(t, p) for t, p in sorted((slots.get(code) or {}).items()) if p is not None]
         item: dict = {"points": pts + [("마감", r["change_pct"])]}
         rg = ranges.get(code)
-        ex = extremes.get(code) or {}
         for side in ("low", "high"):
             if rg and rg.get("prev_close"):
                 pct = round((rg[side] - rg["prev_close"]) / rg["prev_close"] * 100, 2)
-                seen = ex.get(side)
-                t = seen["time"] if seen and abs(seen["pct"] - pct) <= 0.05 else None
+                t = None
+                for src in (extremes, bar_ex or {}):
+                    seen = (src.get(code) or {}).get(side)
+                    if seen and seen.get("time") and abs(seen["pct"] - pct) <= 0.05:
+                        t = seen["time"]
+                        break
                 item[side] = {"pct": pct, "time": t}
+        out[code] = item
+    sides = [it[x] for it in out.values() for x in ("low", "high") if it.get(x)]
+    if sides and not all(x.get("time") for x in sides):
+        for x in sides:
+            x["time"] = None
+    for code, item in out.items():
         seq = [f"{t} {p:+.2f}%" for t, p in item["points"]]
         extra = []
         for side, label in (("low", "장중 저점"), ("high", "장중 고점")):
             if item.get(side):
-                s = item[side]
-                extra.append(f"{label} {s['pct']:+.2f}%" + (f"({s['time']})" if s.get("time") else ""))
+                sd = item[side]
+                extra.append(f"{label} {sd['pct']:+.2f}%" + (f"({sd['time']})" if sd.get("time") else ""))
         item["text"] = f"{INDEX_NAME[code]}: " + " → ".join(seq) + (f" ({', '.join(extra)})" if extra else "")
-        out[code] = item
     return out
 
 
@@ -355,7 +426,7 @@ def mentions_today(day: date, hist: list[dict]) -> dict[str, dict]:
 
 
 def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_range=None,
-          fetch_stock=None, errors: list[str] | None = None) -> dict:
+          fetch_stock=None, errors: list[str] | None = None, bars_of=None) -> dict:
     """마감 스냅샷에 넣을 P1-4 재료. 실패한 항목은 빼고 errors 에 남김."""
     from . import alerts
     errors = errors if errors is not None else []
@@ -389,7 +460,12 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
     for h in hist:                                   # 속보 시점도 흐름의 점으로
         if h.get("code") in slots and h.get("type", "index") == "index":
             slots[h["code"]][h["time"]] = h.get("change_pct")
-    out["intraday_path"] = intraday_path(day, snap.get("kr_indexes"), ranges, extremes, slots)
+    try:
+        bar_ex = bar_extremes(ranges, bars_of) if ranges else {}
+    except Exception as e:  # noqa: BLE001
+        bar_ex = {}
+        errors.append(f"장중 고저 시각(5분봉): {type(e).__name__}: {e}")
+    out["intraday_path"] = intraday_path(day, snap.get("kr_indexes"), ranges, extremes, slots, bar_ex)
     out["alert_outcome"] = alert_outcome(hist, snap.get("kr_indexes"))
     # 마감 등락률: 순위 목록에서 찾고, 없으면 종목 시세 조회
     closes: dict[str, float] = {}

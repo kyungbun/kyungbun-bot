@@ -23,7 +23,7 @@ def test_estimated_other_from_three_actors():
 def test_other_streak_two_days():
     st = cc.other_streak(DAY, FLOWS_1208, load=lambda d: FLOWS_1207 if d == date(2026, 12, 7) else None)
     assert st["KOSPI"]["days"] == 2
-    assert st["KOSPI"]["text"] == "코스피 기타법인 2거래일 연속 큰 순매수, 누적 +1조 8,061억 (12/07 +8,918억 · 12/08 +9,143억)"
+    assert st["KOSPI"]["text"] == "코스피 기타법인 2거래일 연속 순매수, 누적 +1조 8,061억 (12/07 +8,918억 · 12/08 +9,143억)"
     assert cc.other_streak(DAY, FLOWS_1208, load=lambda d: None) == {}         # 하루만이면 표시 안 함
 
 
@@ -32,14 +32,14 @@ def test_other_streak_cumulative_three_days():
     f1209 = {"KOSPI": {"기타법인(억원)": 9492.0}}
     past = {date(2026, 12, 8): FLOWS_1208, date(2026, 12, 7): FLOWS_1207}
     st = cc.other_streak(date(2026, 12, 9), f1209, load=past.get)["KOSPI"]
-    assert st["text"] == "코스피 기타법인 3거래일 연속 큰 순매수, 누적 +2조 7,553억 (12/07 +8,918억 · 12/08 +9,143억 · 12/09 +9,492억)"
+    assert st["text"] == "코스피 기타법인 3거래일 연속 순매수, 누적 +2조 7,553억 (12/07 +8,918억 · 12/08 +9,143억 · 12/09 +9,492억)"
     assert st["total"] == 27553.0
 
 
 def test_other_streak_net_sell_and_fmt():
     past = {date(2026, 12, 7): {"KOSPI": {"기타법인(억원)": -6000.0}}}                      # [임의]
     st = cc.other_streak(DAY, {"KOSPI": {"기타법인(억원)": -5500.0}}, load=past.get)["KOSPI"]  # [임의]
-    assert st["text"] == "코스피 기타법인 2거래일 연속 큰 순매도, 누적 -1조 1,500억 (12/07 -6,000억 · 12/08 -5,500억)"
+    assert st["text"] == "코스피 기타법인 2거래일 연속 순매도, 누적 -1조 1,500억 (12/07 -6,000억 · 12/08 -5,500억)"
     assert cc.fmt_eok(20000) == "+2조" and cc.fmt_eok(-950.4) == "-950억"                     # [임의]
 
 
@@ -67,7 +67,8 @@ def test_intraday_path_line():
     ex = {"KOSDAQ": {"low": {"pct": -2.41, "time": "09:08"}}}                     # [실제: 09:08 속보 값]
     slots = {"KOSDAQ": {"10:00": None, "12:30": None}}                           # [실제 값 없음]
     out = cc.intraday_path(DAY, [{"code": "KOSDAQ", "change_pct": 3.15}], ranges, ex, slots)
-    assert out["KOSDAQ"]["text"] == "코스닥: 마감 +3.15% (장중 저점 -2.41%(09:08), 장중 고점 +3.15%)"
+    # 12/14 [D]: 고점 시각이 없으니 저점 시각도 생략 (모든 지수·양쪽 시각이 있을 때만)
+    assert out["KOSDAQ"]["text"] == "코스닥: 마감 +3.15% (장중 저점 -2.41%, 장중 고점 +3.15%)"
 
 
 CLOSING_SNAP = {"kind": "closing", "as_of": "2026-12-08 16:00 KST",

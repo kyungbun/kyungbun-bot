@@ -702,7 +702,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
                 r["section"] = "kr_open"                        # 국장 출발 신호 블록으로 (EWY, 그 아래 선물)
         snap["basis"]["kr_open"] = kr_open_basis(snap["us_session"]["date"], now)
         # 아침에 본 '전일 종가'를 하루 기준으로 저장 (이후 브리핑이 같은 기준으로 등락 계산)
-        prev = state.prev_close_from_indexes(snap["kr_previous_close"], today)
+        prev = state.prev_close_from_indexes(snap["kr_previous_close"], today,
+                                             preopen=(now.astimezone(ZoneInfo("Asia/Seoul")) if now.tzinfo else now).hour < 9)
         # 원/달러: 아침 시점 야후의 전일 종가를 하루 기준으로
         prev.update({r["symbol"]: r["prev_close"] for r in rows if r["symbol"] == yahoo.FX_SYMBOL[0] and r.get("prev_close")})
         if prev:
