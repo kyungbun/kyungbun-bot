@@ -25,3 +25,6 @@ items:
   - id: 2026-12-14-preview-morning
     cmd: preview morning --no-ai
     why: "[D] 아침: 국내 지수 블록 분리(체크포인트 숫자 줄 금지)·💱 제목/WTI 줄(주말 뒤 마지막 거래일 등락)·10년물 소수 둘째 자리·예상=이전이면 이전만 (AI 없이, 발송 안 함)"
+  - id: 2026-12-14-preview-closing
+    cmd: preview closing --no-ai
+    why: "[D] 마감: 체크포인트 지수 줄·💱 제목/원자재·금리 소수 둘째 자리·예상=이전 일정 + 일정 실패 표시 확인 (AI 없이, 발송 안 함)"
