@@ -100,6 +100,12 @@ def fetch() -> list[dict]:
     return c.get("rows") or [] if age < CACHE_KEEP else []
 
 
+def _plain(v) -> str:
+    """부등호 제거: ForexFactory 'BOJ Policy Rate' 예상 '<1.50%'·이전 '<1.25%' [실제: 12/15 16:5x 조회] → '1.50%'
+    (나스닥은 같은 지표를 1.50%·1.25% 로 줌, 12/15 [E] 브리핑마다 표기가 달랐음)."""
+    return str(v or "").strip().lstrip("<>≤≥ ").strip()
+
+
 def to_nasdaq_rows(rows: list[dict], et_day: date) -> list[dict]:
     """미국 동부 날짜 et_day 의 일정을 나스닥 응답과 같은 모양으로 (econcal.parse_econ 에 그대로 넣기 위해)."""
     out = []
@@ -116,5 +122,5 @@ def to_nasdaq_rows(rows: list[dict], et_day: date) -> list[dict]:
             continue
         timed = not (when.hour == 0 and when.minute == 0)     # 00:00 은 '하루 종일/시각 미정'
         out.append({"gmt": when.strftime("%H:%M") if timed else "", "country": COUNTRY[cur], "eventName": name,
-                    "consensus": e.get("forecast") or "", "previous": e.get("previous") or ""})
+                    "consensus": _plain(e.get("forecast")), "previous": _plain(e.get("previous"))})
     return out

@@ -445,6 +445,13 @@ def surprise_rows(sym: str) -> list[dict]:
     return ((((r.json() or {}).get("data") or {}).get("earningsSurpriseTable") or {}).get("rows")) or []
 
 
+def _set_forecast(e: dict, value: str, src: str) -> None:
+    """예상치를 실제치와 같은 출처로 바꾸되, 나스닥 일정 예상치를 남겨 둠 (12/15 [E]: 오라클 일정 1.56달러 vs 결과 줄 1.89달러)."""
+    if "eps_forecast_cal" not in e:
+        e["eps_forecast_cal"] = e.get("eps_forecast") or ""
+    e["eps_forecast"], e["eps_forecast_src"] = value, src
+
+
 def earnings_actual(e: dict, et_rows: list[dict] | None, surprise_of=None, texts_of=None) -> tuple[float | None, str]:
     """(EPS 실제치, 출처). 1) 나스닥 실적 일정의 EPS 2) 나스닥 회사별 실적 서프라이즈 표(그날 발표분)
     3) 기사 2곳(서로 다른 언론사) 일치. 못 구하면 (None, '').
@@ -462,7 +469,7 @@ def earnings_actual(e: dict, et_rows: list[dict] | None, surprise_of=None, texts
                 continue
             if rep == et_day and _money(r.get("eps")) is not None:
                 if _money(r.get("consensusForecast")) is not None:
-                    e["eps_forecast"] = str(r["consensusForecast"])
+                    _set_forecast(e, str(r["consensusForecast"]), "나스닥 실적 서프라이즈")
                 return _money(r["eps"]), "나스닥 실적 서프라이즈"
     except Exception:  # noqa: BLE001
         pass
@@ -473,22 +480,27 @@ def earnings_actual(e: dict, et_rows: list[dict] | None, surprise_of=None, texts
         got = agreed(texts, EPS_RX)
         if got and (fc is None or abs(float(got[0]) - fc) <= abs(fc) * 0.5):
             fc_art = agreed(texts, EPS_FC_RX)       # 기사 예상치가 2곳 일치하면 그 기준으로, 아니면 예상치 비교 안 함
-            e["eps_forecast"] = fc_art[0] if fc_art else ""
+            _set_forecast(e, fc_art[0] if fc_art else "", "기사")
             return float(got[0]), f"기사 {len(got[1])}곳 일치 ({', '.join(got[1][:3])})"
     return None, ""
 
 
 def earnings_line(e: dict, actual: float) -> tuple[str, str]:
-    """('브로드컴(AVGO) 실적: EPS 3.55달러 · 예상 3.45달러 → 예상 상회(+2.9%)', 서프라이즈 방향)."""
+    """('브로드컴(AVGO) 실적: EPS 3.55달러 · 예상 3.45달러 → 예상 상회 +2.9%', 서프라이즈 방향).
+    예상치 출처가 나스닥 일정과 다르면 '예상 1.89달러(기사 기준, 나스닥 일정 1.56달러)' (12/15 [E])."""
     fc = _money(e.get("eps_forecast"))
+    cal = _money(e.get("eps_forecast_cal"))
+    fc_txt = f"{fc:.2f}달러" if fc is not None else ""
+    if fc is not None and e.get("eps_forecast_src") and cal is not None and round(cal, 2) != round(fc, 2):
+        fc_txt += f"({e['eps_forecast_src']} 기준, 나스닥 일정 {cal:.2f}달러)"
     if fc is None:
         return f"{e['name']}({e['symbol']}) 실적: EPS {actual:.2f}달러", ""
     if round(actual, 2) == round(fc, 2):
         sup = "예상 부합"
     else:
         sup = "예상 상회" if actual > fc else "예상 하회"
-    pct = f"({(actual - fc) / abs(fc) * 100:+.1f}%)" if fc and sup != "예상 부합" else ""
-    return f"{e['name']}({e['symbol']}) 실적: EPS {actual:.2f}달러 · 예상 {fc:.2f}달러 → {sup}{pct}", sup
+    pct = f" {(actual - fc) / abs(fc) * 100:+.1f}%" if fc and sup != "예상 부합" else ""
+    return f"{e['name']}({e['symbol']}) 실적: EPS {actual:.2f}달러 · 예상 {fc_txt} → {sup}{pct}", sup
 
 
 def earnings_results(start: datetime, now: datetime, errors: list[str], get=None, surprise_of=None, texts_of=None,
@@ -767,6 +779,7 @@ def label_calendar(items: list[dict], ff_rows: list[dict]) -> None:
             continue
         when = it["kst"].strftime("%H:%M ") if it.get("kst") else ""
         head = f"{when}{it.get('flag', '')} {it['name']}"
+        tail = econcal.TIME_VARIES if it.get("time_varies") else ""
         named = [r.get("label", "") for r in rows]
         if any(named):
             if all(named) and len(set(named)) == len(named):
@@ -775,7 +788,7 @@ def label_calendar(items: list[dict], ff_rows: list[dict]) -> None:
                 dep = [r for r in rows if r.get("label") == "예금금리"]
                 pairs = [("예금금리", dep[0])] if dep else []
             if pairs:
-                it["text"] = f"{head} ({_pairs_text(pairs)})".strip()
+                it["text"] = f"{head} ({_pairs_text(pairs)})".strip() + tail
                 it["labels"] = [l for l, _ in pairs]
                 _mark_same(it, pairs)
                 continue
@@ -783,7 +796,7 @@ def label_calendar(items: list[dict], ff_rows: list[dict]) -> None:
         labels = _labels(dict(it, rows=rows), disp, ff_rows) if disp and len(rows) == 2 else [""] * len(rows)
         if not all(labels):
             pair = PAIR.get(disp or "")
-            it["text"] = f"{head} ({'·'.join(pair) if pair else '값'} 구분 확인 필요)".strip()
+            it["text"] = f"{head} ({'·'.join(pair) if pair else '값'} 구분 확인 필요)".strip() + tail
             it["labels"] = []
             raw = " / ".join(f"{r.get('event', '')} 예상 {r.get('consensus') or '-'} 이전 {r.get('previous') or '-'}"
                              for r in rows)
@@ -791,6 +804,6 @@ def label_calendar(items: list[dict], ff_rows: list[dict]) -> None:
             continue
         order = PAIR.get(disp, tuple(labels))
         pairs = sorted(zip(labels, rows), key=lambda x: order.index(x[0]) if x[0] in order else 9)
-        it["text"] = f"{head} ({_pairs_text(pairs)})".strip()
+        it["text"] = f"{head} ({_pairs_text(pairs)})".strip() + tail
         it["labels"] = [lab for lab, _ in pairs]
         _mark_same(it, pairs)

@@ -218,6 +218,39 @@ def _econ_item(it: dict) -> dict:
             **({"same_value": "·".join(it["consensus"])} if same else {})}
 
 
+TIME_VARIES = " (시각 변동 가능)"
+
+
+def mark_time_varies(it: dict, kst: datetime) -> None:
+    """발표 시각을 kst 로 바꾸고 '(시각 변동 가능)' 표시 (text 앞 'HH:MM ' 도 고침)."""
+    old = it["kst"]
+    it["kst"], it["kst_date"], it["time_varies"] = kst, kst.date(), True
+    text = it.get("text", "")
+    if old and text.startswith(old.strftime("%H:%M ")):
+        text = kst.strftime("%H:%M ") + text[6:]
+    if TIME_VARIES not in text:
+        text += TIME_VARIES
+    it["text"] = text
+
+
+def cross_check_times(items: list[dict], other: list[dict]) -> list[str]:
+    """나스닥과 보조 캘린더(ForexFactory)의 같은 지표 시각이 다르면 앞선 시각 + '(시각 변동 가능)' (12/15 [E]:
+    일본은행 금리 결정 나스닥 12:00 / ForexFactory 12:30 KST [실제: 12/15 16:5x 두 출처 조회] → 아침 12:30·마감 12:00 으로 달랐음).
+    출처 순서는 브리핑 종류와 상관없이 나스닥 → 보조 캘린더."""
+    by = {}
+    for o in other:
+        if o.get("kst"):
+            by.setdefault(o["name"], o)
+    msgs = []
+    for it in items:
+        o = by.get(it["name"])
+        if not o or not it.get("kst") or o["kst"] == it["kst"]:
+            continue
+        msgs.append(f"{it['name']} 발표 시각 다름: 나스닥 {it['kst']:%H:%M} / ForexFactory {o['kst']:%H:%M} KST → 앞선 시각 + (시각 변동 가능)")
+        mark_time_varies(it, min(it["kst"], o["kst"]))
+    return msgs
+
+
 FOMC_NAMES = {"미국 FOMC 금리 결정": (14, 0), "연준 의장 기자회견": (14, 30)}
 
 
@@ -387,7 +420,10 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
                     except Exception:  # noqa: BLE001
                         ff_rows = []
                 have = {i["name"] for i in day_items}
-                extra = [i for i in parse_econ(ffcal.to_nasdaq_rows(ff_rows, d), econ_query_day(d)) if i["name"] not in have]
+                ff_items = parse_econ(ffcal.to_nasdaq_rows(ff_rows, d), econ_query_day(d))
+                for msg in cross_check_times(day_items, ff_items):
+                    errors.append(f"econ calendar {d}: {msg}")
+                extra = [i for i in ff_items if i["name"] not in have]
                 if extra:
                     errors.append(f"econ calendar {d}: 나스닥 응답에 없던 {len(extra)}건을 보조 캘린더(ForexFactory)로 보충 "
                                   f"({', '.join(i['name'] for i in extra[:3])})")

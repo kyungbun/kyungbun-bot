@@ -807,6 +807,40 @@ def check_other_estimate(text: str, snap: dict) -> list[str]:
     return out
 
 
+_SRC_TAIL = re.compile(r"\(([^()]{2,15})\)\s*$")
+_GENERIC = {"하락", "상승", "급락", "급등", "약세", "강세", "종목", "오전", "오후", "주가", "영향", "소식", "기대", "우려",
+            "전망", "발표", "이후", "관련", "가운데", "속에", "따른", "보도", "기사"}
+
+
+def _topic_words(line: str) -> set[str]:
+    body = _SRC_TAIL.sub("", line)
+    body = re.sub(r"[🔺🔽]?[+-]?\d[\d,.]*%?", " ", body)
+    words = {re.sub(r"(?:이|가|은|는|을|를|에|의|과|와|로|으로|에서|에도)$", "", w) for w in re.findall(r"[가-힣A-Za-z]{2,}", body)}
+    return {w for w in words if len(w) >= 2 and w not in _GENERIC}
+
+
+def check_same_article(text: str) -> list[str]:
+    """같은 기사가 '재료'와 강세·약세 종목 섹션에 같이 쓰이면 실패 (12/15 [E] [실제: 12/15 12:30 초안 재료 '시장금리 하락 → 은행주 급락'과
+    약세 종목 하나금융·신한지주가 같은 기사]). 같은 언론사 + 주제 낱말 2개 이상 겹침으로 판단."""
+    secs = _sections(text)
+    mats = [ln for h, ls in secs.items() if "재료" in h for ln in ls]
+    stocks = [ln for h, ls in secs.items() if re.search(r"강세|약세", h) for ln in ls]
+    out = []
+    for m in mats:
+        ms = _SRC_TAIL.search(m.strip())
+        if not ms:
+            continue
+        mw = _topic_words(m)
+        for st in stocks:
+            ss = _SRC_TAIL.search(st.strip())
+            if ss and ss.group(1).strip() == ms.group(1).strip():
+                common = mw & _topic_words(st)
+                if len(common) >= 2:
+                    out.append(f"같은 기사가 재료·종목 섹션에 중복({ms.group(1)}: {', '.join(sorted(common)[:3])}) → 한 섹션에만")
+                    break
+    return out
+
+
 def check_materials(text: str, snap: dict) -> list[str]:
     """12:30 등 '재료' 섹션 (12/14 [D] [실제: 12/14 12:30 초안 엔키화이트햇 재료·강세 중복, 'HMM이 하락' 등락률 없음]):
     강세·약세 종목 섹션에 쓴 종목은 재료에 쓰지 않고, 재료 줄의 종목엔 그 줄에 등락률(%)이 있어야 함."""
@@ -828,6 +862,23 @@ def check_materials(text: str, snap: dict) -> list[str]:
                     out.append(f"재료·종목 섹션 중복: {n} → 종목 섹션에 있으니 재료에서 빼기")
                 elif "%" not in ln:
                     out.append(f"재료 줄 종목 등락률 없음: {n} → 수집 등락률을 붙이거나 종목명 빼기")
+    return out
+
+
+NIGHT_FUTURES = re.compile(r"야간\s?선물[^\n]{0,30}?\d+(?:\.\d+)?\s?%|\d+(?:\.\d+)?\s?%[^\n]{0,15}?야간\s?선물")
+
+
+def check_night_futures(text: str, snap: dict) -> list[str]:
+    """코스피200 야간선물 수치 인용 금지 (CLAUDE.md 결정 2026-12-08: 쓸 수 있는 출처 없음, 국장 출발 신호는 EWY).
+    [실제: 12/15 아침 체크포인트 '야간선물이 0.94% 하락했다는 보도 (톱스타뉴스)']. 비경제 매체 인용도 실패."""
+    from .sources.news import NON_ECON_SOURCE
+    out = []
+    for ln in text.splitlines():
+        if NIGHT_FUTURES.search(ln):
+            out.append(f"야간선물 수치 인용 금지(출처 없음, EWY 로 대신): '{ln.strip()[:40]}'")
+        for m in re.finditer(r"\(([^()]{2,20})\)\s*$", ln.strip()):
+            if NON_ECON_SOURCE.search(m.group(1)):
+                out.append(f"비경제 매체 인용: ({m.group(1)})")
     return out
 
 
@@ -963,6 +1014,8 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_checkpoint_numbers(text, snap)
     fails += check_other_estimate(text, snap)
     fails += check_materials(text, snap)
+    fails += check_same_article(text)
+    fails += check_night_futures(text, snap)
     fails += check_live_title(text, snap)
     fails += check_rate_decimals(text, snap)
     fails += check_weekly_kr_point(text, snap)

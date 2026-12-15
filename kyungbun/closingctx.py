@@ -19,7 +19,7 @@ from . import state
 INDEX_NAME = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
 FLOW_ACTORS = (("외국인", "외국인(억원)"), ("기관", "기관(억원)"), ("개인", "개인(억원)"))
 OTHER_BIG = 5000.0              # 기타법인 '큰 순매수' 기준 (억원)
-STREAK_LOOKBACK = 5
+STREAK_LOOKBACK = 20            # 12/15 [E]: 기타법인은 5일만 거슬러 6거래일에서 끊겼음 (12/07 누락) → 외국인 등과 같게 20일
 SEMIS = ("삼성전자", "SK하이닉스")
 SLOT_LABEL = {"early": "10:00", "midday": "12:30", "morning": "아침", "closing": "마감", "alert": "속보"}
 # 테마로 묶을 종목 (그날 다룬 종목 중 2개 이상 같은 테마면 한 줄로)
@@ -123,10 +123,12 @@ def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holiday
         sign = 1 if v > 0 else -1
         amounts = [(today.isoformat(), v)]
         used = [f]
+        capped = True                            # 거슬러 본 기간 끝까지 이어지면 'N거래일 이상'
         for d in _prev_days(today, STREAK_LOOKBACK, holidays):
             pf = (load(d) or {}).get(code)
             pv = _other(pf) if pf else None
             if pv is None or pv * sign < OTHER_BIG:
+                capped = False
                 break
             amounts.append((d.isoformat(), pv))
             used.append(pf)
@@ -137,7 +139,7 @@ def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holiday
             est = any(_other_est(x) for x in used)
             # 12/14 [D]: '큰' 삭제 (기준 없는 수식어), 추정 값이 섞이면 '기타법인(추정)'
             out[code] = {"days": len(amounts), "side": side, "amounts": amounts, "total": total, "estimated": est,
-                         "text": f"{INDEX_NAME.get(code, code)} 기타법인{'(추정)' if est else ''} {len(amounts)}거래일 연속 {side}, "
+                         "text": f"{INDEX_NAME.get(code, code)} 기타법인{'(추정)' if est else ''} {len(amounts)}거래일{' 이상' if capped else ''} 연속 {side}, "
                                  f"누적 {fmt_eok(total)} ({days})"}
     return out
 
@@ -150,7 +152,7 @@ def flow_streaks(today: date, flows: dict, holidays=(), load=None, snap_dir: Pat
     [{code, actor, days, side, amounts, total, text}]
     text: '코스피 외국인 4거래일 연속 순매도, 누적 -2조 9,758억 (12/07 -5,863억 · 12/08 -10,048억 · ...)'"""
     load = load or (lambda d: _closing_flows(d, snap_dir))
-    prev = [(d, load(d) or {}) for d in _prev_days(today, STREAK_LOOKBACK * 2, holidays)]
+    prev = [(d, load(d) or {}) for d in _prev_days(today, STREAK_LOOKBACK, holidays)]
     out = []
     for code, f in (flows or {}).items():
         for actor, key in FLOW_ACTORS:

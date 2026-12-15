@@ -34,3 +34,12 @@ items:
   - id: 2026-12-14b-preview-closing
     cmd: preview closing --no-ai
     why: "[D-5·8] 마감: 기타법인(추정) 연속 기록·'큰' 삭제, 코스피·코스닥 장중 고저 시각(5분봉, 둘 다 있을 때만) (AI 없이, 발송 안 함)"
+  - id: 2026-12-15-remarks-check
+    cmd: remarks 2026-12-07 2026-12-15 --check
+    why: "12/7~12/15 실제 발송본 한마디 구조 검사 + 본문 중복 의심 (AI 없음)"
+  - id: 2026-12-15-preview-morning
+    cmd: preview morning --no-ai
+    why: "[E] 아침: 야간선물·비경제 매체 제외, 일본은행 시각(앞선 시각+변동 가능)·부등호 제거, 실적 예상치 출처 (AI 없이, 발송 안 함)"
+  - id: 2026-12-15-preview-closing
+    cmd: preview closing --no-ai
+    why: "[E] 마감: 기타법인(추정) 연속 기록이 12/07부터 세는지(20거래일까지), 실적 '예상 상회 +x%' 표기 (AI 없이, 발송 안 함)"

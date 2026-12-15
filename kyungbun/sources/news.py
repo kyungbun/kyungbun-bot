@@ -21,6 +21,9 @@ FOREIGN_MARKET = re.compile(r"VN\s?-?\s?(?:지수|Index)|베트남|호치민|하
 HOME_MARKET = re.compile(r"코스피|코스닥|국내\s?증시|한국\s?증시|국장|뉴욕\s?증시|미국\s?증시|미국장|S&P|나스닥|다우|"
                          r"외국인|원/달러|원·달러|FOMC|연준")
 FOREIGN_SOURCE = re.compile(r"\.(?:vn|in|id|ph|th|my)$", re.I)
+# 12/15 [E]: 연예·스포츠 등 비경제 매체 제외 [실제: 12/15 아침 체크포인트가 '야간선물 0.94% 하락 (톱스타뉴스)' 인용]
+NON_ECON_SOURCE = re.compile(r"톱스타|스타뉴스|스타투데이|스포츠|OSEN|엑스포츠|마이데일리|텐아시아|뉴스엔|iMBC\s?연예|"
+                             r"연예|엔터|디스패치|bntnews|싱글리스트|티브이데일리|TV리포트|STARNEWS", re.I)
 
 
 def unrelated(item: dict) -> str:
@@ -28,6 +31,8 @@ def unrelated(item: dict) -> str:
     title, src = item.get("title", ""), item.get("source", "")
     if FOREIGN_SOURCE.search(src.strip()):
         return f"해외 매체({src})"
+    if NON_ECON_SOURCE.search(src.strip()):
+        return f"비경제 매체({src})"
     if FOREIGN_MARKET.search(title) and not HOME_MARKET.search(title):
         return "다른 나라 증시 기사"
     return ""

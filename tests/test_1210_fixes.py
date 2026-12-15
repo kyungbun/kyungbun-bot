@@ -74,14 +74,14 @@ def test_earnings_result_line_from_calendar_and_articles():
     rows = [dict(AVGO, eps="$3.62", surprise="4.93")]
     out, warns = releases.earnings_results(start, now, [], get=lambda u, d: rows if d == date(2026, 12, 9) else [],
                                            surprise_of=lambda s: [])
-    assert out[0]["lines"] == ["브로드컴(AVGO) 실적: EPS 3.62달러 · 예상 3.45달러 → 예상 상회(+4.9%)"]
+    assert out[0]["lines"] == ["브로드컴(AVGO) 실적: EPS 3.62달러 · 예상 3.45달러 → 예상 상회 +4.9%"]   # 12/15 [E] 표기
     assert out[0]["time"] == "12/10 새벽" and not warns
     # 2) 일정·서프라이즈 표에 없음 → 기사 2곳 일치 (3.40 [임의], 언론사 [임의])
     texts = [("한국경제", "브로드컴 4분기 주당순이익(EPS) 3.40달러, 예상치 3.45달러"),
              ("연합뉴스", "브로드컴, EPS 3.40달러로 예상치 3.45달러 밑돌아")]
     out, warns = releases.earnings_results(start, now, [], get=lambda u, d: [AVGO] if d == date(2026, 12, 9) else [],
                                            surprise_of=lambda s: [], texts_of=lambda qs: texts)
-    assert out[0]["lines"] == ["브로드컴(AVGO) 실적: EPS 3.40달러 · 예상 3.45달러 → 예상 하회(-1.4%)"]
+    assert out[0]["lines"] == ["브로드컴(AVGO) 실적: EPS 3.40달러 · 예상 3.45달러 → 예상 하회 -1.4%"]
     assert any("기사 2곳 일치" in w for w in warns)
     # 기사 예상치가 2곳 일치하지 않으면 나스닥 예상치와 섞지 않고 실제치만
     texts2 = [("한국경제", "브로드컴 주당순이익 3.91달러, 예상치 3.83달러"), ("연합뉴스", "브로드컴 EPS 3.91달러")]  # [임의: 언론사]
