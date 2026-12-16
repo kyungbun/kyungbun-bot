@@ -101,6 +101,9 @@ def _get_once(url: str, day: date) -> list[dict]:
 
 
 CALENDAR_FAILED = "경제지표 일정: 모든 날짜 수집 실패 (나스닥·보조 캘린더 모두)"   # 본문 '일정을 불러오지 못했습니다' 표시용
+# 12/16 [F]10: 하루만 실패한 날(나스닥 빈 응답 6회 + 보조 캘린더에도 없음)은 그 날짜를 알려 본문에 표시 (0건으로 쓰지 않게)
+# [실제: 12/15 17:07 배포 뒤 점검 DM - 12/21 나스닥 빈 응답 6회 연속]
+DAY_FAILED = "경제지표 일정 날짜 수집 실패"
 NASDAQ_READ = 15            # [실제: 12/13 23:2x curl] 나스닥 캘린더 응답 8~10초 → 읽기 10초로는 끊김
 FETCH_WORKERS = 6           # 날짜별 요청을 동시에 (순서대로면 16건 x 9초 = 2분 넘음)
 
@@ -137,6 +140,12 @@ def _get(url: str, day: date, tries: int = 6, wait: float = 1.0) -> list[dict]:
     raise ValueError(f"나스닥 빈 응답 {tries}회 연속 (No record found)")
 
 
+def failed_span(et_day: date) -> str:
+    """미국 동부 날짜 하루치 응답이 덮는 한국 날짜: 그날 밤 ~ 다음 날 낮 → '12/21(월)~12/22(화)'."""
+    nxt = et_day + timedelta(days=1)
+    return f"{et_day.month}/{et_day.day}({WEEKDAYS[et_day.weekday()]})~{nxt.month}/{nxt.day}({WEEKDAYS[nxt.weekday()]})"
+
+
 def korean_name(country: str, event: str) -> str | None:
     for c, pattern, name in KEY_EVENTS:
         if c == country and re.search(pattern, event):
@@ -171,6 +180,16 @@ def event_times(rows: list[dict], query_day: date) -> list[tuple[str, str, date,
     return out
 
 
+# 12/16 [F]9: 나스닥 '한국 수출' 행 중 관세청 월간 발표(매월 1일, 휴일이면 하루이틀 뒤)가 아닌 날짜는 싣지 않음.
+# [실제: 나스닥 조회 12/16] 12/16 09:00 행 발표 100.3%·예상 100.2%·이전 93.9% 는 12/01 09:00 행(발표 100.2%·이전 93.9%)을
+# 되풀이한 값이고, 12/16 은 관세청 발표일이 아님 (12/11 관세청 12월 1~10일 +83.4% [실제: 연합뉴스 등 12/11 기사], 나스닥엔 그 행 없음).
+KOREA_EXPORTS_MAX_DAY = 3
+
+
+def korea_exports_ok(name: str, kst_date: date) -> bool:
+    return name != "한국 수출" or kst_date.day <= KOREA_EXPORTS_MAX_DAY
+
+
 def parse_econ(rows: list[dict], query_day: date) -> list[dict]:
     """API(date=query_day) 응답 중 주요 지표만: [{"kst", "kst_date", "et_date", "name", "text"}]"""
     picked: dict[tuple, dict] = {}
@@ -183,6 +202,8 @@ def parse_econ(rows: list[dict], query_day: date) -> list[dict]:
         local = et.astimezone(LOCAL_TZ[country]) if et and country in LOCAL_TZ else None
         if local and not 5 <= local.hour <= 22:
             continue        # 현지 시각이 한밤중이면 날짜·시간대 해석이 틀린 것 → 싣지 않음 (테스트로 감시)
+        if not korea_exports_ok(name, kst_date):
+            continue
         key = (kst_date, kst, name)
         item = picked.setdefault(key, {"kst": kst, "kst_date": kst_date, "et_date": et_day, "name": name,
                                        "flag": FLAG.get(country, ""), "consensus": [], "previous": [],
@@ -442,6 +463,7 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
                 else:
                     failed_days += 1
                     errors.append(f"econ calendar {d}: {type(e).__name__}: {e} (보조 캘린더에도 없음)")
+                    errors.append(f"{DAY_FAILED}: {d.isoformat()}")
             try:
                 earn = parse_earnings(_rows(EARN_URL, d), d, min_cap_billion, earnings_per_day)
                 check_eps(earn)
@@ -451,6 +473,7 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
         d += timedelta(days=1)
     if days and failed_days == len(days):
         errors.insert(0, CALENDAR_FAILED)
+        errors[:] = [e for e in errors if not e.startswith(DAY_FAILED)]     # 전체 실패면 날짜별 표시는 필요 없음
     if fomc_days is not None:
         econ = check_fomc(econ, fomc_days, et_start, end)
     items += econ

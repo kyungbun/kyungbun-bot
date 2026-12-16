@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import writer
@@ -762,6 +762,86 @@ def check_checkpoint_numbers(text: str, snap: dict) -> list[str]:
     return out
 
 
+# 12/16 [F]4: 첫 문장·체크포인트의 '~를 앞둔/앞두고' 일정 언급은 DATA 오늘·내일 일정에 있는 것만
+# [실제: 12/16 07:45 아침 초안 '미국 물가·소비 지표를 앞둔' - PPI 는 12/15 22:30 에 이미 발표]
+AHEAD = re.compile(r"앞둔|앞두고|앞둬|대기하는|기다리는")
+AHEAD_TOPICS = {
+    "물가": r"CPI|PPI|PCE|물가",
+    "소비": r"소매판매|소비|PCE|미시간",
+    "고용": r"고용|실업|JOLTS|ADP",
+    "금리": r"FOMC|금리|기자회견|연준|ECB|일본은행|한국은행",
+    "통화정책": r"FOMC|금리|기자회견|연준|ECB|일본은행|한국은행",
+    "FOMC": r"FOMC|기자회견",
+    "GDP": r"GDP",
+    "성장률": r"GDP",
+    "PMI": r"PMI|ISM",
+    "제조업": r"PMI|ISM|제조업|엠파이어",
+    "수출": r"수출|무역",
+    "무역": r"수출|무역",
+    "CPI": r"CPI",
+    "PPI": r"PPI",
+    "PCE": r"PCE",
+    "실업수당": r"실업수당",
+}
+
+
+def _near_events(snap: dict) -> list[str] | None:
+    """DATA 오늘·내일 일정 문장들. 일정 키가 없거나 수집 실패면 None(판단 안 함)."""
+    keys = ("today_events", "tomorrow_events", "this_week_events", "tonight_us")
+    if snap.get("calendar_failed") or not any(k in snap for k in keys):
+        return None
+    out = [str(x) for k in ("today_events", "tomorrow_events", "tonight_us") for x in snap.get(k) or []]
+    try:
+        today = date.fromisoformat(str(snap.get("as_of", ""))[:10])
+    except ValueError:
+        today = None
+    for d in snap.get("this_week_events") or []:
+        if today and d.get("date") in (today.isoformat(), (today + timedelta(days=1)).isoformat()):
+            out += [str(x) for x in d.get("items") or []]
+    return out
+
+
+def check_ahead_events(text: str, snap: dict) -> list[str]:
+    events = _near_events(snap)
+    if events is None:
+        return []
+    pool = " ".join(events)
+    body = [l.strip() for l in text.splitlines() if l.strip()]
+    targets = [("첫 문장", " ".join(body[1:2]))]
+    targets += [("체크포인트", ln) for head, lines in _sections(text).items() if "체크포인트" in head for ln in lines]
+    fails = []
+    for where, line in targets:
+        for sent in re.split(r"(?<=[.!?])\s+|\n", line):
+            for m in AHEAD.finditer(sent):
+                clause = sent[max(0, m.start() - 30):m.start()]
+                for word, rx in AHEAD_TOPICS.items():
+                    if word in clause and not re.search(rx, pool):
+                        fails.append(f"{where}의 '{clause.strip()[-20:]}{m.group()}': '{word}' 일정이 DATA 오늘·내일 일정에 없음 "
+                                     f"(이미 발표된 지표면 '앞둔' 대신 결과로, 아니면 빼기)")
+    return list(dict.fromkeys(fails))
+
+
+PCT_TOKEN = re.compile(r"[🔺🔽]?\s?[-+]?\d[\d,]*(?:\.\d+)?\s?%")
+
+
+def check_ewy_price(text: str, snap: dict) -> list[str]:
+    """12/16 [F]5: 국장 출발 신호 EWY 줄에 가격 필수 [실제: 12/16 07:45 아침 초안 '한국 ETF(EWY) 🔽-3.30%'].
+    가격이 없으면 '가격 확인 못 함'(시세 시각과 함께)이어야 통과."""
+    if not any(r.get("symbol") == "EWY" for r in snap.get("global_markets") or []):
+        return []
+    out = []
+    for head, lines in _sections(text).items():
+        if "국장 출발" not in head:
+            continue
+        for ln in lines:
+            if "EWY" not in ln or "가격 확인 못 함" in ln:
+                continue
+            rest = PCT_TOKEN.sub("", ln.replace("EWY", ""))
+            if not re.search(r"\d", rest):
+                out.append(f"EWY 줄에 가격 없음: '{ln[:40]}' → 가격과 등락률 (가격이 없으면 '가격 확인 못 함'과 시세 시각)")
+    return out
+
+
 COMMODITY_SYMBOLS = {"CL=F", "BZ=F", "GC=F", "SI=F", "HG=F", "NG=F"}
 COMMODITY_WORDS = re.compile(r"WTI|유가|브렌트|원유|(?:^|\s)금\s|은\s|구리|천연가스")
 
@@ -891,7 +971,13 @@ def check_calendar_failed(text: str, snap: dict) -> list[str]:
         out.append(f"일정 수집 실패인데 '{NO_EVENTS_TEXT}' → '{CAL_FAILED_TEXT}'")
     if failed and CAL_FAILED_TEXT not in text:
         out.append(f"일정 수집 실패 표시 없음 → '• {CAL_FAILED_TEXT}'")
-    if not failed and CAL_FAILED_TEXT in text:
+    part = (snap or {}).get("next_week_failed_days") or [] if (snap or {}).get("kind") == "weekly" else []
+    for span in part:                         # 12/16 [F]10: 일부 날짜만 실패
+        if not any(span in ln and CAL_FAILED_TEXT in ln for ln in text.splitlines()):
+            out.append(f"다음 주 일정 {span} 수집 실패 표시 없음 → '• {span} 경제지표: {CAL_FAILED_TEXT}'")
+    if part and NO_EVENTS_TEXT in text:
+        out.append(f"일부 날짜 일정 수집 실패인데 '{NO_EVENTS_TEXT}'")
+    if not failed and not part and CAL_FAILED_TEXT in text:
         out.append(f"일정 수집은 됐는데 '{CAL_FAILED_TEXT}' 문구가 있음")
     return out
 
@@ -1012,6 +1098,8 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_calendar_labels(text)
     fails += check_calendar_failed(text, snap)
     fails += check_checkpoint_numbers(text, snap)
+    fails += check_ahead_events(text, snap)
+    fails += check_ewy_price(text, snap)
     fails += check_other_estimate(text, snap)
     fails += check_materials(text, snap)
     fails += check_same_article(text)

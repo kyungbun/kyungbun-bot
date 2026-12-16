@@ -6,6 +6,7 @@
   python -m kyungbun regen 2026-12-07          그날 4개 브리핑을 새 코드로 다시 만들어 수정 전/후 비교 (관리자 DM)
   python -m kyungbun replaycheck 2026-12-07    스냅샷 원본 값 vs 재현 값 나란히 (AI·외부 요청 없음)
   python -m kyungbun flashreplay "2026-12-10 04:00"  그 시각 발표 지표의 자동 속보 ①② 를 실제 데이터로 재현 (발송 안 함)
+  python -m kyungbun flashlog 2026-12-15          그날 지표 자동 속보 처리 기록 (발송·검수 요청·대상 아님, 게이트 통과 시각; 읽기만)
   python -m kyungbun remarks 2026-12-07 2026-12-13   그 기간 채널 발송본의 '경분이 한마디' 목록 (읽기만, AI·외부 요청 없음)
 """
 from __future__ import annotations
@@ -160,6 +161,8 @@ def main(argv=None):
     rc.add_argument("--kind", default="morning", choices=KINDS)
     fr = sub.add_parser("flashreplay", help="지표 자동 속보 ①② 를 실제 데이터로 재현 (발송 안 함)")
     fr.add_argument("when", help="발표 시각(KST), 예: '2026-12-10 04:00'")
+    fl = sub.add_parser("flashlog", help="그날 지표 자동 속보 처리 기록 (읽기만, AI·외부 요청 없음)")
+    fl.add_argument("day", type=date.fromisoformat, help="예: 2026-12-15")
     rm = sub.add_parser("remarks", help="기간 안 채널 발송본의 '경분이 한마디' 목록 (톤 분석용, 읽기만)")
     rm.add_argument("start", type=date.fromisoformat)
     rm.add_argument("end", type=date.fromisoformat)
@@ -200,6 +203,9 @@ def main(argv=None):
     elif args.cmd == "flashreplay":
         from .flash import replay
         print(replay(settings, args.when))
+    elif args.cmd == "flashlog":
+        from .flash import flashlog_report
+        print(flashlog_report(settings, args.day))
     elif args.cmd == "remarks":
         from . import remarks
         rows = remarks.sent_between(args.start, args.end)

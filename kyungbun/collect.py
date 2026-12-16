@@ -398,7 +398,10 @@ def _calendar_items(settings: Settings, errors, start: date, end: date,
         items, errs = [], [f"{econcal.CALENDAR_FAILED}: {type(e).__name__}: {e}"]
     if status is not None and any(e.startswith(econcal.CALENDAR_FAILED) for e in errs):
         status["failed"] = True
-    errors += errs
+    if status is not None:                     # 12/16 [F]10: 하루만 실패한 날 (본문에 그 날짜 표시)
+        status["failed_days"] = [econcal.failed_span(date.fromisoformat(e.split(": ", 1)[1]))
+                                 for e in errs if e.startswith(econcal.DAY_FAILED)]
+    errors += [e for e in errs if not e.startswith(econcal.DAY_FAILED)]
     from . import releases
     from .sources import ffcal
     ff = _try(errors, "ForexFactory 일정(전년비·전월비 구분)", ffcal.fetch) or []
@@ -838,9 +841,13 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         def _next_week(errs):
             warns: list[str] = []
             st: dict = {}
-            return _calendar(settings, errs, start, end, warnings=warns, status=st), warns, bool(st.get("failed"))
+            ev = _calendar(settings, errs, start, end, warnings=warns, status=st)
+            return ev, warns, bool(st.get("failed")), st.get("failed_days") or []
         res = stage(snap, errors, "다음 주 일정", _next_week, B["다음 주 일정"], None)
-        snap["next_week_events"], snap["calendar_warnings"], failed = res if res else ([], [], True)
+        snap["next_week_events"], snap["calendar_warnings"], failed, part = res if res else ([], [], True, [])
+        snap["next_week_failed_days"] = [] if failed else part      # 일부 날짜만 실패: 그 날짜에 '일정을 불러오지 못했습니다'
+        for span in snap["next_week_failed_days"]:
+            snap["calendar_warnings"].append(f"다음 주 일정 {span} 경제지표 수집 실패(나스닥 빈 응답·보조 캘린더 없음) → 본문에 그 날짜 표시")
         snap["calendar_warnings"] = list(snap["calendar_warnings"])
         snap["next_week_events_failed"] = failed       # 예산 초과·실패: 본문 '일정을 불러오지 못했습니다' (0건과 구분)
         if failed:

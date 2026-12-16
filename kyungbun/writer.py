@@ -38,6 +38,8 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
    (라) 분위기(상승·하락·보합)에 따라 정해진 감정 공식을 따르지 않는다. 분위기는 어떤 사실을 고를지에만 영향을 준다.
    (마) DATA recent_remarks(최근 한마디), previous_sent(전날 같은 시간대 발송본), previous_sent_today(오늘 바로 앞 발송본)의 첫 인사·한마디와 같은 문장 구조·같은 끝맺음·같은 핵심 비유를 쓰지 않는다. 오늘의 첫 인사도 같은 기준으로 새로 쓴다.
    (바) 매수·매도 권유, 응원 구호, 느낌표 남발, 이모지, 상투적인 AI 말투를 쓰지 않는다.
+   (사) 기준 시점이 다른 숫자끼리(미국 종가 기준 하루 등락과 그 뒤 실시간 선물 등락처럼) 방향을 비교하거나 엇갈렸다고 쓰지 않는다. 비교하려면 두 숫자의 기준 시점이 같아야 한다.
+   (아) 수급 숫자(주체별 순매수·순매도)와 지수 방향을 원인과 결과로 단정하지 않는다. 같은 시간에 함께 나타난 사실로만 쓴다.
 10. 숫자(지수·등락률·환율)가 있는 섹션은 제목 끝 괄호에 언제 기준인지 DATA basis 값을 그대로 쓴다. 각 값의 basis(미국 종가/실시간)가 섹션 제목의 기준과 다르면 그 섹션에 넣지 않는다. 예: '📊 지난주 성적표 (12/4(금) 종가 기준, 1주 전 대비)', '💱 환율·원자재 (12/7 07:45 기준)'. 미국 종가 항목(global_markets 의 basis 가 '미국 종가')과 실시간 항목(환율·선물·원자재·비트코인)을 한 섹션에 섞지 않는다. 예외: 🇰🇷 국장 출발 신호 블록은 EWY(미국 종가)와 미국 지수 선물(실시간)을 함께 두고, 제목 괄호에 DATA basis.kr_open 을 그대로 써서 두 기준을 모두 밝힌다.
 11. 맨 마지막 줄은 정확히 다음 문장이다: {DISCLAIMER}
 12. 여러 기사를 한 문장으로 합칠 때, 각 사건·원인이 원문 기사에서 어느 기업의 것인지 확인한다. 서로 다른 기사의 원인을 한 주어로 묶지 않는다. 예: '테슬라, 스페이스X 합병 논의 종료' 기사와 '엔비디아 하락' 기사가 따로 있으면 '테슬라와 엔비디아가 합병 무산 여파로 급락'이 아니라 '테슬라는 스페이스X와의 합병 논의 종료 소식에 하락했고, 엔비디아도 약세였습니다'처럼 나눠 쓴다. 한 기사에 함께 나오지 않는 기업들을 '~여파로', '~때문에' 같은 원인 표현으로 묶지 않는다.
@@ -78,7 +80,7 @@ FORMATS = {
 ※ 금리(미국 10년물 등) 수준은 소수 둘째 자리 그대로(DATA price): '4.88%' (세 자리 '4.883%' 금지)
 ※ 값에 vs 가 있으면 줄 끝 괄호에 그대로 쓴다: 원/달러 '(전일 서울 종가 대비)'.
 
-🇰🇷 국장 출발 신호 (DATA basis.kr_open) (DATA global_markets 중 section 이 kr_open 인 것. 첫 줄 한국 ETF(EWY) 등락률, 바로 아래 줄 미국 지수 선물. 미국 블록·환율 블록에는 다시 쓰지 않는다)
+🇰🇷 국장 출발 신호 (DATA basis.kr_open) (DATA global_markets 중 section 이 kr_open 인 것. 첫 줄 한국 ETF(EWY) 가격과 등락률(가격을 빼지 않는다. DATA 에 EWY price 가 없으면 '가격 확인 못 함'과 시세 시각 as_of 를 쓴다), 바로 아래 줄 미국 지수 선물. 미국 블록·환율 블록에는 다시 쓰지 않는다)
 ※ 미국 지수 선물은 한 줄에 가격(지수 수준)과 등락률을 함께, 나스닥100 선물 먼저: '• 나스닥100 선물 26,533 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% (미국 정규장 마감 06:00 이후)'. 나스닥 선물은 나스닥100 기준이라 미국장 블록의 나스닥(종합) 지수와 숫자가 다르다: 반드시 DATA 이름 그대로 '나스닥100 선물'로 쓰고 '나스닥 선물'로 줄이지 않는다. 선물 등락률을 미국 현물 지수의 하루 등락처럼 설명하지 않는다. DATA 에 없는 선물은 쓰지 않는다.
 
 📊 지난주 코스피·코스닥 (week_start 가 true 이고 DATA last_week_kr 가 있을 때만, 딱 한 줄): '📊 지난주 코스피 5,241.55 (🔺+6.63%) · 코스닥 711.39 (🔺+0.34%)'
@@ -223,7 +225,7 @@ FORMATS = {
 • next_week_events 를 요일별로 정리한다. 시각은 모두 한국 시간이다: '12/15(화) 22:30 🇺🇸 미국 PPI (전년비 이전 6.5%, 전월비 예상 -0.2%·이전 0.3%)'
 • 각 일정의 괄호(예상·이전, 전년비·전월비·예금금리 같은 기준, '구분 확인 필요')는 DATA 문구 그대로 옮긴다. 기준을 빼고 숫자만 합치지 않는다
 • 실적 발표는 '브로드컴(AVGO) 실적 (12/12 새벽)'처럼. 이미 중요도 순으로 골라 둔 목록이라 하나도 빼거나 더하지 않는다
-• DATA next_week_events_failed 가 true 면 '• 일정을 불러오지 못했습니다' 한 줄만 쓴다. 실패가 아니고 next_week_events 가 비었을 때만 '확인된 주요 일정이 없습니다'. 어느 경우도 기사에서 일정을 지어내지 않는다
+• DATA next_week_events_failed 가 true 면 '• 일정을 불러오지 못했습니다' 한 줄만 쓴다. DATA next_week_failed_days 의 날짜마다 '• (그 날짜) 경제지표: 일정을 불러오지 못했습니다' 한 줄을 일정 목록 맨 앞에 쓰고, 그 날짜에 일정이 없다고 쓰지 않는다. 실패가 아니고 next_week_events 가 비었을 때만 '확인된 주요 일정이 없습니다'. 어느 경우도 기사에서 일정을 지어내지 않는다
 
 📰 읽어볼 기사 (3개 이내, 제목 그대로 + 언론사)
 
@@ -567,6 +569,12 @@ def futures_line(rows: list[dict]) -> str:
         f" ({vs})" if vs else "")
 
 
+def no_price(r: dict) -> str:
+    """12/16 [F]5: 가격이 없으면 등락률만 쓰지 않고 '가격 확인 못 함 (시세 MM/DD HH:MM)'."""
+    pct = f" {_fmt_pct(r.get('change_pct'))}" if r.get("change_pct") is not None else ""
+    return f"가격 확인 못 함 (시세 {r['as_of']}){pct}" if r.get("as_of") else f"가격 확인 못 함 (시세 시각 모름){pct}"
+
+
 def _fmt_row(r: dict) -> str:
     """가격 + 등락. 금리는 bp(0.01%p) 단위."""
     if r.get("change_bp") is not None:
@@ -608,7 +616,8 @@ class TemplateWriter:
             if kr_open:
                 kb = basis.get("kr_open") or basis.get("us_close")
                 lines.append("\n🇰🇷 국장 출발 신호" + (f" ({kb})" if kb else ""))
-                lines += [f"• {r['name']} {_fmt_row(r)}" for r in kr_open if r.get("symbol") not in FUTURES_ORDER]
+                lines += [f"• {r['name']} {_fmt_row(r) if r.get('price') is not None else no_price(r)}"
+                          for r in kr_open if r.get("symbol") not in FUTURES_ORDER]
                 if futures_line(kr_open):
                     lines.append(f"• {futures_line(kr_open)}")
             lines.append("")
@@ -763,11 +772,12 @@ class TemplateWriter:
         lines.append("\n📅 다음 주 주요 일정")
         if snap.get("next_week_events_failed"):
             lines.append("• 일정을 불러오지 못했습니다")
+        lines += [f"• {span} 경제지표: 일정을 불러오지 못했습니다" for span in snap.get("next_week_failed_days") or []]
         if snap.get("next_week_events"):
             for day in snap["next_week_events"]:
                 _, mm, dd = day["date"].split("-")
                 lines += [f"• {int(mm)}/{int(dd)}({day['weekday']}) {item}" for item in day["items"]]
-        elif not snap.get("next_week_events_failed"):
+        elif not snap.get("next_week_events_failed") and not snap.get("next_week_failed_days"):
             lines.append("• 확인된 주요 일정이 없습니다")              # 실제로 0건일 때만
         if snap.get("news"):
             lines.append("\n📰 읽어볼 기사")

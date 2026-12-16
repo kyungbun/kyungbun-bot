@@ -63,9 +63,11 @@ def test_same_forecast_previous_body_shows_previous_only():
     # 나스닥 원본 행 [실제: 12/14 07:5x KST 나스닥 econ calendar 2026-12-15 조회, 한국 Exports 19:00 ET]
     row = {"gmt": "19:00", "country": "South Korea", "eventName": "Exports", "actual": "&nbsp;",
            "consensus": "100.2%", "previous": "100.2%"}
-    q = date(2026, 12, 15)
+    # 12/16 [F]9: 12/15(관세청 발표일 아님) 한국 수출 행은 이제 일정에서 빠짐 → 같은 값 표시 규칙은 날짜만 12/01 로 바꿔 확인 [임의: 날짜]
+    assert econcal.parse_econ([row], date(2026, 12, 15)) == []
+    q = date(2026, 12, 1)
     it = [i for i in econcal.parse_econ([row], q) if i["name"] == "한국 수출"][0]
-    assert it["text"] == "09:00 🇰🇷 한국 수출 (이전 100.2%)" and it["kst"].strftime("%m/%d %H:%M") == "12/15 09:00"
+    assert it["text"] == "09:00 🇰🇷 한국 수출 (이전 100.2%)" and it["kst"].strftime("%m/%d %H:%M") == "12/01 09:00"
     assert collect.calendar_warnings([it]) == ["일정 예상치와 이전치가 같음(예상 100.2%) → 본문엔 이전만: 09:00 🇰🇷 한국 수출 (이전 100.2%)"]
     diff = dict(row, consensus="98.0%")                                                     # [임의]
     assert "예상 98.0%" in econcal.parse_econ([diff], q)[0]["text"]

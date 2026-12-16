@@ -56,7 +56,7 @@ def test_econ_converts_to_kst_and_filters():
     assert "22:30 🇺🇸 미국 근원 소비자물가지수(CPI) (예상 2.9%, 이전 2.6%)" in t
     assert "22:30 🇺🇸 미국 신규 실업수당 청구건수 (예상 220K, 이전 215K)" in t
     assert {i["kst_date"] for i in fri if i["kst"]} == {date(2026, 12, 10)}     # 미국 목 08:30 = 한국 목 22:30
-    assert "🇰🇷 한국 수출 (이전 5.1%)" in t
+    assert not any("한국 수출" in x for x in t)     # 12/16 [F]9: 관세청 월간 발표일(1~3일)이 아닌 한국 수출 행은 뺌
 
 
 def test_earnings_big_caps_and_kst_dates():

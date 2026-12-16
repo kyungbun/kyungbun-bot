@@ -50,6 +50,7 @@ WHITELIST = {
     "preview": ([lambda v: v in KINDS], {"--offline": None, "--no-ai": None}),
     "replaycheck": ([_day], {"--kind": lambda v: v in KINDS}),
     "flashreplay": ([_when], {}),
+    "flashlog": ([_day], {}),
     "cost": ([], {"--days": lambda v: v.isdigit() and 0 < int(v) <= 60}),
     "check": ([], {}),
 }

@@ -1285,6 +1285,16 @@ def flashlog_text(st: dict, day: date) -> str:
     return "\n".join(out)
 
 
+def flashlog_report(settings, day: date, st: dict | None = None) -> str:
+    """CLI·배포 뒤 점검용 flashlog (읽기만): 그날 기록 + 지금 설정의 속보 대상 등급 (목록에 없는 지표는 '대상 아님')."""
+    c = cfg(settings)
+    st = st if st is not None else load_state()
+    return "\n".join([flashlog_text(st, day), "",
+                      "속보 대상 1등급: " + ", ".join(c["tier1"]),
+                      "속보 대상 2등급: " + ", ".join(c["tier2"]),
+                      "(두 목록에 없는 지표는 자동 속보 대상 아님 → 기록도 남지 않음)"])
+
+
 # ---------- ③ 과거 사례 (12/9 결정: 미국 CPI 전년비만, 중앙값, 부합은 생략) ----------
 HISTORY_FILE = Path(__file__).with_name("history_cpi_yoy.json")
 HISTORY_ITEMS = {"미국 소비자물가지수(CPI)": "전년비"}
