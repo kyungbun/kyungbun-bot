@@ -402,6 +402,13 @@ class ClaudeWriter:
         self.effort = effort
         self.judge_model = judge_model or model     # 검증·판정용 (12/10: Haiku 로 비용 절감)
 
+    def _create(self, **kw):
+        """모든 Claude 요청이 지나는 곳: AI 금지 모드면 막고, 아니면 횟수를 셈 (aiguard)."""
+        from . import aiguard
+        aiguard.before_call(kw.get("_purpose", "") or "Claude 요청")
+        kw.pop("_purpose", None)
+        return self.client.beta.messages.create(**kw)
+
     def _judge(self, prompt: str, system: str, max_tokens: int, purpose: str):
         """검증·판정 호출. Haiku 는 서버 쪽 거절 대체(fallbacks)를 지원하지 않아 그 옵션 없이 부름."""
         model = getattr(self, "judge_model", None) or self.model
@@ -409,7 +416,8 @@ class ClaudeWriter:
                   output_config={"effort": "low"}, messages=[{"role": "user", "content": prompt}])
         if not model.startswith("claude-haiku"):
             kw.update(betas=["server-side-fallback-2026-07-01"], fallbacks="default")
-        response = self.client.beta.messages.create(**kw)
+        kw["_purpose"] = f"판정: {purpose}"
+        response = self._create(**kw)
         usage.record(purpose, response)
         if response.stop_reason == "refusal":
             raise RuntimeError(f"{purpose}: Claude 가 거절함 (refusal)")
@@ -418,7 +426,7 @@ class ClaudeWriter:
     def _ask(self, user_content: str, purpose: str = "작성") -> str:
         # 생각(thinking)은 기본으로 켜져 있고 effort 로 깊이를 조절합니다.
         # fallbacks="default": 안전 필터가 드물게 거절하면 서버가 다른 모델로 자동 재시도합니다.
-        response = self.client.beta.messages.create(
+        response = self._create(
             model=self.model,
             max_tokens=16000,
             system=SYSTEM_PROMPT,

@@ -210,7 +210,7 @@ def flow_turns(today: date, flows: dict, holidays=(), load=None, snap_dir: Path 
             when = "오늘 장중" if live else "오늘"
             out.append({"code": code, "actor": actor, "days": days, "prev_side": prev_side, "side": side,
                         "amount": now_v,
-                        "text": f"{INDEX_NAME.get(code, code)} {name}: {days}거래일({KOR_DAYS.get(days, f'{days}일')}) 연속 "
+                        "text": f"{INDEX_NAME.get(code, code)} {name}: {days}거래일 연속 "
                                 f"{prev_side} 뒤 {when} {now_v:+,.0f}억 {side}로 전환"})
     return out
 

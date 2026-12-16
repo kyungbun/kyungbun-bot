@@ -92,7 +92,7 @@ def parse(cmd: str | list[str]) -> tuple[list[str] | None, str]:
 
 def run(args: list[str], python: str | None = None, timeout: int = TIMEOUT) -> tuple[int | None, str]:
     """(종료 코드 | None=시간 초과, 출력). args 는 parse() 를 통과한 것만."""
-    env = {**os.environ, "KYUNGBUN_READONLY": "1"}
+    env = {**os.environ, "KYUNGBUN_READONLY": "1", "KYUNGBUN_NO_AI": "1"}     # 12/16 [F]: 배포 뒤 점검·/run 은 Claude 호출 금지
     try:
         r = subprocess.run([python or sys.executable, "-m", "kyungbun", *args], cwd=ROOT, env=env,
                            capture_output=True, text=True, timeout=timeout)

@@ -53,7 +53,8 @@ EMOTION_GUESS = re.compile(
 ADVICE = re.compile(
     r"(?:셔도|으셔도|해도|어도|아도|여도)\s?(?:괜찮|좋|충분|됩|무방)"
     r"|것도\s?(?:방법|좋|괜찮|하나의)"
-    r"|(?:는|은|하는)\s?편이\s?(?:낫|좋|나을)"
+    # 12/16 [F]: '함께 보는 편이 정확합니다' 통과 [실제: 12/16 마감 한마디] → '~는 편이 + 평가어' 전부
+    r"|(?:는|은|하는|두는|보는)\s?편이\s?(?:낫|좋|나을|정확|안전|맞|바람직|유리|현명|무난|합리|확실|편하|덜)"
     r"|(?:시면|으시면)\s?(?:좋|어떨|괜찮|됩)"
     r"|(?:시길|으시길|하시기를|시기를)\s?바랍니다"
     r"|(?:보시죠|하시죠|가시죠|세요[.!]?$|십시오)"
@@ -169,13 +170,24 @@ SUBJECTS = re.compile(r"외국인|기관|개인|기타법인|연기금|코스피
 FIGURE = re.compile(r"\d+\s?거래일|[+-]?\d[\d,]*(?:\.\d+)?\s?(?:%|억|조|원|bp|포인트)|(?:이틀|사흘|나흘|닷새|엿새|이레|열흘)")
 
 
+TIME_TOKEN = re.compile(r"\b\d{1,2}:\d{2}\b")
+RELATION = re.compile(r"동시|같은\s?시각|같은\s?날|보다|대비|차이|반면|달리|만에|처음|첫\s|엇갈|겹|앞서|뒤따|거꾸로|반대")
+
+
 def body_overlap(remark: str, body: str) -> list[str]:
-    """한마디가 본문과 같은 주체 + 같은 숫자·연속일수를 되풀이하나 (12/14 [D] 관찰용 - 검증·발송엔 안 씀).
-    ['외국인 + 6거래일'] 처럼 본문 한 줄에 둘 다 있는 쌍."""
+    """한마디가 본문을 되풀이만 하나 (관찰용 - 검증·발송엔 안 씀).
+    12/16 [F] 기준: 한마디의 숫자가 모두 본문에 있고, 본문에 없는 새 사실(본문에 없는 시각, 비교·관계 표현)이 하나도 없을 때만
+    ['외국인 + 6거래일'] (본문 한 줄에 같은 주체와 숫자가 같이 있는 쌍). 12/14 기준은 7개 중 5개가 걸려 너무 잦았음
+    [실제: 12/15 17:07 DM, 12/15 마감 '13:31 동시 저점' 같은 새 관점도 걸림]."""
     subs = set(SUBJECTS.findall(remark))
     figs = {re.sub(r"\s", "", f) for f in FIGURE.findall(remark)}
     if not subs or not figs:
         return []
+    flat_body = re.sub(r"\s", "", body or "")
+    if not all(fg in flat_body for fg in figs):
+        return []                                    # 본문에 없는 숫자 = 새 사실
+    if any(t not in (body or "") for t in TIME_TOKEN.findall(remark)) or RELATION.search(remark):
+        return []                                    # 새 시각·비교·관계
     out = []
     for ln in (body or "").splitlines():
         flat = re.sub(r"\s", "", ln)

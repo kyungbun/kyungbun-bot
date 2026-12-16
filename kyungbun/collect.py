@@ -369,7 +369,10 @@ def _experts(settings: Settings, kind: str, errors, now: datetime, max_age_hours
     errors += errs
     if morning:
         judge = None
-        if settings.anthropic_api_key:
+        from . import aiguard
+        if aiguard.no_ai():
+            aiguard.skip("전문가 관련성 Claude 판정 (단어 규칙만 적용)")
+        elif settings.anthropic_api_key:
             from .writer import ClaudeWriter
             judge = ClaudeWriter(settings.anthropic_api_key, settings.claude_model,
                                  judge_model=getattr(settings, "claude_judge_model", None)).judge_relevance

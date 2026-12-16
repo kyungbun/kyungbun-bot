@@ -24,6 +24,10 @@ def cmd_preview(settings, kind: str, offline: bool, no_ai: bool):
     from .mood import pick_mood
     from .writer import TemplateWriter, make_writer
 
+    import os
+    if no_ai:
+        os.environ["KYUNGBUN_NO_AI"] = "1"                    # 12/16 [F]: 작성뿐 아니라 수집 중 판정도 Claude 호출 금지
+    from . import aiguard
     if offline:
         snap = json.loads((ROOT / "tests" / "fixtures" / f"snapshot_{kind}.json").read_text(encoding="utf-8"))
     else:
@@ -31,7 +35,7 @@ def cmd_preview(settings, kind: str, offline: bool, no_ai: bool):
         os.environ["KYUNGBUN_STAGES"] = "1"                   # 단계별 시작·끝 시각을 바로 출력 (시간 초과 원인 찾기)
         snap = build_snapshot(kind, settings)
     mood = pick_mood(snap, settings.mood_threshold_pct)
-    writer = TemplateWriter() if no_ai else make_writer(settings)
+    writer = TemplateWriter() if (no_ai or aiguard.no_ai()) else make_writer(settings)
     if snap.get("errors"):
         print("※ 수집 실패:", *snap["errors"], sep="\n  ", file=sys.stderr)
     text = writer.write(snap, mood)
@@ -52,6 +56,7 @@ def cmd_preview(settings, kind: str, offline: bool, no_ai: bool):
             print(f"  {t['start']} {t['stage']}: {t['sec']}초 ({t['status']})")
     for w in snap.get("calendar_warnings") or []:
         print(f"[검수 경고] {w}")
+    print(aiguard.summary())
 
 
 def cmd_check(settings):
@@ -99,7 +104,10 @@ def cmd_check(settings):
             line(label, False, f"{type(e).__name__}: {e}")
 
     print("\n[연결]")
-    if settings.anthropic_api_key:
+    from . import aiguard
+    if aiguard.no_ai():
+        line("Claude API", True, "확인 건너뜀 (AI 호출 금지 모드 - 배포 뒤 점검·/run)")
+    elif settings.anthropic_api_key:
         try:
             import anthropic
             m = anthropic.Anthropic(api_key=settings.anthropic_api_key).models.retrieve(settings.claude_model)
@@ -179,6 +187,9 @@ def main(argv=None):
     elif args.cmd == "preview":
         cmd_preview(settings, args.kind, args.offline, args.no_ai)
     elif args.cmd == "regen":
+        if args.no_ai:
+            import os
+            os.environ["KYUNGBUN_NO_AI"] = "1"
         from .regen import run as regen_run
         from .writer import TemplateWriter, make_writer
         regen_run(settings, args.day, TemplateWriter() if args.no_ai else make_writer(settings),

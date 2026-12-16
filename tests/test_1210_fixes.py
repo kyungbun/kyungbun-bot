@@ -40,7 +40,7 @@ def test_flow_turns_foreign_four_days():
     turns = closingctx.flow_turns(today, flows, load=load)
     foreign = [t for t in turns if t["actor"] == "외국인"]
     assert foreign and foreign[0]["days"] == 4
-    assert foreign[0]["text"] == "코스피 외국인: 4거래일(나흘) 연속 순매도 뒤 오늘 장중 +661억 순매수로 전환"
+    assert foreign[0]["text"] == "코스피 외국인: 4거래일 연속 순매도 뒤 오늘 장중 +661억 순매수로 전환"   # 12/16 [F] 괄호 중복 삭제
     # 첫 문장에 없으면 경고
     snap = {"flow_turns": foreign}
     assert validate.check_flow_turn("⏰ 제목\n코스피가 올랐습니다.\n• ...", snap)
