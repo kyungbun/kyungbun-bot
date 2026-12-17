@@ -60,6 +60,31 @@ ADVICE = re.compile(
     r"|(?:보시죠|하시죠|가시죠|세요[.!]?$|십시오)"
     r"|(?:해|어|아)\s?보시(?:는|면|길|죠)")
 
+# 12/17 [0]: [F]6(수급과 지수 방향 인과 단정 금지)이 지시문만 있어 '오전 상승은 기관 순매수 +2,087억이 받친 모습' 통과
+# [실제: 12/17 10:00 한마디], 12/16 12:30 '…순매수의 차이가 지수 방향을 갈랐습니다' [실제] → 문장 구조로 검사
+FLOW_ACTOR = re.compile(r"(?:외국인|기관|개인|기타법인|연기금|금융투자)[^.!?]{0,20}?(?:순매수|순매도|매수|매도|수급)")
+INDEX_MOVE = re.compile(r"지수|코스피|코스닥|상승|하락|반등|오름|내림|방향|강세|약세|올랐|내렸|밀렸")
+CAUSAL = re.compile(r"받치|받쳐|받쳤|받친|떠받|이끌|이끈|끌어올|끌어내|밀어올|밀어내|갈랐|가른|가르|견인|때문|덕분|탓|힘입|좌우|결정지|"
+                    r"짓눌|눌렀|발목|버팀목|원동력|동력")
+# 12/17 [G]5: 기간이 다른 누적을 '같은 기간'으로 묶음 [실제: 12/17 마감 '외국인 9거래일 … 같은 기간 기관은 4거래일']
+SAME_PERIOD = re.compile(r"같은\s?기간|동기간|그\s?기간\s?동안")
+
+
+def flow_cause(s: str) -> str:
+    """수급 숫자·주체와 지수 방향을 인과로 잇는 문장이면 그 인과 낱말."""
+    if FLOW_ACTOR.search(s) and INDEX_MOVE.search(s):
+        m = CAUSAL.search(s)
+        return m.group(0) if m else ""
+    return ""
+
+
+def same_period_mismatch(remark: str) -> str:
+    """'같은 기간'이라 하면서 서로 다른 N거래일·N일이 함께 나오면 그 숫자들."""
+    if not SAME_PERIOD.search(remark):
+        return ""
+    ns = sorted(set(re.findall(r"(\d+)\s?(?:거래일|영업일|일\s?연속|일째)", remark)), key=int)
+    return "·".join(ns) if len(ns) > 1 else ""
+
 
 def _sentences(text: str) -> list[str]:
     return [s.strip() for s in re.split(r"(?<=[.!?])\s+", text.strip()) if s.strip()]
@@ -89,6 +114,14 @@ def tone_problems(remark: str, recent_sent: list[str] | None = None) -> list[str
         if m:
             out.append(f"권유 어미: '{m.group(0).strip()}' (행동 권유로 끝내지 않음)")
             break
+    for s in _sentences(remark):
+        w = flow_cause(s)
+        if w:
+            out.append(f"수급 인과 단정: '{w}' (주체별 순매수·순매도와 지수 방향을 원인·결과로 잇지 않음)")
+            break
+    ns = same_period_mismatch(remark)
+    if ns:
+        out.append(f"기간 혼동: 서로 다른 기간({ns})을 '같은 기간'으로 묶음")
     out += same_ending(remark, recent_sent)
     return out
 

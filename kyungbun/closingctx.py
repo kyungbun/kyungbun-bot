@@ -1,7 +1,7 @@
 """P1-4 마감시황 재료 (2026-12-08 요청).
 
 - flow_lead: 외국인·기관·개인·기타법인 중 순매수 규모가 가장 큰 주체 (해석의 중심)
-- other_streak: 기타법인 큰 순매수가 며칠 연속인지 (원인은 근거 기사 있을 때만 → 글쓰기 규칙)
+- other_streak: 기타법인 순매수(순매도)가 며칠 연속인지 (원인은 근거 기사 있을 때만 → 글쓰기 규칙)
 - intraday_path: 장중 저점·고점(시각은 속보 점검 기록에 있을 때만) + 10:00·12:30 스냅샷 + 마감
 - theme_outcome: 그날 10:00·12:30·속보에서 다룬 종목의 마감 등락률 (테마로 묶을 수 있으면 묶음)
 - morning_vs_close: 아침 EWY·필라델피아 반도체 vs 코스피·반도체 대형주 마감
@@ -18,7 +18,9 @@ from . import state
 
 INDEX_NAME = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
 FLOW_ACTORS = (("외국인", "외국인(억원)"), ("기관", "기관(억원)"), ("개인", "개인(억원)"))
-OTHER_BIG = 5000.0              # 기타법인 '큰 순매수' 기준 (억원)
+# 12/17 [G]6: 기타법인 연속 기록은 금액 기준 없이 방향(순매수/순매도)만으로 센다.
+# 전엔 하루 5,000억 이상일 때만 이어져(OTHER_BIG, '큰 순매수' 표현의 남은 기준) 12/17 +216억에서 끊겼음
+# [실제: 12/16 8거래일 연속, 12/17 기타법인(추정) +216억, 12/17 마감에 줄 없음]
 STREAK_LOOKBACK = 20            # 12/15 [E]: 기타법인은 5일만 거슬러 6거래일에서 끊겼음 (12/07 누락) → 외국인 등과 같게 20일
 SEMIS = ("삼성전자", "SK하이닉스")
 SLOT_LABEL = {"early": "10:00", "midday": "12:30", "morning": "아침", "closing": "마감", "alert": "속보"}
@@ -113,12 +115,12 @@ def fmt_eok(v: float) -> str:
 def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holidays=(),
                  load=None) -> dict:
     """{code: {"days": N, "side": 순매수|순매도, "amounts": [(날짜, 억원), ...], "total": 누적}}
-    기타법인 OTHER_BIG 이상 순매수(또는 순매도)가 오늘까지 N거래일 연속 (N>=2만). 누적 합계와 날짜별 값을 함께."""
+    기타법인 순매수(또는 순매도)가 오늘까지 N거래일 연속 (N>=2만, 금액 기준 없음). 누적 합계와 날짜별 값을 함께."""
     load = load or (lambda d: _closing_flows(d, snap_dir))
     out = {}
     for code, f in (flows or {}).items():
         v = _other(f)
-        if v is None or abs(v) < OTHER_BIG:
+        if not v:
             continue
         sign = 1 if v > 0 else -1
         amounts = [(today.isoformat(), v)]
@@ -127,7 +129,7 @@ def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holiday
         for d in _prev_days(today, STREAK_LOOKBACK, holidays):
             pf = (load(d) or {}).get(code)
             pv = _other(pf) if pf else None
-            if pv is None or pv * sign < OTHER_BIG:
+            if pv is None or pv * sign <= 0:
                 capped = False
                 break
             amounts.append((d.isoformat(), pv))

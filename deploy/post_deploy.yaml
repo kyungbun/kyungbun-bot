@@ -52,3 +52,6 @@ items:
   - id: 2026-12-16-preview-morning
     cmd: preview morning --no-ai
     why: "[F-2·3·5·9] AI 금지 모드에서 Claude 호출 0회 표시, EWY 가격, 한국 수출 비발표일 행 제외, '앞둔' 일정 검증 (발송 안 함)"
+  - id: 2026-12-17-remarks-check
+    cmd: remarks 2026-12-07 2026-12-17 --check
+    why: "[0·G-5] 수급 인과 단정('받친'·'갈랐' 등)·'같은 기간' 기간 혼동 검사 추가 후 12/7~12/17 실제 한마디 재검사 (AI 없음)"
