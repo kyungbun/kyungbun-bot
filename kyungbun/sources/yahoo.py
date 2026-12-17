@@ -290,6 +290,20 @@ def last_session_change(symbol: str, get=None) -> dict | None:
             "vs": f"{d.month}/{d.day}({_WD[d.weekday()]}) 마감, 전 거래일 대비"}
 
 
+def corporate_events(symbol: str, since_ts: float, get=None) -> dict:
+    """since_ts 이후 분배금(배당) 합계와 분할 비율 {"div": 달러, "div_dates": [ts], "split": 비율(없으면 1)}.
+    12/17 [G]1: EWY 12/15 분배금 16.082달러 [실제: 야후 EWY 일봉 events] → 전날 가격×등락률 검사에 반영."""
+    data = (get or get_json)(URL.format(symbol=symbol), params={"range": "1mo", "interval": "1d", "events": "div|split"})
+    ev = (data["chart"]["result"][0].get("events") or {})
+    divs = [(float(v.get("date") or k), float(v.get("amount") or 0)) for k, v in (ev.get("dividends") or {}).items()]
+    divs = [(t, a) for t, a in divs if t > since_ts]
+    split = 1.0
+    for k, v in (ev.get("splits") or {}).items():
+        if float(v.get("date") or k) > since_ts and v.get("numerator") and v.get("denominator"):
+            split *= float(v["numerator"]) / float(v["denominator"])
+    return {"div": sum(a for _, a in divs), "div_dates": [t for t, _ in divs], "split": split}
+
+
 def quotes(symbols: list[tuple[str, str]]) -> tuple[list[dict], list[str]]:
     rows, errors = [], []
     for sym, name in symbols:

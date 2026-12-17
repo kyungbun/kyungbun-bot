@@ -57,6 +57,8 @@ def cmd_preview(settings, kind: str, offline: bool, no_ai: bool):
             print(f"  {t['start']} {t['stage']}: {t['sec']}초 ({t['status']})")
     for w in snap.get("calendar_warnings") or []:
         print(f"[검수 경고] {w}")
+    if snap.get("ewy_price_check"):
+        print(f"[{snap['ewy_price_check']}]")
     print(aiguard.summary())
 
 

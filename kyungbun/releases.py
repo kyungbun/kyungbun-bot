@@ -39,7 +39,9 @@ FOMC = "미국 FOMC 금리 결정"
 FF_CUR = {"🇺🇸": "USD", "🇨🇳": "CNY", "🇰🇷": "KRW"}
 FF_BASE = {"미국 CPI": r"^CPI ", "미국 근원 CPI": r"^Core CPI ", "한국 GDP": r"GDP", "중국 CPI": r"^CPI ",
            "미국 PPI": r"^PPI ", "미국 근원 PPI": r"^Core PPI ", "미국 소매판매": r"^Retail Sales ",
-           "미국 근원 소매판매": r"^Core Retail Sales "}
+           "미국 근원 소매판매": r"^Core Retail Sales ",
+           # 12/17 [G]4: 근원 PCE 두 행 라벨 [실제: 12/17 아침 '12/23(수) 22:30 미국 근원 PCE 물가 (값 구분 확인 필요)']
+           "미국 PCE 물가": r"^PCE Price Index ", "미국 근원 PCE 물가": r"^Core PCE Price Index "}
 SUFFIX = {"y/y": "전년비", "q/y": "전년비", "m/m": "전월비", "q/q": "전기비"}
 # 1등급(FOMC·CPI 등) 반응: 나스닥100 선물·미국 10년물·달러인덱스·원/달러 (12/10: 아침엔 원/달러만 나왔음)
 REACTION = (("NQ=F", "나스닥100 선물", "%"), ("^TNX", "미국 10년물", "bp"), ("DX-Y.NYB", "달러인덱스", "%"),
@@ -107,10 +109,12 @@ PAIR = {"한국 GDP": ("전기비", "전년비"), "중국 CPI": ("전년비", "�
         "미국 CPI": ("전년비", "전월비"), "미국 근원 CPI": ("전년비", "전월비"),
         # 12/13 [실제: 나스닥 12/13 22:16 조회] PPI·근원 PPI·소매판매도 이름 같은 두 행(전년비 행은 예상치 없음)
         "미국 PPI": ("전년비", "전월비"), "미국 근원 PPI": ("전년비", "전월비"),
-        "미국 소매판매": ("전년비", "전월비"), "미국 근원 소매판매": ("전년비", "전월비")}
+        "미국 소매판매": ("전년비", "전월비"), "미국 근원 소매판매": ("전년비", "전월비"),
+        "미국 PCE 물가": ("전년비", "전월비"), "미국 근원 PCE 물가": ("전년비", "전월비")}
 # 일정 라벨용 표시 이름 (발표 결과 대상 TARGETS 에 더해 일정에만 쓰는 지표)
 CAL_DISP = {**TARGETS,
-            "미국 소매판매": "미국 소매판매", "미국 근원 소매판매": "미국 근원 소매판매"}
+            "미국 소매판매": "미국 소매판매", "미국 근원 소매판매": "미국 근원 소매판매",
+            "미국 PCE 물가": "미국 PCE 물가", "미국 근원 PCE 물가": "미국 근원 PCE 물가"}
 MONTHLY = {"미국 CPI", "미국 근원 CPI", "미국 PPI", "미국 근원 PPI", "미국 비농업 고용", "미국 실업률", "중국 CPI", "중국 무역수지"}
 
 
@@ -775,7 +779,7 @@ def label_calendar(items: list[dict], ff_rows: list[dict]) -> None:
     12/13: PPI·소매판매·ECB 가 '예상 -0.2%, 이전 6.5%·0.3%'처럼 짝이 사라진 채 나감).
     '22:30 🇺🇸 미국 소비자물가지수(CPI) (전년비 예상 3.7%·이전 3.7%, 전월비 예상 -0.1%·이전 0.4%)'.
     - 행 이름으로 구분되는 지표(ECB 예금금리·기준금리)는 행 라벨 사용. 일부만 알면 예금금리 한 값만.
-    - 기준을 끝내 모르면 합친 숫자를 쓰지 않고 '(전년비·전월비 구분 확인 필요)' + it['calendar_warning'] (검수 경고)."""
+    - 기준을 끝내 모르면 합친 숫자 없이 이름·시각만 (12/17 [G]4) + it['calendar_warning'] (검수 경고)."""
     for it in items:
         rows = _distinct_rows(it.get("rows") or [])
         if len(rows) < 2:
@@ -798,8 +802,8 @@ def label_calendar(items: list[dict], ff_rows: list[dict]) -> None:
         disp = CAL_DISP.get(it.get("name", ""))
         labels = _labels(dict(it, rows=rows), disp, ff_rows) if disp and len(rows) == 2 else [""] * len(rows)
         if not all(labels):
-            pair = PAIR.get(disp or "")
-            it["text"] = f"{head} ({'·'.join(pair) if pair else '값'} 구분 확인 필요)".strip() + tail
+            # 12/17 [G]4: 본문엔 이름·시각만 ('(값 구분 확인 필요)' 안 붙임), 관리자 경고는 그대로
+            it["text"] = head.strip() + tail
             it["labels"] = []
             raw = " / ".join(f"{r.get('event', '')} 예상 {r.get('consensus') or '-'} 이전 {r.get('previous') or '-'}"
                              for r in rows)

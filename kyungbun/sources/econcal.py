@@ -49,8 +49,8 @@ KEY_EVENTS = [
     ("United States", r"^CPI$", "미국 소비자물가지수(CPI)"),
     ("United States", r"^Core PPI$", "미국 근원 생산자물가지수(PPI)"),
     ("United States", r"^PPI$", "미국 생산자물가지수(PPI)"),
-    ("United States", r"^Core PCE Price Index$", "미국 근원 PCE 물가"),
-    ("United States", r"^PCE Price Index$", "미국 PCE 물가"),
+    ("United States", r"(?i)^Core PCE Price Index$", "미국 근원 PCE 물가"),
+    ("United States", r"(?i)^PCE Price Index$", "미국 PCE 물가"),   # 12/17: 나스닥 행 이름 대소문자 섞임 [실제: 'PCE Price index'·'PCE price index']
     ("United States", r"^Nonfarm Payrolls$", "미국 비농업 고용"),
     ("United States", r"^Unemployment Rate$", "미국 실업률"),
     ("United States", r"^Initial Jobless Claims$", "미국 신규 실업수당 청구건수"),

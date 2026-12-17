@@ -210,7 +210,7 @@ def test_calendar_cpi_labels_fixed_order():
     low = [{"consensus": "0.2%", "previous": "0.1%"}, {"consensus": "0.4%", "previous": "0.3%"}]
     it = {"name": "미국 소비자물가지수(CPI)", "flag": "🇺🇸", "kst": None, "rows": low, "text": "그대로"}
     releases.label_calendar([it], [])
-    assert it["text"] == "🇺🇸 미국 소비자물가지수(CPI) (전년비·전월비 구분 확인 필요)"
+    assert it["text"] == "🇺🇸 미국 소비자물가지수(CPI)"        # 12/17 [G]4: 이름만 (관리자 경고는 유지)
     assert "0.2%" not in it["text"] and "값 생략" in it["calendar_warning"]
 
 

@@ -64,7 +64,7 @@ def test_unknown_labels_drop_values_and_warn():
     rows = [_row("08:30", "United States", "PPI", "0.2%", "0.1%"),      # 둘 다 1% 미만 [임의]
             _row("08:30", "United States", "PPI", "0.4%", "0.3%")]
     it = _items(rows, date(2026, 12, 15))["미국 생산자물가지수(PPI)"]
-    assert it["text"] == "22:30 🇺🇸 미국 생산자물가지수(PPI) (전년비·전월비 구분 확인 필요)"
+    assert it["text"] == "22:30 🇺🇸 미국 생산자물가지수(PPI)"        # 12/17 [G]4: 이름·시각만
     assert collect.calendar_warnings([it]) == [it["calendar_warning"]]
     assert "0.2%" in it["calendar_warning"]                          # 관리자 경고에는 원본
 

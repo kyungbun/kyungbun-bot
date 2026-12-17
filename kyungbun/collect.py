@@ -584,6 +584,56 @@ def _us_session_date(rows: list[dict]) -> date | None:
 US_CLOSE_SYMBOLS = {"^GSPC", "^IXIC", "^DJI", "^SOX", "^VIX", "EWY", "^TNX", "^RUT", "DX-Y.NYB"}
 
 
+EWY_PRICE_TOL = 0.05          # 전날 발송 가격 × (1+등락률) 과 5% 넘게 다르면 가격 빼고 관리자 경고 (12/17 [G]1)
+EWY_SENT = re.compile(r"EWY\)?\s*([\d,]+\.\d+)\s*(?:달러)?")
+
+
+def _prev_sent_ewy(today: date) -> tuple[float, str] | None:
+    """직전 아침 발송본의 EWY 가격과 그 발송 날짜."""
+    from . import repeat
+    sent = [d for d in repeat._published(None) if d.get("kind") == "morning" and str(d.get("created_at", ""))[:10] < today.isoformat()]
+    if not sent:
+        return None
+    last = max(sent, key=lambda d: d.get("created_at", ""))
+    m = EWY_SENT.search(last.get("text") or "")
+    return (float(m.group(1).replace(",", "")), str(last.get("created_at", ""))[:10]) if m else None
+
+
+def ewy_price_check(rows: list[dict], today: date, tz, prev=None, events_of=None) -> tuple[str, list[str]]:
+    """(결과 한 줄, 관리자 경고). 기대 가격 = 전날 발송 가격 × (1+등락률). 5% 넘게 다르면 분배금·분할로 설명되는지 보고,
+    설명되면 가격 유지 + 줄에 '(M/D 분배금 X달러 반영)', 아니면 가격을 빼서(본문 '가격 확인 못 함') 경고."""
+    r = next((x for x in rows if x.get("symbol") == "EWY"), None)
+    if not r or r.get("price") is None or r.get("change_pct") is None:
+        return "EWY 가격 검사: 가격·등락률 없음 → 검사 안 함", []
+    prev = prev if prev is not None else _prev_sent_ewy(today)
+    if not prev:
+        return "EWY 가격 검사: 전날 발송 가격 없음 → 검사 안 함", []
+    p0, sent_day = prev
+    pct = r["change_pct"] / 100
+    exp = p0 * (1 + pct)
+    gap = abs(r["price"] - exp) / exp
+    head = f"EWY 가격 검사: 지금 {r['price']:,.2f} vs 전날 발송 {p0:,.2f}×(1{pct * 100:+.2f}%)={exp:,.2f}, 차이 {gap * 100:.1f}%"
+    if gap <= EWY_PRICE_TOL:
+        return head + " → 통과", []
+    since = datetime.combine(date.fromisoformat(sent_day), time(0), tzinfo=tz).timestamp()
+    ev = (events_of or yahoo.corporate_events)("EWY", since)
+    adj = (p0 - ev["div"]) / ev["split"] * (1 + pct)
+    if (ev["div"] or ev["split"] != 1) and abs(r["price"] - adj) / adj <= EWY_PRICE_TOL:
+        what = []
+        if ev["div"]:
+            d = datetime.fromtimestamp(ev["div_dates"][0], tz)
+            what.append(f"{d.month}/{d.day} 분배금 {ev['div']:,.2f}달러")
+        if ev["split"] != 1:
+            what.append(f"분할 {ev['split']:g}:1")
+        r["vs"] = " · ".join(what) + " 반영"
+        msg = f"{head} → {', '.join(what)} 반영하면 {adj:,.2f} (차이 {abs(r['price'] - adj) / adj * 100:.1f}%) → 가격 유지, 줄에 반영 표시"
+        return msg, [msg]
+    r["as_of"] = r.get("as_of") or ""
+    r["price"] = None                                  # 본문: '가격 확인 못 함 (시세 시각)'
+    msg = f"{head} → 5% 초과, 분배금·분할로도 설명 안 됨 → 본문에서 가격 뺌"
+    return msg, [msg]
+
+
 def _stamp(ts, tz) -> str:
     return datetime.fromtimestamp(ts, tz).strftime("%m/%d %H:%M") if ts else ""
 
@@ -707,6 +757,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
             if r.get("symbol") in KR_OPEN_SYMBOLS | FUTURES_SYMBOLS:
                 r["section"] = "kr_open"                        # 국장 출발 신호 블록으로 (EWY, 그 아래 선물)
         snap["basis"]["kr_open"] = kr_open_basis(snap["us_session"]["date"], now)
+        if kind == "morning":                                   # 12/17 [G]1: EWY 가격 검사 (전날 발송 가격 × 등락률)
+            snap["ewy_price_check"], w = _try(errors, "EWY 가격 검사", lambda: ewy_price_check(rows, today, settings.tz)) or ("EWY 가격 검사: 검사 못 함 (수집 오류)", [])
+            snap.setdefault("price_warnings", []).extend(w)
         # 아침에 본 '전일 종가'를 하루 기준으로 저장 (이후 브리핑이 같은 기준으로 등락 계산)
         prev = state.prev_close_from_indexes(snap["kr_previous_close"], today,
                                              preopen=(now.astimezone(ZoneInfo("Asia/Seoul")) if now.tzinfo else now).hour < 9)
@@ -731,6 +784,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         prev_sent = sentlog.load(previous_trading_day(today, settings.extra_holidays))
         prev_links = set((prev_sent.get("links_by_kind") or {}).get("morning") or prev_sent.get("links") or [])
         snap["news"], snap["us_news_notes"] = usnews.filter_news(snap["news"], now, prev_links, settings.tz)
+        snap["news"], snap["big_event_dropped"], w = usnews.confirm_big_events(snap["news"])     # 12/17 [G]2
+        snap.setdefault("source_warnings", []).extend(w)
         # 기사에 나온 미국 종목의 실제 등락률 (본문 숫자 대조용)
         names = usnews.mentioned(snap["news"])
         if names:
@@ -766,6 +821,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["market_halts"] = _try(errors, "사이드카·서킷브레이커 확인", halts.detect, now) or []
         _save_halts(now.date(), snap["market_halts"])                          # 주간 브리핑 '지난주 돌아보기'용
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=3 if kind == "early" else 5)
+        from . import usnews as _un
+        snap["news"], snap["big_event_dropped"], _w = _un.confirm_big_events(snap["news"])     # 12/17 [G]2
+        snap.setdefault("source_warnings", []).extend(_w)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
         stock_flows(snap, now.date(), errors)
@@ -800,6 +858,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["market_halts"] = _try(errors, "사이드카·서킷브레이커 확인", halts.detect, now) or []
         _save_halts(now.date(), snap["market_halts"])                          # 주간 브리핑 '지난주 돌아보기'용
         snap["news"], errs = news.collect(nq, max_news, max_age_hours=10)
+        from . import usnews as _un
+        snap["news"], snap["big_event_dropped"], _w = _un.confirm_big_events(snap["news"])     # 12/17 [G]2
+        snap.setdefault("source_warnings", []).extend(_w)
         errors += errs
         snap["disclosures"] = _dart(settings, errors, now.date(), now.date())
         stock_flows(snap, now.date(), errors)

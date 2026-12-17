@@ -57,6 +57,10 @@ def keywords(snap: dict) -> list[str]:
 
 def why_unrelated(view: dict, words: list[str]) -> str | None:
     """관련 있으면 None, 없으면 제외 사유."""
+    from .sources.news import excluded_source
+    why = excluded_source(view.get("source", ""), view.get("link", ""), view.get("headline", ""))
+    if why:
+        return why                       # 12/17 [G]3: 전문가 시각에도 기사와 같은 제외 매체 목록
     text = f"{view.get('quote') or ''} {view.get('headline') or ''}"
     for w in words:
         if re.search(rf"(?<![A-Za-z]){re.escape(w)}(?![A-Za-z])" if w.isascii() else re.escape(w), text):

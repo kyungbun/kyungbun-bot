@@ -951,14 +951,15 @@ NIGHT_FUTURES = re.compile(r"야간\s?선물[^\n]{0,30}?\d+(?:\.\d+)?\s?%|\d+(?:
 def check_night_futures(text: str, snap: dict) -> list[str]:
     """코스피200 야간선물 수치 인용 금지 (CLAUDE.md 결정 2026-12-08: 쓸 수 있는 출처 없음, 국장 출발 신호는 EWY).
     [실제: 12/15 아침 체크포인트 '야간선물이 0.94% 하락했다는 보도 (톱스타뉴스)']. 비경제 매체 인용도 실패."""
-    from .sources.news import NON_ECON_SOURCE
+    from .sources.news import excluded_source
     out = []
     for ln in text.splitlines():
         if NIGHT_FUTURES.search(ln):
             out.append(f"야간선물 수치 인용 금지(출처 없음, EWY 로 대신): '{ln.strip()[:40]}'")
         for m in re.finditer(r"\(([^()]{2,20})\)\s*$", ln.strip()):
-            if NON_ECON_SOURCE.search(m.group(1)):
-                out.append(f"비경제 매체 인용: ({m.group(1)})")
+            why = excluded_source(m.group(1), "", ln)
+            if why:
+                out.append(f"제외 매체 인용: ({m.group(1)}) - {why}")
     return out
 
 
@@ -1063,6 +1064,8 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     from . import usnews
     out += usnews.check_moves(text, snap)[1]
     out += snap.get("release_warnings") or []
+    out += snap.get("price_warnings") or []
+    out += snap.get("source_warnings") or []
     out += forecast_previous_warnings(text, snap)
     out += remark_ending_warnings(text, snap)
     miss = (snap.get("theme_outcome") or {}).get("missing") or []
@@ -1111,6 +1114,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     from . import releases, usnews
     fails += releases.check(text, snap)
     fails += usnews.check_moves(text, snap)[0]
+    fails += usnews.check_big_events(text, snap)
     if snap.get("kind") == "morning":
         fails += usnews.check_prev_morning(text, usnews.prev_morning_text(date.fromisoformat(str(snap.get("as_of", ""))[:10]))
                                            if re.match(r"\d{4}-\d{2}-\d{2}", str(snap.get("as_of", ""))) else None)

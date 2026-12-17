@@ -26,13 +26,35 @@ NON_ECON_SOURCE = re.compile(r"톱스타|스타뉴스|스타투데이|스포츠|
                              r"연예|엔터|디스패치|bntnews|싱글리스트|티브이데일리|TV리포트|STARNEWS", re.I)
 
 
+# 12/17 [G]3: 같은 목록을 기사·전문가 시각·본문 검증 모든 곳에 적용. 전문가 출처는 도메인으로 오기도 함
+# [실제: 12/17 12:30 전문가 시각 출처 'topstarnews.net']
+NON_ECON_DOMAIN = re.compile(r"topstarnews|starnews|stoo\.com|osen|xportsnews|mydaily|tenasia|newsen|dispatch|sportsseoul|"
+                             r"sportschosun|sportsworldi|sports\.|spotvnews|isplus|tvdaily|tvreport|slist|bntnews|entertain", re.I)
+# 12/17 [G]2: 가상자산 위주 매체는 증시 사건 근거에서 제외 (가상자산 기사 자체는 남김)
+# [실제: 12/17 아침 '애플과 마이크론 85억달러 계약' 출처 이코노미블록]. 매체 성격은 이름 기준 판단 (확인 못 함)
+CRYPTO_SOURCE = re.compile(r"이코노미블록|economyblock|블록미디어|blockmedia|코인데스크|coindesk|디센터|decenter|토큰포스트|"
+                           r"tokenpost|코인니스|coinness|블루밍비트|bloomingbit|코인리더스|블록체인투데이|비트코인뉴스", re.I)
+CRYPTO_TOPIC = re.compile(r"비트코인|가상자산|가상화폐|암호화폐|코인|이더리움|블록체인|스테이블", re.I)
+
+
+def excluded_source(src: str, url: str = "", title: str = "") -> str:
+    """모든 섹션 공통 제외 매체: 사유, 아니면 ''."""
+    s = f"{src or ''} {url or ''}".strip()
+    if NON_ECON_SOURCE.search(src or "") or NON_ECON_DOMAIN.search(s):
+        return f"비경제 매체({src or url})"
+    if CRYPTO_SOURCE.search(s) and not CRYPTO_TOPIC.search(title or ""):
+        return f"가상자산 위주 매체({src or url}) - 증시 사건 근거 제외"
+    return ""
+
+
 def unrelated(item: dict) -> str:
     """한국·미국 시장과 관계없는 기사면 사유, 아니면 ''."""
     title, src = item.get("title", ""), item.get("source", "")
     if FOREIGN_SOURCE.search(src.strip()):
         return f"해외 매체({src})"
-    if NON_ECON_SOURCE.search(src.strip()):
-        return f"비경제 매체({src})"
+    why = excluded_source(src.strip(), item.get("link", ""), title)
+    if why:
+        return why
     if FOREIGN_MARKET.search(title) and not HOME_MARKET.search(title):
         return "다른 나라 증시 기사"
     return ""

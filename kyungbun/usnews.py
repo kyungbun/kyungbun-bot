@@ -167,6 +167,61 @@ def _events(line: str) -> set[str]:
     return {k for k, rx in EVENT_WORDS.items() if re.search(rx, line)}
 
 
+# 12/17 [G]2: 계약·인수·소송·제재 같은 큰 사건 주장은 서로 다른 매체 2곳 이상이 같은 사건을 낼 때만 (속보 G1 과 같은 기준)
+# [실제: 12/17 아침 '애플과 마이크론의 85억달러 규모 반도체 계약' - 이코노미블록 한 곳, 다른 기사로 확인 안 됨]
+BIG_EVENT = {"합병": r"합병", "인수": r"인수|M&A", "소송": r"소송|제소|판결", "제재": r"제재|수출\s?통제|규제",
+             "계약": r"계약|수주|협약|파트너십", "분사": r"분사|분할", "무산": r"무산|결렬|철회|불발", "파산": r"파산|회생"}
+BIG_MIN_SOURCES = 2
+_TOKEN = re.compile(r"[가-힣A-Za-z]{2,}")
+
+
+def _big(line: str) -> set[str]:
+    return {k for k, rx in BIG_EVENT.items() if re.search(rx, line)}
+
+
+def _story_key(title: str) -> tuple[frozenset, set[str], set[str]]:
+    return _companies(title), _big(title), set(_TOKEN.findall(title))
+
+
+def _same_big(a: str, b: str) -> bool:
+    (ca, ea, ta), (cb, eb, tb) = _story_key(a), _story_key(b)
+    if not (ea & eb):
+        return False
+    if ca or cb:
+        return bool(ca & cb)
+    return len(ta & tb) >= 3
+
+
+def confirm_big_events(rows: list[dict]) -> tuple[list[dict], list[dict], list[str]]:
+    """(남길 기사, 뺀 큰 사건 기사, 관리자 경고). 큰 사건 단어가 있는 기사는 같은 사건을 다룬 다른 매체 기사가 있어야 남김."""
+    keep, dropped, warns = [], [], []
+    for r in rows:
+        t = r.get("title", "")
+        if not _big(t):
+            keep.append(r)
+            continue
+        srcs = {x.get("source") for x in rows if x.get("source") and _same_big(t, x.get("title", ""))}
+        if len(srcs | {r.get("source")}) >= BIG_MIN_SOURCES:
+            keep.append(r)
+        else:
+            dropped.append(r)
+            warns.append(f"큰 사건({'·'.join(sorted(_big(t)))}) 기사 1곳뿐이라 뺌: {t[:50]} ({r.get('source', '')})")
+    return keep, dropped, warns
+
+
+def check_big_events(text: str, snap: dict) -> list[str]:
+    """본문 줄이 2곳 확인 안 돼 뺀 큰 사건 기사(DATA big_event_dropped)와 같은 사건이면 실패."""
+    out = []
+    for ln in text.splitlines():
+        if not _big(ln):
+            continue
+        for d in snap.get("big_event_dropped") or []:
+            if _same_big(ln, d.get("title", "")):
+                out.append(f"큰 사건 주장이 기사 1곳({d.get('source', '')})뿐: '{ln.strip()[:40]}' → 2곳 이상 확인될 때만, 아니면 줄 삭제")
+                break
+    return out
+
+
 def same_story(a: str, b: str) -> bool:
     """같은 기업 조합 + 같은 사건 (숫자 반올림·출처·조사·어미 차이는 무시).
     예) '테슬라는 스페이스X와의 합병 논의 무산 소식에 10.36% 급락했고, 엔비디아도 5.72% 내렸습니다 (CBC뉴스)'
