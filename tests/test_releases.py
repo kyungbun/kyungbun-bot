@@ -73,7 +73,9 @@ def test_titles_and_merged_lines():
 def test_missing_actual_dropped_with_warning():
     gdp = _item("한국 GDP", KR_GDP["kst"], [dict(r, actual="") for r in KR_GDP["rows"]], flag="🇰🇷")   # 10:00 상황
     rels, warns = run_at(datetime(2026, 12, 9, 10, 0, tzinfo=KST), [gdp])
-    assert rels == [] and any("발표치 수집 실패: 한국 3분기 GDP 잠정" in w for w in warns)
+    assert any("발표치 수집 실패: 한국 3분기 GDP 잠정" in w for w in warns)
+    # 12/18 [H1]: 조용히 빼지 않고 '결과 확인 못 함(이유)' 한 줄
+    assert [r["lines"] for r in rels] == [["한국 3분기 GDP 잠정: 결과 확인 못 함 (나스닥 일정에 발표치 없음, 기사 2곳 일치 없음)"]]
 
 
 def test_news_fallback_needs_two_sources():
@@ -85,7 +87,7 @@ def test_news_fallback_needs_two_sources():
     assert rels[0]["lines"][0] == "한국 3분기 GDP 잠정: 전기비 1.1%(예상 1.0%) · 전년비 3.5%(예상 3.4%) → 예상 상회"
     assert any("기사 2곳 일치" in w for w in warns)
     one = two[:1]
-    assert run_at(datetime(2026, 12, 9, 10, 0, tzinfo=KST), [gdp], texts=one)[0] == []       # 1곳뿐 → 안 씀
+    assert all(r.get("unconfirmed") for r in run_at(datetime(2026, 12, 9, 10, 0, tzinfo=KST), [gdp], texts=one)[0])  # 1곳뿐 → 값 안 씀
     split = [("연합뉴스", "전기 대비 1.1%"), ("뉴시스", "전기 대비 1.1%"), ("한경", "전기 대비 1.2%"), ("매경", "전기 대비 1.2%")]
     assert releases.agreed(split, releases.LABEL_RX["전기비"]) is None                             # 값이 갈리면 안 씀
 

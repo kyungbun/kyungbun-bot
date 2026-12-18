@@ -302,8 +302,9 @@ def is_estimated(r: dict) -> bool:
 
 def parse_earnings(rows: list[dict], et_day: date, min_cap_billion: float = 100, max_items: int = 6) -> list[dict]:
     """미국 대형주 실적 발표. 장 마감 후 발표는 한국 시간으로 다음 날 새벽이라 그 날짜에 넣습니다."""
-    big = [r for r in rows if (_clean(r.get("symbol")) in EARN_NAMES or _cap(r) >= min_cap_billion * 1e9)
-           and not is_estimated(r)]
+    # 12/18 [H1]: 꼭 챙길 종목(EARN_NAMES)은 발표 시각 미정·작년 발표일 없음(추정 일정)이어도 빼지 않음
+    big = [r for r in rows if _clean(r.get("symbol")) in EARN_NAMES
+           or (_cap(r) >= min_cap_billion * 1e9 and not is_estimated(r))]
     big.sort(key=_cap, reverse=True)
     out = []
     for r in big[:max_items]:

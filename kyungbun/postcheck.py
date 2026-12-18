@@ -51,6 +51,7 @@ WHITELIST = {
     "replaycheck": ([_day], {"--kind": lambda v: v in KINDS}),
     "flashreplay": ([_when], {}),
     "flashlog": ([_day], {}),
+    "releasecheck": ([_when], {}),
     "cost": ([], {"--days": lambda v: v.isdigit() and 0 < int(v) <= 60}),
     "check": ([], {}),
 }
@@ -64,7 +65,7 @@ def parse(cmd: str | list[str]) -> tuple[list[str] | None, str]:
     name, rest = args[0], args[1:]
     if name not in WHITELIST:
         return None, f"허용되지 않은 명령 '{name}' (허용: {', '.join(WHITELIST)})"
-    if name == "flashreplay" and len(rest) == 2 and _day(rest[0]):
+    if name in ("flashreplay", "releasecheck") and len(rest) == 2 and _day(rest[0]):
         rest = [f"{rest[0]} {rest[1]}"]
     if any(not ARG.match(a.replace(" ", "")) for a in rest):
         return None, "인자에 허용되지 않은 문자"

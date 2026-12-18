@@ -58,3 +58,9 @@ items:
   - id: 2026-12-17-preview-morning
     cmd: preview morning --no-ai
     why: "[G-1·2·3·4] EWY 가격 검사 결과 줄('[EWY 가격 검사: …]', 서버 발송본 기준), 1곳뿐인 큰 사건 기사 제외, 제외 매체 목록, 일정 값 없는 줄 이름·시각만·PCE 라벨 (AI 없이, 발송 안 함)"
+  - id: 2026-12-18-releasecheck-morning
+    cmd: releasecheck 2026-12-18 07:40
+    why: "[H1] 12/18 아침 발표 결과 재현: 실업수당·ECB·마이크론·나이키가 결과 줄 또는 '결과 확인 못 함(이유)'로 나오는지 (서버 나스닥 응답 기준, AI 없음)"
+  - id: 2026-12-18-releasecheck-1216
+    cmd: releasecheck 2026-12-16 07:40
+    why: "[H1] 12/16 아침 재현: 12/15 22:30 PPI·근원 PPI 결과 줄 (AI 없음)"

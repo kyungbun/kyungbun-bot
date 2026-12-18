@@ -935,7 +935,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         try:
             snap["releases"], snap["release_warnings"] = releases.collect(settings, now, errors)
         except Exception as e:  # noqa: BLE001
-            snap["releases"], snap["release_warnings"] = [], []
+            # 12/18 [H1]: 수집 전체가 실패해도 조용히 비우지 않음
+            snap["releases"] = [releases.unconfirmed("발표 결과", "직전 브리핑 이후 주요 발표", "", "발표 결과 수집 오류")]
+            snap["release_warnings"] = [f"발표 결과 수집 오류: {type(e).__name__}: {e}"]
             errors.append(f"발표 결과: {type(e).__name__}: {e}")
         if any(r.get("fomc") for r in snap["releases"]):     # 점도표·성명·회견은 기사 근거가 있을 때만
             snap["releases_news"], errs = news.collect(["FOMC 점도표", "연준 의장 기자회견", "FOMC 성명"], 6, max_age_hours=8)

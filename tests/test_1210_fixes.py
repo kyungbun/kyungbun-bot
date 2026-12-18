@@ -91,7 +91,7 @@ def test_earnings_result_line_from_calendar_and_articles():
     # 3) 아무 데도 없음 → 본문에서 빼고 경고
     out, warns = releases.earnings_results(start, now, [], get=lambda u, d: [AVGO] if d == date(2026, 12, 9) else [],
                                            surprise_of=lambda s: [], texts_of=lambda qs: [])
-    assert out == [] and "EPS 실제치 없음" in warns[0]
+    assert out[0]["unconfirmed"] and "결과 확인 못 함 (EPS 실제치 없음)" in out[0]["lines"][0] and "EPS 실제치 없음" in warns[0]   # 12/18 [H1]
     # 발표 전 브리핑(12/10 05:00)이면 결과 없음
     out, warns = releases.earnings_results(start, datetime(2026, 12, 10, 5, 0, tzinfo=KST), [],
                                            get=lambda u, d: rows if d == date(2026, 12, 9) else [], surprise_of=lambda s: [])

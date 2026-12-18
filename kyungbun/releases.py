@@ -30,6 +30,13 @@ TARGETS = {
     # 12/16 [F]3: 12/15 22:30 PPI 가 아침 발표 결과에 없었음 [실제: 12/16 07:45 초안] - 대상 목록에 PPI 가 없던 탓
     "미국 생산자물가지수(PPI)": "미국 PPI",
     "미국 근원 생산자물가지수(PPI)": "미국 근원 PPI",
+    # 12/18 [H1]: 12/17 22:30 실업수당·22:15 ECB 가 12/18 아침 발표 결과에 없었음 [실제: 12/18 아침 발송본] - 대상 목록에 없던 탓
+    "미국 신규 실업수당 청구건수": "미국 신규 실업수당 청구건수",
+    "유럽중앙은행(ECB) 금리 결정": "ECB 금리 결정",
+    "일본은행 금리 결정": "일본은행 금리 결정",
+    "한국은행 기준금리 결정": "한국은행 기준금리 결정",
+    "미국 PCE 물가": "미국 PCE 물가",
+    "미국 근원 PCE 물가": "미국 근원 PCE 물가",
 }
 # 주간 '지난주 돌아보기'에만 더하는 지표 (12/14 [C]: 실업수당 누락). 아침·장중 발표 결과는 자동 속보가 다룸.
 CLAIMS = "미국 신규 실업수당 청구건수"
@@ -115,7 +122,7 @@ PAIR = {"한국 GDP": ("전기비", "전년비"), "중국 CPI": ("전년비", "�
 CAL_DISP = {**TARGETS,
             "미국 소매판매": "미국 소매판매", "미국 근원 소매판매": "미국 근원 소매판매",
             "미국 PCE 물가": "미국 PCE 물가", "미국 근원 PCE 물가": "미국 근원 PCE 물가"}
-MONTHLY = {"미국 CPI", "미국 근원 CPI", "미국 PPI", "미국 근원 PPI", "미국 비농업 고용", "미국 실업률", "중국 CPI", "중국 무역수지"}
+MONTHLY = {"미국 CPI", "미국 근원 CPI", "미국 PPI", "미국 근원 PPI", "미국 PCE 물가", "미국 근원 PCE 물가", "미국 비농업 고용", "미국 실업률", "중국 CPI", "중국 무역수지"}
 
 
 def title(disp: str, kst: datetime) -> str:
@@ -142,6 +149,9 @@ def _labels(item: dict, disp: str, ff_rows: list[dict]) -> list[str]:
     rows = item.get("rows") or []
     if len(rows) < 2:
         return [""] * len(rows)
+    named = [r.get("label", "") for r in rows]
+    if all(named) and len(set(named)) == len(named):        # 행 이름으로 구분되는 지표 (ECB 예금금리·기준금리)
+        return named
     cur, base = FF_CUR.get(item.get("flag", "")), FF_BASE.get(disp)
     out = []
     for r in rows:
@@ -525,15 +535,27 @@ def earnings_results(start: datetime, now: datetime, errors: list[str], get=None
         except Exception as e:  # noqa: BLE001
             errors.append(f"실적 결과 일정 {d}: {type(e).__name__}: {e}")
             rows = []
+            close = datetime(d.year, d.month, d.day, 16, 5, tzinfo=econcal.ET).astimezone(start.tzinfo)
+            if start < close <= now or start < close - timedelta(hours=9) <= now:
+                # 12/18 [H1]: 실적 일정 자체를 못 받으면 조용히 빠지지 않게 한 줄
+                out.append(unconfirmed("실적", f"미국 {d.month}/{d.day}(현지) 대형주 실적", "", "나스닥 실적 일정 응답 없음", earnings=True))
+                warns.append(f"실적 결과 일정 {d} 응답 없음 → 본문엔 '결과 확인 못 함'")
         for it in econcal.parse_earnings(rows, d, min_cap_billion, per_day):
             e = it.get("earnings") or {}
             k = e.get("release_kst")
+            guessed = False
+            if not k and e.get("symbol") in econcal.EARN_NAMES:
+                # 12/18 [H1]: 발표 시각 미정(time-not-supplied)이면 전엔 조용히 빠졌음 → 그날 장 마감 뒤로 보고 확인
+                k = datetime(d.year, d.month, d.day, 16, 5, tzinfo=econcal.ET).astimezone(start.tzinfo)
+                guessed = True
             if not k or not (start < k <= now):
                 continue
             actual, src = earnings_actual(e, rows, surprise_of, texts_of)
             when = f"{k.month}/{k.day} 새벽" if k.hour < 9 else f"{k.month}/{k.day} {k:%H:%M}경"
             if actual is None:
-                warns.append(f"실적 결과 수집 실패: {e['name']}({e['symbol']}) ({when} 발표) - EPS 실제치 없음 → 채널 본문에서 뺌")
+                why = "EPS 실제치 없음" + (", 발표 시각 미정" if guessed else "")
+                warns.append(f"실적 결과 수집 실패: {e['name']}({e['symbol']}) ({when} 발표) - {why} → 본문엔 '결과 확인 못 함'")
+                out.append(unconfirmed(e["symbol"], f"{e['name']} 실적", when, why, earnings=True))
                 continue
             line, sup = earnings_line(e, actual)
             if not src.startswith("나스닥"):
@@ -543,6 +565,35 @@ def earnings_results(start: datetime, now: datetime, errors: list[str], get=None
                         "surprise": [sup] if sup else [], "fomc": False, "earnings": True, "source": src})
         d += timedelta(days=1)
     return out, warns
+
+
+UNCONFIRMED = "결과 확인 못 함"
+
+
+def unconfirmed(name: str, ttl: str, when: str, reason: str, earnings: bool = False) -> dict:
+    """일정에 있던 주요 발표의 결과를 못 구했을 때 본문 한 줄 (12/18 [H1]: 조용히 빠지면 검증 실패)."""
+    return {"name": name, "display": ttl, "title": ttl, "kst": "", "time": when,
+            "lines": [f"{ttl}: {UNCONFIRMED} ({reason})"], "reaction": "", "session": "", "surprise": [],
+            "fomc": False, "earnings": earnings, "unconfirmed": True, "reason": reason}
+
+
+def schedule_gaps(failed_days: list[date], ff_rows: list[dict], targets: dict, start: datetime, now: datetime,
+                  have: set[str]) -> list[dict]:
+    """나스닥 일정을 못 받은 날: ForexFactory 일정에서 기간 안 대상 지표를 찾아 '결과 확인 못 함' 줄로.
+    ForexFactory 에도 그날이 없으면 그날 전체를 한 줄로."""
+    out = []
+    for d in failed_days:
+        qd = econcal.econ_query_day(d)
+        backup = ffcal.to_nasdaq_rows(ff_rows, d) if ff_rows else []
+        found = [it for it in econcal.parse_econ(backup, qd)
+                 if it["name"] in targets and it.get("kst") and start < it["kst"] <= now and it["name"] not in have]
+        for it in found:
+            k = it["kst"]
+            out.append(unconfirmed(it["name"], title(targets[it["name"]], k), f"{k.month}/{k.day} {k:%H:%M}",
+                                   "나스닥 일정 응답 없음, 일정은 ForexFactory 기준"))
+        if not backup:
+            out.append(unconfirmed("일정", f"미국 {d.month}/{d.day}(현지) 경제지표", "", "나스닥·ForexFactory 일정 모두 응답 없음"))
+    return out
 
 
 def wants_reaction(name: str, sups: list[str]) -> bool:
@@ -564,6 +615,7 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
     ff_fetch = ff_fetch or ffcal.fetch
     texts_of = texts_of or (lambda qs: news_texts(qs, settings))
     items: dict[tuple, dict] = {}
+    econ_failed: list[date] = []
     et_start = start.astimezone(econcal.ET).date()
     et_end = now.astimezone(econcal.ET).date()
     # 날짜별 나스닥 요청을 먼저 동시에 받아 둠 (주간 돌아보기는 7일치: 순서대로면 예산 60초를 넘음, 12/13)
@@ -589,6 +641,7 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
                     items.setdefault((it["name"], it["kst"]), it)
         except Exception as e:  # noqa: BLE001
             errors.append(f"발표 결과 일정 {d}: {type(e).__name__}: {e}")
+            econ_failed.append(d)
         d += timedelta(days=1)
     cal = getattr(settings, "raw", {}).get("calendar", {}) if isinstance(getattr(settings, "raw", None), dict) else {}
     try:
@@ -598,12 +651,13 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
     except Exception as e:  # noqa: BLE001
         errors.append(f"실적 결과: {type(e).__name__}: {e}")
         earn, earn_warns = [], []
-    if not items:
-        return earn, earn_warns
     try:
         ff_rows = ff_fetch() or []
     except Exception:  # noqa: BLE001
         ff_rows = []
+    gaps = schedule_gaps(econ_failed, ff_rows, targets, start, now, {k[0] for k in items})
+    if not items:
+        return earn + gaps, earn_warns + [f"발표 결과 확인 못 함: {g['title']} - {g['reason']}" for g in gaps]
     out, warns, reactions = [], [], {}
     for it in sorted(items.values(), key=lambda i: i["kst"]):
         disp, k = targets[it["name"]], it["kst"]
@@ -614,11 +668,14 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
         lines, missing, sups = lines_for(it, ff_rows, k)
         if not missing and any(not r.get("actual") for r in it.get("rows") or []):
             warns.append(f"발표치 일부 수집 실패: {title(disp, k)} ({when} 발표) - 확인된 값만 본문에")
+        # 12/18 [H1]: 조용히 빼지 않고 '결과 확인 못 함(이유)' 줄로 남김 (관리자 경고도 유지)
         if missing and all(r.get("actual") for r in it.get("rows") or []):
-            warns.append(f"전년비·전월비 구분 못 함: {title(disp, k)} ({when} 발표) - ForexFactory·크기 추정 모두 실패 → 채널 본문에서 뺌, 직접 확인")
+            warns.append(f"전년비·전월비 구분 못 함: {title(disp, k)} ({when} 발표) - ForexFactory·크기 추정 모두 실패 → 본문엔 '결과 확인 못 함', 직접 확인")
+            out.append(unconfirmed(it["name"], title(disp, k), when, "전년비·전월비 구분 못 함"))
             continue
         if missing:
-            warns.append(f"발표치 수집 실패: {title(disp, k)} ({when} 발표) - 나스닥 일정 미갱신, 기사 2곳 일치 없음 → 채널 본문에서 뺌")
+            warns.append(f"발표치 수집 실패: {title(disp, k)} ({when} 발표) - 나스닥 일정 미갱신, 기사 2곳 일치 없음 → 본문엔 '결과 확인 못 함'")
+            out.append(unconfirmed(it["name"], title(disp, k), when, "나스닥 일정에 발표치 없음, 기사 2곳 일치 없음"))
             continue
         extra = []
         if it["name"] == FOMC and reactions_on:
@@ -637,8 +694,8 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
                     "actuals": [r.get("actual") for r in it.get("rows") or [] if r.get("actual")],
                     "fomc": it["name"] == FOMC})
     # 같은 시각 발표가 여럿이면 시장 반응 줄은 마지막 하나에만
-    out += earn
-    warns += earn_warns
+    out += earn + gaps
+    warns += earn_warns + [f"발표 결과 확인 못 함: {g['title']} - {g['reason']}" for g in gaps]
     for key in ("reaction", "session"):
         seen = set()
         for r in reversed(out):
@@ -649,11 +706,24 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
     return out, warns
 
 
+def replay_text(settings, when: str) -> str:
+    """CLI releasecheck: 그 시각(KST) 브리핑의 발표 결과 섹션을 지금 데이터로 재현 (시장 반응 없이)."""
+    from zoneinfo import ZoneInfo
+    now = datetime.fromisoformat(when.replace(" ", "T")).replace(tzinfo=ZoneInfo("Asia/Seoul"))
+    errors: list[str] = []
+    start = window_start(now, settings)
+    rels, warns = collect(settings, now, errors, start=start, reactions_on=False)
+    out = [f"📢 발표 결과 재현 ({start:%m/%d %H:%M} ~ {now:%m/%d %H:%M} KST, 시장 반응 제외)"]
+    out += section_lines(rels) or ["(항목 없음)"]
+    out += [f"⚠️ {w}" for w in warns] + [f"※ 수집 오류: {e}" for e in errors]
+    return "\n".join(out)
+
+
 def section_lines(rels: list[dict]) -> list[str]:
     """템플릿 작성기용 '📢 발표 결과' 본문 줄."""
     out = []
     for r in rels:
-        out += [f"• {ln} ({r['time']} 발표)" if i == 0 else f"• {ln}" for i, ln in enumerate(r["lines"])]
+        out += [f"• {ln} ({r['time']} 발표)" if i == 0 and r.get("time") else f"• {ln}" for i, ln in enumerate(r["lines"])]
         for key in ("reaction", "session"):
             if r.get(key):
                 out.append(f"• {r[key]}")
@@ -694,9 +764,9 @@ def check(text: str, snap: dict) -> list[str]:
             continue
         if inside:
             lines.append(st)
+    fails = pre + missing_releases(text, rels)
     if not lines:
-        return pre
-    fails = pre
+        return fails
     arrows = [l for l in lines[1:] if re.search(r"[🔺🔽🔼🔻]", l) and "반응" not in l]
     if arrows:
         fails.append(f"발표 결과: 지표 값에 등락 화살표 금지 '{arrows[0][:40]}'")
@@ -712,6 +782,18 @@ def check(text: str, snap: dict) -> list[str]:
         fails.append(f"발표 결과: DATA 에 없는 숫자 {', '.join(extra[:5])}")
     fails += label_fails(lines[1:], rels)
     return fails
+
+
+def missing_releases(text: str, rels: list[dict]) -> list[str]:
+    """12/18 [H1] 게이트: DATA releases 의 모든 항목(결과 줄 또는 '결과 확인 못 함')이 본문에 있어야 통과."""
+    out = []
+    for r in rels:
+        ttl = r.get("title") or r.get("display") or r.get("name", "")
+        head = (r.get("lines") or [""])[0].split(":")[0].strip()
+        if ttl and ttl not in text and (not head or head not in text):
+            kind = UNCONFIRMED if r.get("unconfirmed") else "결과 줄"
+            out.append(f"발표 결과 누락: '{ttl}' ({kind}) - 직전 브리핑 이후 발표 예정이던 항목은 결과 또는 '결과 확인 못 함(이유)'가 있어야 함")
+    return out
 
 
 def label_fails(lines: list[str], rels: list[dict]) -> list[str]:

@@ -29,9 +29,9 @@ def test_weekly_review_includes_claims(monkeypatch):
     monkeypatch.setattr(releases, "news_texts", lambda qs, s: [])
     lines, _ = weekreview.release_lines(_S(), SUN, [], weekreview.week_days(SUN.date()))
     assert any(l.startswith("미국 신규 실업수당 청구건수(12월 5일 주간) 236K · 예상 220K") for l in lines), lines
-    # 아침·장중 발표 결과(기본 대상)에는 여전히 안 들어감 (자동 속보 담당)
+    # 12/18 [H1]: 아침·장중 발표 결과에도 실업수당 포함 (12/17 22:30 실업수당이 12/18 아침에 없었음 [실제])
     rels, _ = releases.collect(_S(), SUN, [], start=datetime(2026, 12, 7, 0, 0, tzinfo=KST), reactions_on=False)
-    assert not any("실업수당" in l for r in rels for l in r["lines"])
+    assert any("실업수당" in l for r in rels for l in r["lines"])
 
 
 def test_live_name_no_nested_parens():
