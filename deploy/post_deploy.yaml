@@ -64,3 +64,13 @@ items:
   - id: 2026-12-18-releasecheck-1216
     cmd: releasecheck 2026-12-16 07:40
     why: "[H1] 12/16 아침 재현: 12/15 22:30 PPI·근원 PPI 결과 줄 (AI 없음)"
+  - id: every-recheck-7d
+    every_deploy: true
+    cmd: recheck --days 7
+    why: "[H6] 배포마다: 최근 7일 채널 발송본을 새 검증 규칙으로 재검사 → 새로 실패하게 된 발송본 목록 (새 규칙이 정상 문장을 막는지, AI 없음)"
+  - id: 2026-12-18-remarks-check
+    cmd: remarks 2026-12-07 2026-12-18 --check
+    why: "[H5] 규칙 문구 새어 나옴·틀 반복(최근 3개) 추가 후 12/7~12/18 실제 한마디 재검사 (AI 없음)"
+  - id: 2026-12-18-preview-morning
+    cmd: preview morning --no-ai
+    why: "[H4] 미국 지수 등락률 일봉 기준 고정(장 시간 밖), EWY 가격 검사(가격 있는 마지막 발송본까지), 전문가 줄 형식 (AI 없이, 발송 안 함). 12/18 아침 발표 결과 재현은 releasecheck 2026-12-18 07:40 항목"

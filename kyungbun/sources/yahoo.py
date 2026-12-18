@@ -290,6 +290,21 @@ def last_session_change(symbol: str, get=None) -> dict | None:
             "vs": f"{d.month}/{d.day}({_WD[d.weekday()]}) 마감, 전 거래일 대비"}
 
 
+def daily_bars(symbol: str, get=None) -> dict:
+    """{미국 동부 날짜: (종가, 수정 종가)} 최근 1개월 일봉. 수정 종가는 분배금·분할 반영(전일 대비 등락 계산용)."""
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo
+    data = (get or get_json)(URL.format(symbol=symbol), params={"range": "1mo", "interval": "1d"})
+    r = data["chart"]["result"][0]
+    q = (r.get("indicators", {}).get("quote") or [{}])[0].get("close") or []
+    adj = ((r.get("indicators", {}).get("adjclose") or [{}])[0].get("adjclose")) or q
+    out = {}
+    for t, c, a in zip(r.get("timestamp") or [], q, adj):
+        if c is not None:
+            out[_dt.fromtimestamp(t, ZoneInfo("America/New_York")).date()] = (c, a if a is not None else c)
+    return out
+
+
 def corporate_events(symbol: str, since_ts: float, get=None) -> dict:
     """since_ts 이후 분배금(배당) 합계와 분할 비율 {"div": 달러, "div_dates": [ts], "split": 비율(없으면 1)}.
     12/17 [G]1: EWY 12/15 분배금 16.082달러 [실제: 야후 EWY 일봉 events] → 전날 가격×등락률 검사에 반영."""

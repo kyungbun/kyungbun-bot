@@ -120,3 +120,13 @@ def _no_bar_network(monkeypatch):
     """마감 장중 고저 시각(야후 5분봉)이 테스트 중 인터넷에 나가지 않게."""
     from kyungbun import closingctx
     monkeypatch.setattr(closingctx, "bar_extremes", lambda ranges, bars_of=None: {})
+
+
+@pytest.fixture(autouse=True)
+def _no_daily_bar_network(monkeypatch):
+    """12/18 [H4]1 미국 종가 기준 고정(야후 일봉)이 테스트 중 인터넷에 나가지 않게 (직접 시험하는 테스트는 bars_of 를 넘김)."""
+    from kyungbun.sources import yahoo
+
+    def _blocked(symbol, get=None):
+        raise RuntimeError("테스트: 일봉 요청 막음")
+    monkeypatch.setattr(yahoo, "daily_bars", _blocked)

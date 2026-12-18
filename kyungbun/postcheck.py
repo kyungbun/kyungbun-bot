@@ -52,6 +52,7 @@ WHITELIST = {
     "flashreplay": ([_when], {}),
     "flashlog": ([_day], {}),
     "releasecheck": ([_when], {}),
+    "recheck": ([], {"--days": lambda v: v.isdigit() and 0 < int(v) <= 30}),
     "cost": ([], {"--days": lambda v: v.isdigit() and 0 < int(v) <= 60}),
     "check": ([], {}),
 }
@@ -178,6 +179,10 @@ def run_pending(send, plan: Path | None = None, done: Path | None = None, python
     head = None
     for it in load_plan(plan):
         iid = str(it["id"])
+        if it.get("every_deploy"):            # 12/18 [H6]: 배포(커밋)마다 한 번 → 기록 키에 커밋 해시
+            if head is None:
+                head = commit if commit is not None else current_commit()
+            iid = f"{iid}@{head.split()[0] if head else '?'}"
         if iid in load_done(done):
             continue
         if should_stop():

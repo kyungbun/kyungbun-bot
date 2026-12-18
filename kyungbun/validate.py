@@ -338,7 +338,7 @@ def remark_ending_warnings(text: str, snap: dict | None) -> list[str]:
         return []
     snap = snap or {}
     recent = snap.get("recent_sent_remarks") if "recent_sent_remarks" in snap else remarks.sent_recent(5)
-    return [f"한마디 톤: {p}" for p in remarks.same_ending(rem, recent or [])]
+    return [f"한마디 톤: {p}" for p in remarks.same_ending(rem, recent or []) + remarks.frame_repeat(rem, recent or [])]
 
 
 def check_remark_events(text: str, snap: dict) -> list[str]:
@@ -824,6 +824,14 @@ def check_ahead_events(text: str, snap: dict) -> list[str]:
 PCT_TOKEN = re.compile(r"[🔺🔽]?\s?[-+]?\d[\d,]*(?:\.\d+)?\s?%")
 
 
+def check_rule_leak(text: str, snap: dict) -> list[str]:
+    """12/18 [H5](a): 지시문 규칙 문구가 본문 괄호로 새어 나옴 (한마디는 한마디 톤 검사에서)."""
+    from . import remarks
+    rem, body = remark_of(text)
+    return [f"규칙 문구 새어 나옴: '{m.group(0)}' (지시문 규칙을 본문 괄호에 붙이지 않음)"
+            for m in remarks.RULE_LEAK_PAREN.finditer(body)][:3]
+
+
 def check_upcoming_kept(text: str, snap: dict) -> list[str]:
     """12/18 [H3]3: 마감 '다음 주 체크포인트'에는 DATA upcoming_key(다음 주 주요 일정 D-N)를 빠짐없이."""
     if snap.get("kind") != "closing" or "다음 주" not in str(snap.get("checkpoint_title") or ""):
@@ -1117,6 +1125,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_ahead_events(text, snap)
     fails += check_ewy_price(text, snap)
     fails += check_upcoming_kept(text, snap)
+    fails += check_rule_leak(text, snap)
     fails += check_other_estimate(text, snap)
     fails += check_materials(text, snap)
     fails += check_same_article(text)

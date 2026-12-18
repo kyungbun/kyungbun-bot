@@ -603,17 +603,37 @@ EWY_SENT = re.compile(r"EWY\)?\s*([\d,]+\.\d+)\s*(?:달러)?")
 
 
 def _prev_sent_ewy(today: date) -> tuple[float, str] | None:
-    """직전 아침 발송본의 EWY 가격과 그 발송 날짜."""
+    """가격이 있는 마지막 아침 발송본의 EWY 가격과 그 발송 날짜.
+    12/18 [H4]2: 직전 발송본에 가격이 없으면(12/16 '한국 ETF(EWY) 🔽-3.30%') 거슬러 올라감 (최근 10개)."""
     from . import repeat
     sent = [d for d in repeat._published(None) if d.get("kind") == "morning" and str(d.get("created_at", ""))[:10] < today.isoformat()]
-    if not sent:
-        return None
-    last = max(sent, key=lambda d: d.get("created_at", ""))
-    m = EWY_SENT.search(last.get("text") or "")
-    return (float(m.group(1).replace(",", "")), str(last.get("created_at", ""))[:10]) if m else None
+    for last in sorted(sent, key=lambda d: d.get("created_at", ""), reverse=True)[:10]:
+        m = EWY_SENT.search(last.get("text") or "")
+        if m:
+            return float(m.group(1).replace(",", "")), str(last.get("created_at", ""))[:10]
+    return None
 
 
-def ewy_price_check(rows: list[dict], today: date, tz, prev=None, events_of=None) -> tuple[str, list[str]]:
+def _ewy_factor(r: dict, sent_day: str, bars_of) -> tuple[float, str]:
+    """발송 때 본 미국 거래일 → 지금 미국 거래일 사이 수정 종가 비율(분배금 제외 수익률)과 설명.
+    일봉을 못 받거나 날짜를 못 맞추면 (1+오늘 등락률)."""
+    one = (1 + r["change_pct"] / 100, f"(1{r['change_pct']:+.2f}%)")
+    us_day = date.fromisoformat(r["pinned_to"]) if r.get("pinned_to") else _et_date(r)
+    try:
+        bars = bars_of("EWY")
+    except Exception:  # noqa: BLE001
+        return one
+    before = [d for d in bars if d < date.fromisoformat(sent_day)]
+    if not before or not us_day or us_day not in bars:
+        return one
+    s0 = max(before)
+    if s0 >= us_day:
+        return one
+    f = bars[us_day][1] / bars[s0][1]
+    return f, f"({s0.month}/{s0.day}→{us_day.month}/{us_day.day} 수정 종가 {(f - 1) * 100:+.2f}%)"
+
+
+def ewy_price_check(rows: list[dict], today: date, tz, prev=None, events_of=None, bars_of=None) -> tuple[str, list[str]]:
     """(결과 한 줄, 관리자 경고). 기대 가격 = 전날 발송 가격 × (1+등락률). 5% 넘게 다르면 분배금·분할로 설명되는지 보고,
     설명되면 가격 유지 + 줄에 '(M/D 분배금 X달러 반영)', 아니면 가격을 빼서(본문 '가격 확인 못 함') 경고."""
     r = next((x for x in rows if x.get("symbol") == "EWY"), None)
@@ -621,22 +641,23 @@ def ewy_price_check(rows: list[dict], today: date, tz, prev=None, events_of=None
         return "EWY 가격 검사: 가격·등락률 없음 → 검사 안 함", []
     prev = prev if prev is not None else _prev_sent_ewy(today)
     if not prev:
-        return "EWY 가격 검사: 전날 발송 가격 없음 → 검사 안 함", []
+        return "EWY 가격 검사: 가격 있는 아침 발송본 없음(최근 10개) → 검사 안 함", []
     p0, sent_day = prev
-    pct = r["change_pct"] / 100
-    exp = p0 * (1 + pct)
+    factor, how = _ewy_factor(r, sent_day, bars_of or yahoo.daily_bars)
+    exp = p0 * factor
     gap = abs(r["price"] - exp) / exp
-    head = f"EWY 가격 검사: 지금 {r['price']:,.2f} vs 전날 발송 {p0:,.2f}×(1{pct * 100:+.2f}%)={exp:,.2f}, 차이 {gap * 100:.1f}%"
+    head = (f"EWY 가격 검사: 지금 {r['price']:,.2f} vs 가격 있는 마지막 발송({sent_day[5:].replace('-', '/')}) {p0:,.2f}×{how}"
+            f"={exp:,.2f}, 차이 {gap * 100:.1f}%")
     if gap <= EWY_PRICE_TOL:
         return head + " → 통과", []
     since = datetime.combine(date.fromisoformat(sent_day), time(0), tzinfo=tz).timestamp()
     ev = (events_of or yahoo.corporate_events)("EWY", since)
-    adj = (p0 - ev["div"]) / ev["split"] * (1 + pct)
+    adj = (p0 - ev["div"]) / ev["split"] * factor
     if (ev["div"] or ev["split"] != 1) and abs(r["price"] - adj) / adj <= EWY_PRICE_TOL:
         what = []
         if ev["div"]:
             d = datetime.fromtimestamp(ev["div_dates"][0], tz)
-            what.append(f"{d.month}/{d.day} 분배금 {ev['div']:,.2f}달러")
+            what.append(f"{d.month}/{d.day} 분배금 {ev['div']:,.2f}달러")          # 출처: 야후 일봉 events(div)
         if ev["split"] != 1:
             what.append(f"분할 {ev['split']:g}:1")
         r["vs"] = " · ".join(what) + " 반영"
@@ -655,6 +676,32 @@ def _stamp(ts, tz) -> str:
 def _et_date(r: dict) -> date | None:
     ts = r.get("market_time")
     return datetime.fromtimestamp(ts, ZoneInfo("America/New_York")).date() if ts else None
+
+
+def pin_us_close(rows: list[dict], us_day: date, errors: list[str], bars_of=None) -> None:
+    """12/18 [H4]1: 미국 종가 항목의 등락률을 그 미국 거래일 일봉(수정 종가)으로 고정.
+    장 시간 밖 실행 때 야후 1일 시세의 '전일 종가'가 바뀌어 등락률이 달라졌음
+    [실제: 12/17 23:05 배포 뒤 점검 DM - S&P500 아침 +1.17% vs 미리보기 -0.15%, 다우 +0.43% vs -1.20%, 지수 값은 같음]."""
+    bars_of = bars_of or yahoo.daily_bars
+    for r in rows:
+        if r.get("basis") != "미국 종가":
+            continue
+        try:
+            bars = bars_of(r["symbol"])
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"미국 종가 기준 고정 {r['symbol']}: {type(e).__name__}: {e}")
+            continue
+        days = sorted(d for d in bars if d <= us_day)
+        if not days or days[-1] != us_day or len(days) < 2:
+            continue
+        (c, a), (_, pa) = bars[days[-1]], bars[days[-2]]
+        base = c / a * pa if a else pa                    # 전일 종가를 오늘 기준으로 수정한 값
+        if r["symbol"] in yahoo.RATE_SYMBOLS:
+            r.update(price=round(c, 2), prev_close=round(base, 2), change_bp=round((c - base) * 100, 1), change_pct=None,
+                     change=c - base)
+        else:
+            r.update(price=c, prev_close=base, change=c - base, change_pct=(c - base) / base * 100 if base else None)
+        r["pinned_to"] = us_day.isoformat()
 
 
 def mark_basis(rows: list[dict], us_day: date, tz) -> None:
@@ -760,6 +807,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         #  - 미국 종가 블록: 그 미국 거래일(us_day)에 마지막으로 찍힌 값만. 다른 날짜면 실시간 블록으로
         #  - 국내 전일 블록: kr_day 에 거래된 지수만
         mark_basis(rows, us_day, settings.tz)
+        pin_us_close(rows, us_day, errors)
         snap["kr_previous_close"] = [r for r in snap["kr_previous_close"]
                                      if str(r.get("traded_at") or "")[:10] in ("", kr_day.isoformat())]
         snap["basis"] = {"us_close": f"{snap['us_session']['date']} 미국 종가 기준", "live": _hm(now),

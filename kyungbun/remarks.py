@@ -70,6 +70,34 @@ CAUSAL = re.compile(r"받치|받쳐|받쳤|받친|떠받|이끌|이끈|끌어올
 SAME_PERIOD = re.compile(r"같은\s?기간|동기간|그\s?기간\s?동안")
 
 
+# 12/18 [H5](a): 지시문 규칙을 문장에 억지로 붙인 흔적 [실제: 12/18 10:00 '두 주체의 방향은 같습니다(기간은 서로 다름)',
+# 12/18 12:30 '…오전 지수가 +0.30%에 머문 숫자와 같은 시간에 나타났습니다'] → 검증 실패
+RULE_LEAK_PAREN = re.compile(r"\(([^()]{0,30}?(?:기간(?:은|이)?\s?(?:서로\s?)?다(?:름|르)|기준\s?시점|서로\s?다름|인과|단정|원칙|규칙|"
+                             r"DATA|지시|같은\s?시간)[^()]{0,30}?)\)")
+RULE_LEAK_PHRASE = re.compile(r"같은\s?시간(?:에|대에)\s?(?:함께\s?)?나타났|함께\s?나타난\s?사실|원인과\s?결과로\s?(?:볼|단정)")
+# 12/18 [H5](b): 같은 비교 틀 반복 [실제: 12/17·12/18 아침 연속 '반도체지수 상승률이 OO의 N배']
+FRAMES = {"N배 비교": r"\d+(?:\.\d+)?\s?배", "차이 금액": r"차이(?:는|가)\s?(?:약\s?)?[\d,]+",
+          "N거래일 연속": r"\d+\s?거래일\s?(?:연속|째)", "처음·만에": r"만에\s|처음", "보다 큰·작은": r"보다\s?(?:크|작|많|적|높|낮)",
+          "비중·몇 분의": r"비중|분의\s?\d|절반"}
+FRAME_LOOKBACK = 3
+
+
+def rule_leak(remark: str) -> str:
+    m = RULE_LEAK_PAREN.search(remark) or RULE_LEAK_PHRASE.search(remark)
+    return m.group(0) if m else ""
+
+
+def frames(remark: str) -> set[str]:
+    return {k for k, rx in FRAMES.items() if re.search(rx, remark)}
+
+
+def frame_repeat(remark: str, recent: list[str] | None) -> list[str]:
+    """최근 3개 한마디와 같은 비교 틀 (경고만)."""
+    mine = frames(remark)
+    hit = sorted({f for r in (recent or [])[-FRAME_LOOKBACK:] if r != remark for f in frames(r) & mine})
+    return [f"틀 반복: '{'·'.join(hit)}' 비교가 최근 {FRAME_LOOKBACK}개 한마디 안에 있음"] if hit else []
+
+
 def flow_cause(s: str) -> str:
     """수급 숫자·주체와 지수 방향을 인과로 잇는 문장이면 그 인과 낱말."""
     if FLOW_ACTOR.search(s) and INDEX_MOVE.search(s):
@@ -119,6 +147,9 @@ def tone_problems(remark: str, recent_sent: list[str] | None = None) -> list[str
         if w:
             out.append(f"수급 인과 단정: '{w}' (주체별 순매수·순매도와 지수 방향을 원인·결과로 잇지 않음)")
             break
+    leak = rule_leak(remark)
+    if leak:
+        out.append(f"규칙 문구 새어 나옴: '{leak}' (지시문 규칙을 문장·괄호에 붙이지 않음)")
     ns = same_period_mismatch(remark)
     if ns:
         out.append(f"기간 혼동: 서로 다른 기간({ns})을 '같은 기간'으로 묶음")
@@ -236,15 +267,17 @@ def body_overlap(remark: str, body: str) -> list[str]:
 def check_report(rows: list[dict]) -> str:
     """remarks --check: 실제 발송본 한마디마다 구조 검사 결과 (최근 발송 5개 비교는 그 시점 앞의 발송본으로). AI 없음."""
     dups = 0
-    out, caught, warned, kinds = [], 0, 0, {"감정 짐작": 0, "권유 어미": 0, "같은 끝맺음": 0}
+    out, caught, warned, kinds = [], 0, 0, {"감정 짐작": 0, "권유 어미": 0, "같은 끝맺음": 0, "수급 인과": 0,
+                                            "기간 혼동": 0, "규칙 문구": 0, "틀 반복": 0}
     pats: dict[str, int] = {}
     for i, r in enumerate(rows):
         probs = tone_problems(r["remark"], [x["remark"] for x in rows[max(0, i - 5):i]])
+        probs += frame_repeat(r["remark"], [x["remark"] for x in rows[max(0, i - FRAME_LOOKBACK):i]])
         pat = ending_pattern(r["remark"])
         pats[pat] = pats.get(pat, 0) + 1
         for k in kinds:
             kinds[k] += any(p.startswith(k) or k in p for p in probs)
-        fail = [p for p in probs if "같은 끝맺음" not in p]      # 12/14 결정: 같은 끝맺음은 검수 경고(⚠️)
+        fail = [p for p in probs if "같은 끝맺음" not in p and not p.startswith("틀 반복")]   # 같은 끝맺음·틀 반복은 경고(⚠️)
         caught += bool(fail)
         warned += bool(probs) and not fail
         dup = body_overlap(r["remark"], r.get("body", ""))

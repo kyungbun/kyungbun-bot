@@ -39,7 +39,9 @@ SYSTEM_PROMPT = f"""너는 텔레그램 채널 '경분이네 국내주식 브리
    (마) DATA recent_remarks(최근 한마디), previous_sent(전날 같은 시간대 발송본), previous_sent_today(오늘 바로 앞 발송본)의 첫 인사·한마디와 같은 문장 구조·같은 끝맺음·같은 핵심 비유를 쓰지 않는다. 오늘의 첫 인사도 같은 기준으로 새로 쓴다.
    (바) 매수·매도 권유, 응원 구호, 느낌표 남발, 이모지, 상투적인 AI 말투를 쓰지 않는다.
    (사) 기준 시점이 다른 숫자끼리(미국 종가 기준 하루 등락과 그 뒤 실시간 선물 등락처럼) 방향을 비교하거나 엇갈렸다고 쓰지 않는다. 비교하려면 두 숫자의 기준 시점이 같아야 한다.
-   (아) 수급 숫자(주체별 순매수·순매도)와 지수 방향을 원인과 결과로 단정하지 않는다. 같은 시간에 함께 나타난 사실로만 쓴다.
+   (아) 수급 숫자(주체별 순매수·순매도)와 지수 방향을 원인과 결과로 단정하지 않는다. 둘을 엮을 다른 근거가 없으면 한 문장에 묶지 않는다.
+   (차) 이 원칙들의 문구(기간·기준 시점·인과 등)를 한마디 문장이나 괄호에 덧붙이지 않는다. 원칙에 맞지 않는 문장은 고쳐 붙이지 말고 다른 사실로 새로 쓴다.
+   (카) 최근 한마디(DATA recent_remarks)에서 쓴 비교 틀(배수 비교, 차이 금액, 연속 거래일 등)을 이어서 쓰지 않는다.
    (자) 기간이 다른 숫자(서로 다른 거래일 수의 연속·누적)를 '같은 기간'으로 묶어 쓰지 않는다. 기간이 다르면 각 숫자에 그 기간을 따로 붙인다.
 10. 숫자(지수·등락률·환율)가 있는 섹션은 제목 끝 괄호에 언제 기준인지 DATA basis 값을 그대로 쓴다. 각 값의 basis(미국 종가/실시간)가 섹션 제목의 기준과 다르면 그 섹션에 넣지 않는다. 예: '📊 지난주 성적표 (12/4(금) 종가 기준, 1주 전 대비)', '💱 환율·원자재 (12/7 07:45 기준)'. 미국 종가 항목(global_markets 의 basis 가 '미국 종가')과 실시간 항목(환율·선물·원자재·비트코인)을 한 섹션에 섞지 않는다. 예외: 🇰🇷 국장 출발 신호 블록은 EWY(미국 종가)와 미국 지수 선물(실시간)을 함께 두고, 제목 괄호에 DATA basis.kr_open 을 그대로 써서 두 기준을 모두 밝힌다.
 11. 맨 마지막 줄은 정확히 다음 문장이다: {DISCLAIMER}
@@ -570,6 +572,23 @@ def futures_line(rows: list[dict]) -> str:
         f" ({vs})" if vs else "")
 
 
+EXPERT_MAX = 90
+
+
+def expert_line(x: dict) -> str:
+    """--no-ai 전문가 줄 (12/18 [H4]3): 앞의 '이름 회사 직함은/는'을 떼고, 길면 문장 끝이나 90자에서 자름
+    [실제: 12/17 23:05 DM '키움증권 한지영: 한지영 키움증권 연구원은 …']."""
+    q = (x.get("quote") or x.get("headline") or "").strip()
+    name, firm = x.get("name", ""), x.get("firm", "")
+    q = re.sub(rf"^[\"'“‘]?\s*(?:{re.escape(name)}\s*)?(?:{re.escape(firm)}\s*)?(?:{re.escape(name)}\s*)?"
+               r"(?:수석|선임|책임)?\s*(?:연구원|이코노미스트|애널리스트|센터장|본부장|팀장|전략가|부장|파트장)?(?:은|는|이|가)?\s+", "", q)
+    if len(q) > EXPERT_MAX:
+        cut = max(q.rfind(e, 0, EXPERT_MAX) for e in (". ", "다. ", "다.", "고 ", ", "))
+        q = q[:cut + 1].rstrip(" ,") if cut > 30 else q[:EXPERT_MAX].rstrip()
+        q += "" if q.endswith(".") else "…"
+    return f"• {firm} {name}: {q} ({x.get('source', '')})"
+
+
 def no_price(r: dict) -> str:
     """12/16 [F]5: 가격이 없으면 등락률만 쓰지 않고 '가격 확인 못 함 (시세 MM/DD HH:MM)'."""
     pct = f" {_fmt_pct(r.get('change_pct'))}" if r.get("change_pct") is not None else ""
@@ -697,7 +716,7 @@ class TemplateWriter:
             lines += [f"• {d['company']} - {d['title']}" for d in snap["disclosures"][:5]]
         if snap.get("expert_views"):
             lines.append("\n🎙 전문가 시각 (관련 기사)")
-            lines += [f"• {x['firm']} {x['name']}: {x.get('quote') or x['headline']} ({x['source']})" for x in snap["expert_views"][:4]]
+            lines += [expert_line(x) for x in snap["expert_views"][:4]]
         if snap.get("week_start"):
             kr = [r for r in snap.get("last_week_kr") or [] if r.get("price") is not None]
             if kr:

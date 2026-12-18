@@ -79,8 +79,22 @@ def news_used(text: str, snap: dict) -> list[str]:
     return out
 
 
+SCHEDULE_LINE = re.compile(r"\(D-\d+\)|^\s*[•\-·]\s*\d{1,2}/\d{1,2}\([월화수목금토일]\)|^\s*[•\-·]\s*(?:내일\([월화수목금토일]\)\s*)?\d{1,2}:\d{2}\s")
+
+
 def events_in(text: str) -> list[str]:
-    return [e for e in BIG_EVENTS if e in text]
+    """본문에서 다룬 큰 이벤트. 12/18 [H4]4: 일정 줄(D-N·날짜·시각으로 시작하는 줄, '일정' 섹션)은 '다룸'으로 세지 않음
+    [실제: 12/17 23:05 DM '큰 이벤트 재언급: PCE' - 그날 PCE 는 다가오는 일정 줄에만 있었음]."""
+    keep, in_cal = [], False
+    for ln in text.splitlines():
+        st = ln.strip()
+        if st and not st.startswith(("•", "-", "·")):
+            in_cal = "일정" in st
+        if in_cal or SCHEDULE_LINE.search(ln):
+            continue
+        keep.append(ln)
+    body = "\n".join(keep)
+    return [e for e in BIG_EVENTS if e in body]
 
 
 def record(day: date, kind: str, text: str, snap: dict) -> dict:
