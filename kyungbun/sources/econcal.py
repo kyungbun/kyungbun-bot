@@ -411,6 +411,24 @@ def kr_option_expiry(start: date, end: date, is_trading_day) -> list[dict]:
     return out
 
 
+US_QUAD = "미국 분기 동시 만기일(네 마녀의 날)"
+
+
+def us_quad_witching(start: date, end: date) -> list[dict]:
+    """12/18 [H3]1: 미국 분기 동시 만기일 = 3·6·9·12월 셋째 금요일 (주가지수·개별주식 선물·옵션 동시 만기).
+    한국 시간 그날 23:30(미국 정규장 시작) 기준으로 넣음 → 그날 마감시황 '오늘 밤 미국장'에 한 줄 (12/18 해당일인데 없었음 [실제])."""
+    out = []
+    for y in range(start.year, end.year + 1):
+        for m in (3, 6, 9, 12):
+            first = date(y, m, 1)
+            fri = first + timedelta(days=(4 - first.weekday()) % 7 + 14)
+            if start <= fri <= end:
+                kst = datetime(fri.year, fri.month, fri.day, 9, 30, tzinfo=ET).astimezone(KST)
+                out.append({"kst": kst, "kst_date": kst.date(), "et_date": fri, "name": US_QUAD, "flag": "🇺🇸",
+                            "text": f"{kst:%H:%M} 🇺🇸 {US_QUAD}", "priority": 1, "rows": []})
+    return out
+
+
 def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100,
             earnings_per_day: int = 6, fomc_days: set[date] | None = None) -> tuple[list[dict], list[str]]:
     """한국 날짜 start~end 사이 일정. 미국 동부 날짜는 하루 앞부터 조회해 경계 일정을 놓치지 않습니다.
@@ -479,6 +497,7 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
         econ = check_fomc(econ, fomc_days, et_start, end)
     items += econ
     items += kr_option_expiry(start, end, is_trading_day)
+    items += us_quad_witching(start, end)
     return [i for i in items if start <= i["kst_date"] <= end], errors
 
 

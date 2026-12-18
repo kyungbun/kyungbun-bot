@@ -467,15 +467,15 @@ class BriefingBot:
             return
         ver = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else None
         d = self.store.get(draft_id)
-        if d and d.status == PENDING and d.revising and action in ("ok", "re", "rv"):
+        if d and d.status == PENDING and d.revising and action in ("ok", "ok2", "re", "rv"):
             await q.answer("✏️ 수정 중이라 승인할 수 없다옹. 수정본이 오면 그걸로 승인해 주세요", show_alert=True)
             return
-        if d and d.status == PENDING and action in ("ok", "re") and ver != d.version and (ver is not None or d.version > 1):
+        if d and d.status == PENDING and action in ("ok", "ok2", "re") and ver != d.version and (ver is not None or d.version > 1):
             await q.answer("이전 버전 초안이다옹. 가장 최근 수정본의 버튼으로 승인해 주세요.", show_alert=True)
             with contextlib.suppress(Exception):
                 await q.edit_message_reply_markup(None)
             return
-        if d and d.test and action in ("ok", "test"):
+        if d and d.test and action in ("ok", "ok2", "test"):
             await q.answer("테스트 모드 초안은 채널로 보낼 수 없습니다. 정해진 시간에 다시 만들어 주세요.", show_alert=True)
             return
         if not d or d.status != PENDING:
@@ -484,7 +484,13 @@ class BriefingBot:
             return
         await q.answer()
         await q.edit_message_reply_markup(None)
-        if action == "ok":
+        if action == "ok" and d.kind == "flash" and flash.g1_failed((self._load_snapshot(d) or {}).get("gates")):
+            # 12/18 [H2]2: G1(출처 2곳) 실패 속보는 승인 때 한 번 더 확인
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⚠️ 그래도 발송", callback_data=f"ok2:{d.id}:{d.version}"),
+                                        InlineKeyboardButton("❌ 취소", callback_data=f"no:{d.id}")]])
+            await q.message.reply_text(f"#{d.id} {flash.G1_CONFIRM}", reply_markup=kb)
+            return
+        if action in ("ok", "ok2"):
             try:
                 await self.publish(context.bot, d)
                 await q.message.reply_text(f"✅ #{d.id} 채널에 발송 완료다옹!")

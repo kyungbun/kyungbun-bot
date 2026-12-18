@@ -824,6 +824,19 @@ def check_ahead_events(text: str, snap: dict) -> list[str]:
 PCT_TOKEN = re.compile(r"[🔺🔽]?\s?[-+]?\d[\d,]*(?:\.\d+)?\s?%")
 
 
+def check_upcoming_kept(text: str, snap: dict) -> list[str]:
+    """12/18 [H3]3: 마감 '다음 주 체크포인트'에는 DATA upcoming_key(다음 주 주요 일정 D-N)를 빠짐없이."""
+    if snap.get("kind") != "closing" or "다음 주" not in str(snap.get("checkpoint_title") or ""):
+        return []
+    out = []
+    flat = re.sub(r"\s", "", text)
+    for u in snap.get("upcoming_key") or []:
+        name = re.sub(r"^\d{1,2}/\d{1,2}\([월화수목금토일]\)\s*(?:\d{1,2}:\d{2}\s*)?(?:\S+\s)?", "", u).split(" (")[0]
+        if name and re.sub(r"\s", "", name) not in flat:
+            out.append(f"다음 주 체크포인트에 다음 주 주요 일정 빠짐: '{u[:40]}' (D-N 그대로)")
+    return out
+
+
 def check_ewy_price(text: str, snap: dict) -> list[str]:
     """12/16 [F]5: 국장 출발 신호 EWY 줄에 가격 필수 [실제: 12/16 07:45 아침 초안 '한국 ETF(EWY) 🔽-3.30%'].
     가격이 없으면 '가격 확인 못 함'(시세 시각과 함께)이어야 통과."""
@@ -1103,6 +1116,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_checkpoint_numbers(text, snap)
     fails += check_ahead_events(text, snap)
     fails += check_ewy_price(text, snap)
+    fails += check_upcoming_kept(text, snap)
     fails += check_other_estimate(text, snap)
     fails += check_materials(text, snap)
     fails += check_same_article(text)

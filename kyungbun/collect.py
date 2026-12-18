@@ -444,6 +444,7 @@ def _calendar(settings: Settings, errors, start: date, end: date, now: datetime 
 
 UPCOMING_DAYS = 6          # 다가오는 주요 일정: 오늘부터 6일 뒤까지
 UPCOMING_MAX = 4
+UPCOMING_MAX_NEXT_WEEK = 6   # 금요일 마감: 다음 주 주요 일정
 
 
 TONIGHT_UNTIL = (8, 0)        # '오늘 밤 미국장': 지금부터 다음 날 08:00 전까지
@@ -516,20 +517,33 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool, ne
                 "calendar_failed": bool(st.get("failed"))}
     tomorrow = next_day or today + timedelta(days=1)     # 마감시황은 다음 거래일 (금요일 → 월요일)
     st: dict = {}
-    items, manual = _calendar_items(settings, errors, today, max(tomorrow, today + timedelta(days=UPCOMING_DAYS)), st)
+    # 12/18 [H3]3: 다음 거래일이 다음 주면(금요일 마감) 다음 주 금요일까지 주요 일정 D-N
+    # [실제: 12/18 금요일 '다음 주 체크포인트'에 12/23 PCE 없음]
+    next_week = tomorrow.isocalendar()[:2] != today.isocalendar()[:2]
+    until = tomorrow + timedelta(days=4 - tomorrow.weekday()) if next_week else today + timedelta(days=UPCOMING_DAYS)
+    up_max = UPCOMING_MAX_NEXT_WEEK if next_week else UPCOMING_MAX
+    items, manual = _calendar_items(settings, errors, today, max(tomorrow, until), st)
     items = drop_released(items, now)
     cfg = settings.raw.get("calendar", {}) or {}
 
     def dday(it):
         return (it["kst_date"] - today).days
 
+    # 12/18 [H3]2: 다음 거래일이 내일이 아니면(금요일 등) 오늘 밤~내일 새벽(08시 전) 일정은 '오늘 일정'에 '내일(토) 00:00'으로
+    # [실제: 12/18 아침 '오늘 일정'에 '00:00 미국 미시간대' - 실제로는 12/19(토) 00:00]
+    nxt_day = today + timedelta(days=1)
+    if tomorrow != nxt_day:
+        for i in items:
+            if i.get("kst") and i["kst_date"] == nxt_day and i["kst"].hour < 8:
+                i["kst_date"] = today
+                i["text"] = re.sub(r"^\d{1,2}:\d{2} ", f"내일({WEEKDAYS[nxt_day.weekday()]}) {i['kst']:%H:%M} ", i["text"])
     near = econcal.top([i for i in items if i["kst_date"] <= tomorrow], int(cfg.get("max_items", 14)))
     grouped = econcal.group(near, [m for m in manual if m["date"] <= tomorrow.isoformat()])
     by_day = {d["date"]: d["items"] for d in grouped}
     far = sorted([i for i in items if i["kst_date"] > tomorrow and i.get("priority", 2) <= 1],
                  key=lambda i: (i["kst_date"], i["kst"] is None, i["kst"] or datetime.min.replace(tzinfo=settings.tz)))
     upcoming = []
-    for i in far[:UPCOMING_MAX]:
+    for i in far[:up_max]:
         d = i["kst_date"]
         upcoming.append(f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]}) {i['text']} (D-{dday(i)})")
     return {"today_events": by_day.get(today.isoformat(), []), "tomorrow_events": by_day.get(tomorrow.isoformat(), []),
@@ -537,9 +551,9 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool, ne
             "upcoming_key": upcoming,
             "tonight_us": tonight_us(items, now) if now else [],
             # 수집 원본(예상·이전 칸 그대로)과 예상=이전 경고 → 파싱·출처 문제를 나중에 스냅샷으로 대조
-            "calendar_rows": [{"text": i["text"], "rows": i.get("rows", [])} for i in near + far[:UPCOMING_MAX]
+            "calendar_rows": [{"text": i["text"], "rows": i.get("rows", [])} for i in near + far[:up_max]
                               if i.get("rows")],
-            "calendar_warnings": calendar_warnings(near + far[:UPCOMING_MAX]),
+            "calendar_warnings": calendar_warnings(near + far[:up_max]),
             "calendar_failed": bool(st.get("failed"))}
 
 

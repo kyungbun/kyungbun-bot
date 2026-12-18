@@ -322,6 +322,9 @@ def fill_from_official(item: dict, rows: list[dict], articles: list[dict]) -> No
             if not r["actual"] and v:
                 r["actual"], r["filled_from"] = v, a["source"]
                 r["surprise"] = releases.surprise(v, r["consensus"], _sdisp(item, r))
+            pv = (a.get("revised_previous") or {}).get(r["label"])
+            if pv and not same_value(pv, r.get("previous") or ""):       # 전주 수정치가 나스닥 '이전'과 다르면 수정치로
+                r["previous"], r["previous_revised"] = pv, a["source"]
 
 
 # 나스닥·공식 출처가 비었을 때 기사 2곳(서로 다른 언론사)이 같은 값이면 그 값으로 (12/10 요청: G1 = 서로 다른 2곳 일치)
@@ -493,7 +496,8 @@ def _row_text(disp_name: str, r: dict, rate: bool = False, item: dict | None = N
         move = "동결" if a == p else "인상" if a > p else "인하"
         tail = ", ".join(x for x in (move, tail) if x)
     return (f"{head} {fmt(r['actual'])}" + (f" · 예상 {fmt(r['consensus'])}" if r["consensus"] else "")
-            + (f" · 이전 {fmt(r['previous'])}" if r["previous"] else "") + (f" → {tail}" if tail else ""))
+            + (f" · 이전 {fmt(r['previous'])}" + ("(수정)" if r.get("previous_revised") else "") if r["previous"] else "")
+            + (f" → {tail}" if tail else ""))
 
 
 def render(group: list[dict], extra: list[str] | None = None) -> str:
@@ -1064,6 +1068,16 @@ DOL_CONT_RX = re.compile(r"advance number for seasonally adjusted insured unempl
                          r"([A-Z][a-z]+\s+\d{1,2})\s+was\s+([\d,]+)")
 
 
+# 12/18 [H2]1: 전주 수정치 ('이전 19만 3천 건' → 실제 이전은 195K 로 수정 [실제: 경제 캘린더 화면 '이전 195'])
+DOL_REV_RX = re.compile(r"previous week'?s (?:level|figure) was revised (up|down) by ([\d,]+) from ([\d,]+) to ([\d,]+)", re.I)
+
+
+def dol_revised_previous(text: str) -> int | None:
+    """노동부 자료의 전주 신규 청구 수정치 (첫 번째 'revised' 문장 = 신규 청구). 수정 없으면 None."""
+    m = DOL_REV_RX.search(re.sub(r"\s+", " ", text))
+    return int(m.group(4).replace(",", "")) if m else None
+
+
 def dol_claims(text: str) -> tuple[str, int] | None:
     m = DOL_RX.search(re.sub(r"\s+", " ", text))
     return (m.group(1), int(m.group(2).replace(",", ""))) if m else None
@@ -1092,8 +1106,10 @@ def dol_source(it: dict, get_bytes) -> dict | None:
     cw = week_end - timedelta(days=7)
     if cont and cont[0] == f"{cw:%B} {cw.day}":
         values[CONT] = f"{round(cont[1] / 1000):,}K"
+    rev = dol_revised_previous(text)
     return {"source": "미국 노동부", "official": True, "indicator": it["name"], "published_ts": it["kst"].timestamp(),
             "seen_ts": _t.time(), "summary": "", "values": values,
+            **({"revised_previous": {"": f"{round(rev / 1000)}K"}} if rev else {}),
             "title": f"신규 실업수당 청구 {got[1]:,}" + (f" · 계속 청구 {cont[1]:,}" if CONT in values else "")}
 
 
@@ -1283,6 +1299,14 @@ def flashlog_text(st: dict, day: date) -> str:
         if ev.get("correction"):
             out.append("🔁 정정 초안 만듦")
     return "\n".join(out)
+
+
+G1_CONFIRM = "두 번째 출처 없음 (G1 출처 2곳 일치 실패) — 그래도 발송?"
+
+
+def g1_failed(gates) -> bool:
+    """검수 요청 스냅샷의 게이트 [(G, 통과, 설명)] 중 G1 이 실패했나."""
+    return any(str(g[0]).startswith("G1") and not g[1] for g in gates or [] if isinstance(g, (list, tuple)) and len(g) >= 2)
 
 
 def flashlog_report(settings, day: date, st: dict | None = None) -> str:

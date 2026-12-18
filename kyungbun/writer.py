@@ -186,7 +186,7 @@ FORMATS = {
 ※ 선물로 미국장 방향을 단정하지 않는다: '상승 예상', '오를 전망', '강세가 예상' 같은 말 금지. '선물은 소폭 상승 중' 수준의 사실만.
 
 👀 (DATA checkpoint_title 그대로: '내일 체크포인트', 다음 거래일이 다음 주면 '다음 주 체크포인트') (3개 이내)
-• DATA tomorrow_events 가 있으면 DATA tomorrow_title(예: '다음 거래일(12/14(월)) 일정')을 앞에 붙여 그 일정, DATA upcoming_key 가 있으면 그 항목 그대로(D-N 유지). 달력상 '내일'이라는 말 대신 tomorrow_title 을 쓴다(금요일 마감 → 월요일 일정). checkpoint_title 이 '다음 주 체크포인트'면 본문에서도 '내일'이라고 쓰지 않는다
+• DATA tomorrow_events 가 있으면 DATA tomorrow_title(예: '다음 거래일(12/14(월)) 일정')을 앞에 붙여 그 일정, DATA upcoming_key 가 있으면 그 항목 그대로(D-N 유지). 달력상 '내일'이라는 말 대신 tomorrow_title 을 쓴다(금요일 마감 → 월요일 일정). checkpoint_title 이 '다음 주 체크포인트'면 본문에서도 '내일'이라고 쓰지 않고, upcoming_key(다음 주 주요 일정)는 3개 제한과 별도로 모두 D-N 그대로 쓴다
 • 그 밖에는 DATA 뉴스 근거 있는 관전 포인트만
 • '오늘 밤 미국장 미리보기'에 쓴 이벤트(FOMC·CPI 등)는 여기서 다시 쓰지 않는다
 
