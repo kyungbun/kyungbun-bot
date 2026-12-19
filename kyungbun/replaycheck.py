@@ -53,7 +53,8 @@ def _rows(snap: dict) -> dict[str, dict]:
     out = {}
     for r in snap.get("global_markets") or []:
         out[r.get("symbol") or r.get("name")] = r
-    for key in ("kr_indexes", "kr_previous_close", "fx"):
+    for key in ("kr_indexes", "kr_previous_close", "fx",
+                "us_indexes", "us_watch", "us_sectors", "us_macro", "us_futures", "us_premarket"):   # 미국 종류 (국내 스냅샷엔 없음)
         for r in snap.get(key) or []:
             out[f"{key}:{r.get('code') or r.get('symbol') or r.get('name')}"] = r
     return out

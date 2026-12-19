@@ -43,6 +43,8 @@ KST = "Asia/Seoul"
 # 정해진 작성 시각 앞 5분 ~ 뒤 10분은 배포(재시작)를 미룸
 QUIET_BEFORE, QUIET_AFTER = 5, 10
 DEFAULT_COLLECT = {"morning": "07:45", "early": "10:00", "midday": "12:30", "closing": "16:00", "weekly": "21:00"}
+# 미국 채널 (2026-12-19): (작성 시각, 그 시각의 시간대). us_pre 는 뉴욕 08:45 → 한국 22:45(겨울)/21:45(서머타임)
+DEFAULT_US_COLLECT = {"us_close": ("06:30", "Asia/Seoul"), "us_pre": ("08:45", "America/New_York")}
 PY = APP / ".venv" / "bin" / "python"
 SERVICE = "kyungbun"
 
@@ -234,9 +236,45 @@ def collect_times() -> dict[str, str]:
     return times
 
 
+def us_collect_times() -> dict[str, tuple[str, str]]:
+    """config.yaml us.briefings 의 미국 브리핑 작성 시각과 시간대 (없으면 기본값)."""
+    times = dict(DEFAULT_US_COLLECT)
+    try:
+        import yaml
+        cfg = yaml.safe_load((APP / "config.yaml").read_text(encoding="utf-8")) or {}
+        for kind, b in (((cfg.get("us") or {}).get("briefings")) or {}).items():
+            if kind in times and (b or {}).get("collect"):
+                times[kind] = (str(b["collect"]), str(b.get("tz") or times[kind][1]))
+    except Exception:  # noqa: BLE001 - 설정을 못 읽으면 기본 시각
+        pass
+    return times
+
+
+def us_quiet_reason(now: datetime) -> str:
+    """미국 브리핑 작성 시각 앞 5분 ~ 뒤 10분 (한국 06:25~06:40, 뉴욕 08:40~08:55 → 한국 시각으로 계산해 서머타임 반영).
+    뉴욕 날짜가 평일일 때만 (us_close 한국 06:30 = 뉴욕 전날 16:30)."""
+    from datetime import time as _time, timedelta
+    from zoneinfo import ZoneInfo
+    kst, et = ZoneInfo(KST), ZoneInfo("America/New_York")
+    if now.astimezone(et).weekday() >= 5:
+        return ""
+    cur = now.replace(second=0, microsecond=0)
+    for kind, (hm, tzname) in us_collect_times().items():
+        tz = ZoneInfo(tzname)
+        h, m = map(int, hm.split(":"))
+        target = datetime.combine(now.astimezone(tz).date(), _time(h, m), tz)
+        start, end = target - timedelta(minutes=QUIET_BEFORE), target + timedelta(minutes=QUIET_AFTER)
+        if start <= cur <= end:
+            s, e = start.astimezone(kst), end.astimezone(kst)
+            return (f"미국 브리핑 작성 시간대(한국 {s:%H:%M}~{e:%H:%M})라 배포를 미룹니다. "
+                    f"{e + timedelta(minutes=1):%H:%M} 이후 반영")
+    return ""
+
+
 def quiet_reason(now: datetime | None = None) -> str:
     """배포를 미뤄야 하면 이유(한 줄), 아니면 ''.
     - 작성 시각 앞뒤(07:40~07:55, 09:55~10:10, 12:25~12:40, 15:55~16:10 평일 / 일요일 20:55~21:10)
+    - 미국 작성 시각 앞뒤(한국 06:25~06:40, 뉴욕 08:40~08:55 = 한국 22:40~22:55, 서머타임 21:40~21:55; 뉴욕 평일)
     - 봇이 지금 브리핑을 만드는 중(data/producing)"""
     from zoneinfo import ZoneInfo
     now = (now or datetime.now(ZoneInfo(KST))).astimezone(ZoneInfo(KST))
@@ -249,6 +287,9 @@ def quiet_reason(now: datetime | None = None) -> str:
         if start <= minute <= end:
             return (f"브리핑 작성 시간대({start // 60:02d}:{start % 60:02d}~{end // 60:02d}:{end % 60:02d})라 "
                     f"배포를 미룹니다. {(end + 1) // 60:02d}:{(end + 1) % 60:02d} 이후 반영")
+    us = us_quiet_reason(now)
+    if us:
+        return us
     if BUSY.exists():
         try:
             info = json.loads(BUSY.read_text(encoding="utf-8") or "{}")

@@ -32,13 +32,13 @@ def _as_of(snap: dict, tz) -> datetime:
     return datetime.strptime(snap["as_of"][:16], "%Y-%m-%d %H:%M").replace(tzinfo=tz)
 
 
-def find_drafts(day: date, path: Path | None = None) -> dict[str, dict]:
+def find_drafts(day: date, path: Path | None = None, kinds=KINDS4) -> dict[str, dict]:
     """그날 종류별 초안 하나씩 (발송본 > 최신)."""
     p = path or DATA_DIR / "drafts.json"
     raw = json.loads(p.read_text(encoding="utf-8") or "{}") if p.exists() else {}
     best: dict[str, dict] = {}
     for d in raw.values():
-        if not str(d.get("created_at", "")).startswith(day.isoformat()) or d.get("kind") not in KINDS4:
+        if not str(d.get("created_at", "")).startswith(day.isoformat()) or d.get("kind") not in kinds:
             continue
         cur = best.get(d["kind"])
         rank = (d.get("status") == "published", d.get("created_at", ""))
@@ -74,13 +74,18 @@ def find_snapshot(day: date, kind: str, draft: dict | None, folder: Path | None 
         return None
     if drafts_file is None and folder is not None:
         drafts_file = folder.parent / "drafts.json"       # data/snapshots → data/drafts.json
-    sent = find_drafts(day, drafts_file).get(kind)
+    sent = find_drafts(day, drafts_file, (kind,)).get(kind)
     if sent and sent.get("status") == "published":
         sp = Path(sent.get("snapshot_path") or "")
         if sp.name in {f.name for f in found}:
             return next(f for f in found if f.name == sp.name)
     from .config import DEFAULT_TIMES, _parse_hm
-    target = settings.briefings[kind].collect if settings else _parse_hm(DEFAULT_TIMES[kind][0])
+    target = settings.briefings[kind].collect if settings and kind in settings.briefings else _parse_hm(DEFAULT_TIMES[kind][0])
+    sc = settings.briefings.get(kind) if settings else None
+    if sc is not None and getattr(sc, "tz", None) is not None:      # 미국 프리뷰: 뉴욕 08:45 → 그날 한국 시각(스냅샷 파일 이름 기준)
+        from datetime import datetime as _dt
+        from zoneinfo import ZoneInfo as _Z
+        target = _dt.combine(day, target, sc.tz).astimezone(_Z("Asia/Seoul")).time()
     goal = target.hour * 60 + target.minute
     return min(found, key=lambda f: (abs((_snap_minutes(f) if _snap_minutes(f) is not None else 9999) - goal), f.name))
 
@@ -253,7 +258,7 @@ def replay(settings, day: date, kind: str, folder: Path | None = None) -> tuple[
         return None
     old = json.loads(sp.read_text(encoding="utf-8"))
     prev = None
-    if kind != "morning":
+    if kind != "morning" and kind not in ("us_close", "us_pre"):      # 미국 종류는 국내 전일 종가 기준 없음
         mp = find_snapshot(day, "morning", None, folder, settings)
         if mp:
             prev = morning_prev_close(json.loads(mp.read_text(encoding="utf-8")), day)
@@ -262,8 +267,8 @@ def replay(settings, day: date, kind: str, folder: Path | None = None) -> tuple[
     return snap, sp
 
 
-def run(settings, day: date, writer, dm: bool = True, refetch: bool = True, say=print) -> list[dict]:
-    drafts = find_drafts(day)
+def run(settings, day: date, writer, dm: bool = True, refetch: bool = True, say=print, kinds=KINDS4) -> list[dict]:
+    drafts = find_drafts(day, kinds=kinds)
     results, prev = [], None
     meter = usage.Meter()
     # 다시 쓰는 동안 '최근 한마디' 기록을 건드리지 않도록 임시 파일 사용
@@ -275,7 +280,7 @@ def run(settings, day: date, writer, dm: bool = True, refetch: bool = True, say=
         remarks.FILE = tmp_file
         try:
             with usage.metering(meter):
-                for kind in KINDS4:
+                for kind in kinds:
                     d = drafts.get(kind)
                     sp = find_snapshot(day, kind, d, settings=settings)
                     if not sp:

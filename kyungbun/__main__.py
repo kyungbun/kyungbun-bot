@@ -2,6 +2,7 @@
   python -m kyungbun run                       봇 실행 (서버에서 계속 켜두는 명령)
   python -m kyungbun check                     키 설정·데이터 출처 점검
   python -m kyungbun preview morning           실제 데이터로 초안만 만들어 화면에 출력 (발송 안 함)
+  python -m kyungbun preview us_close --no-ai  🇺🇸 미국장 마감 브리핑 초안 (us_pre: 미국장 프리뷰)
   python -m kyungbun preview closing --offline 인터넷 없이 예시 데이터로 출력 (AI 키 있으면 AI 사용)
   python -m kyungbun regen 2026-12-07          그날 4개 브리핑을 새 코드로 다시 만들어 수정 전/후 비교 (관리자 DM)
   python -m kyungbun replaycheck 2026-12-07    스냅샷 원본 값 vs 재현 값 나란히 (AI·외부 요청 없음)
@@ -19,7 +20,7 @@ import logging
 import sys
 from datetime import date
 
-from .config import KINDS, ROOT, load_settings
+from .config import ALL_KINDS, KINDS, ROOT, load_settings
 
 
 def cmd_preview(settings, kind: str, offline: bool, no_ai: bool):
@@ -78,6 +79,10 @@ def cmd_check(settings):
     line("TELEGRAM_BOT_TOKEN", settings.telegram_token)
     line("ADMIN_CHAT_ID", settings.admin_chat_id, "비었으면 봇 실행 후 /start 로 확인")
     line("CHANNEL_KR", settings.channel_kr)
+    from . import channels
+    us_ch = channels.channel_us(settings)
+    print(f"{'✅' if us_ch else '➖'} 🇺🇸 미국 채널 (선택): " + (f"{us_ch} ({channels.source_of_us(settings)})" if us_ch
+                                                       else "미설정 → 텔레그램에서 /setchannel us @아이디 (미국 초안은 승인 버튼 없이 초안까지만)"))
     line("ANTHROPIC_API_KEY", settings.anthropic_api_key)
     print(f"{'✅' if settings.dart_api_key else '➖'} DART_API_KEY (선택)")
     print(f"{'✅' if settings.naver_client_id and settings.naver_client_secret else '➖'} NAVER_CLIENT_ID/SECRET (선택, 전문가 시각)")
@@ -136,6 +141,15 @@ def cmd_check(settings):
                              f"{chat.title} / 봇 상태: {member.status}")
                     except Exception as e:  # noqa: BLE001
                         line("채널 연결", False, f"{e} (봇을 채널 관리자로 추가했는지 확인)")
+                if us_ch:                       # 미국 채널: 관리자·게시 권한 (미설정이면 확인 안 함, 실패로 치지 않음)
+                    try:
+                        chat = await bot.get_chat(us_ch)
+                        member = await bot.get_chat_member(chat.id, me.id)
+                        line("🇺🇸 미국 채널 관리자·게시 권한",
+                             member.status == "administrator" and getattr(member, "can_post_messages", None) is True,
+                             f"{chat.title} / 봇 상태: {member.status} / 게시 권한: {getattr(member, 'can_post_messages', None)}")
+                    except Exception as e:  # noqa: BLE001
+                        line("🇺🇸 미국 채널 연결", False, f"{e} (봇을 미국 채널 관리자로 추가했는지 확인)")
         try:
             asyncio.run(tg())
         except Exception as e:  # noqa: BLE001
@@ -152,7 +166,7 @@ def main(argv=None):
     sub.add_parser("check", help="설정·데이터 출처 점검")
     sub.add_parser("setkey", help=".env 의 키 바꾸기 (nano 없이)")
     pv = sub.add_parser("preview", help="초안 미리보기 (발송 안 함)")
-    pv.add_argument("kind", choices=KINDS)
+    pv.add_argument("kind", choices=ALL_KINDS)
     pv.add_argument("--offline", action="store_true", help="예시 데이터 사용")
     pv.add_argument("--no-ai", action="store_true", help="AI 없이 숫자만")
     rg = sub.add_parser("regen", help="그날 브리핑 4개를 새 코드로 다시 만들어 수정 전/후 비교")
@@ -160,9 +174,10 @@ def main(argv=None):
     rg.add_argument("--no-ai", action="store_true", help="AI 없이 숫자만 (비용 없음)")
     rg.add_argument("--no-dm", action="store_true", help="관리자 DM 없이 화면에만")
     rg.add_argument("--no-refetch", action="store_true", help="일정·주간 성적표를 다시 받지 않음")
+    rg.add_argument("--market", choices=("kr", "us"), default="kr", help="us: 미국 채널 브리핑(us_close·us_pre)만 다시 만들기")
     rc = sub.add_parser("replaycheck", help="스냅샷 원본 값과 재현 값을 나란히 비교 (AI·외부 요청 없음)")
     rc.add_argument("day", type=date.fromisoformat, help="예: 2026-12-07")
-    rc.add_argument("--kind", default="morning", choices=KINDS)
+    rc.add_argument("--kind", default="morning", choices=ALL_KINDS)
     fr = sub.add_parser("flashreplay", help="지표 자동 속보 ①② 를 실제 데이터로 재현 (발송 안 함)")
     fr.add_argument("when", help="발표 시각(KST), 예: '2026-12-10 04:00'")
     rc2 = sub.add_parser("recheck", help="최근 N일 채널 발송본을 지금 검증 규칙으로 다시 검사 (새로 실패한 것만 표시, 읽기만)")
@@ -203,8 +218,10 @@ def main(argv=None):
             os.environ["KYUNGBUN_NO_AI"] = "1"
         from .regen import run as regen_run
         from .writer import TemplateWriter, make_writer
+        from .config import US_KINDS
+        from .regen import KINDS4
         regen_run(settings, args.day, TemplateWriter() if args.no_ai else make_writer(settings),
-                  dm=not args.no_dm, refetch=not args.no_refetch)
+                  dm=not args.no_dm, refetch=not args.no_refetch, kinds=US_KINDS if args.market == "us" else KINDS4)
     elif args.cmd == "replaycheck":
         from .replaycheck import report
         print(report(settings, args.day, args.kind))

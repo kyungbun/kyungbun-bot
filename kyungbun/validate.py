@@ -37,10 +37,12 @@ def _registry(snap: dict) -> dict[str, dict[str, dict]]:
     reg: dict[str, dict[str, dict]] = {"daily": {}, "weekly": {}, "stock": {}}
     us = snap.get("us_last_session") or {}
     groups = {"daily": [snap.get(k) or [] for k in ("global_markets", "kr_previous_close", "kr_indexes", "fx", "us_futures")]
-                       + [us.get("indexes") or [], us.get("sectors") or []],
+                       + [us.get("indexes") or [], us.get("sectors") or []]
+                       + [snap.get(k) or [] for k in ("us_indexes", "us_sectors", "us_macro")],    # 미국 채널 (12/19)
               "weekly": [snap.get("last_week") or [], snap.get("last_week_kr") or []],
               "stock": [us.get("bigtech") or [], snap.get("watch_stocks") or []]
-                       + list((snap.get("rankings") or {}).values())}
+                       + list((snap.get("rankings") or {}).values())
+                       + [snap.get(k) or [] for k in ("us_watch", "us_movers", "us_premarket")]}
     for g, lists in groups.items():
         for rows in lists:
             for r in rows:
@@ -141,7 +143,7 @@ CLOSE_HEAD = re.compile(r"종가(?: 기준|,)")
 
 
 def _live_names(snap: dict) -> set[str]:
-    rows = [r for k in ("global_markets", "fx", "last_week_live") for r in snap.get(k) or []]
+    rows = [r for k in ("global_markets", "fx", "last_week_live", "us_indexes", "us_macro") for r in snap.get(k) or []]
     us = snap.get("us_last_session") or {}
     rows += list(us.get("indexes") or []) + list(us.get("sectors") or [])
     return {_short(r["name"]) for r in rows
@@ -337,7 +339,10 @@ def remark_ending_warnings(text: str, snap: dict | None) -> list[str]:
     if not rem:
         return []
     snap = snap or {}
-    recent = snap.get("recent_sent_remarks") if "recent_sent_remarks" in snap else remarks.sent_recent(5)
+    from .config import market_of
+    us = market_of(snap.get("kind", "")) == "us"
+    recent = (snap.get("recent_sent_remarks") if "recent_sent_remarks" in snap
+              else remarks.sent_recent(5, market="us") if us else remarks.sent_recent(5))
     return [f"한마디 톤: {p}" for p in remarks.same_ending(rem, recent or []) + remarks.frame_repeat(rem, recent or [])]
 
 
@@ -1099,9 +1104,30 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     return out
 
 
+US_BANNED = (("코스피", "국내 지수"), ("코스닥", "국내 지수"), ("EWY", "EWY"), ("사이드카", "사이드카"),
+             ("외국인 순매", "국내 수급"), ("기관 순매", "국내 수급"), ("개인 순매", "국내 수급"))
+
+
+def check_us(text: str, snap: dict) -> list[str]:
+    """미국 채널 전용 (2026-12-19): '간밤'은 직전 세션이 바로 전날 밤일 때만, 국내 전용 항목(코스피·수급·EWY·사이드카) 금지."""
+    out = []
+    label = (snap.get("us_session") or {}).get("label", "")
+    if snap.get("kind") == "us_close" and label != "간밤":
+        for w in ("간밤", "어젯밤", "전날 밤"):
+            if w in text:
+                out.append(f"'{w}' 사용: 직전 미국 세션이 바로 전날 밤이 아님 → '{label}'")
+    for w, what in US_BANNED:
+        if w in text:
+            out.append(f"미국 채널에 국내 전용 항목({what}): '{w}'")
+    return out
+
+
 def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> list[str]:
     if not snap:
         return ["검증용 데이터(스냅샷)를 찾지 못함"]
+    from .config import US_KINDS
+    if snap.get("kind") in US_KINDS:
+        return check_us_kind(text, snap, judge, attribution_judge)
     year = int(str(snap.get("as_of", "2026"))[:4])
     fails = []
     fails += check_numbers(text, snap)
@@ -1159,4 +1185,41 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += attribution.check(text, snap, attribution_judge)
     fails += sentlog.check(text, snap)[0]
     fails += check_time_words(text, snap.get("kind"))
+    return fails
+
+
+def check_us_kind(text: str, snap: dict, judge=None, attribution_judge=None) -> list[str]:
+    """미국 종류(us_close·us_pre) 검증: 숫자 1:1 대조·기준 시점·금지 표현·내부 문구 검사는 국내와 같고,
+    국내 전용 검사(수급·사이드카·코스피 지수 블록·EWY·테마의 결말 등)는 끔 (2026-12-19)."""
+    year = int(str(snap.get("as_of", "2026"))[:4])
+    fails = []
+    fails += check_numbers(text, snap)
+    fails += check_block_basis(text, snap)
+    fails += check_stock_reasons(text)
+    fails += check_driver_lines(text)
+    fails += check_mover_pcts(text)
+    fails += check_repro_block(text, snap)
+    fails += check_calendar_labels(text)
+    fails += check_calendar_failed(text, snap)
+    fails += check_ahead_events(text, snap)
+    fails += check_rule_leak(text, snap)
+    fails += check_same_article(text)
+    fails += check_night_futures(text, snap)
+    fails += check_rate_decimals(text, snap)
+    from . import attribution, releases, usnews
+    fails += releases.check(text, snap)
+    fails += usnews.check_big_events(text, snap)
+    fails += check_fact_sources(text)
+    fails += [f"기준가 경고: {w}" for w in snap.get("warnings") or []]
+    fails += check_news_age(snap)
+    fails += check_dates(text, year, int(str(snap.get("as_of", "2026-06"))[5:7] or 6))
+    fails += check_cleanliness(text)
+    fails += check_forecast_arrows(text)
+    fails += check_article_prices(text, snap)
+    fails += check_repeats(text, snap)
+    fails += check_remark_tone(text, snap)
+    fails += check_experts(text, snap, judge)
+    fails += attribution.check(text, snap, attribution_judge)
+    fails += check_time_words(text, snap.get("kind"))
+    fails += check_us(text, snap)
     return fails

@@ -780,6 +780,10 @@ def _hm(now: datetime) -> str:
 
 
 def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -> dict:
+    from .config import US_KINDS
+    if kind in US_KINDS:                       # 미국주식 채널 (2026-12-19): 국내 수집 경로와 분리
+        from . import us_collect
+        return us_collect.build(kind, settings, now)
     now = now or datetime.now(settings.tz)
     errors: list[str] = []
     snap: dict = {"kind": kind, "as_of": now.strftime("%Y-%m-%d %H:%M KST"), "as_of_ts": now.timestamp(),

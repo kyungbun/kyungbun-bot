@@ -262,3 +262,24 @@ def test_run_post_checks_uses_whitelist_runner(tmp_path, monkeypatch):
         send=send, python=python, stop=should_stop) or ["x"])
     assert ad.run_post_checks() == ["x"]
     assert seen["send"] is ad.notify and seen["python"] == str(ad.PY) and seen["stop"] is ad.quiet_reason
+
+
+# 미국 채널 작성 시각 (2026-12-19): 한국 06:25~06:40, 뉴욕 08:40~08:55 (서머타임 반영, 뉴욕 평일만). 시각은 [임의] 경계값
+@pytest.mark.parametrize("when,blocked", [
+    (_k(2026, 12, 18, 6, 24), False), (_k(2026, 12, 18, 6, 25), True), (_k(2026, 12, 18, 6, 40), True),
+    (_k(2026, 12, 18, 6, 41), False),
+    (_k(2026, 12, 19, 6, 30), True),            # 토 06:30 = 뉴욕 금 16:30 (금요일 마감 브리핑)
+    (_k(2026, 12, 21, 6, 30), False),           # 월 06:30 = 뉴욕 일요일
+    (_k(2026, 12, 18, 22, 39), False), (_k(2026, 12, 18, 22, 40), True), (_k(2026, 12, 18, 22, 55), True),
+    (_k(2026, 12, 18, 22, 56), False),          # 겨울: 뉴욕 08:45 = 한국 22:45
+    (_k(2027, 3, 15, 21, 45), True), (_k(2027, 3, 15, 22, 45), False),      # 서머타임: 한국 21:45
+    (_k(2026, 12, 19, 22, 45), False),          # 토요일 밤 = 뉴욕 토요일
+])
+def test_us_quiet_windows(tmp_path, monkeypatch, when, blocked):
+    monkeypatch.setattr(ad, "BUSY", tmp_path / "producing")
+    assert bool(ad.quiet_reason(when)) is blocked
+
+
+def test_us_quiet_message():
+    assert ad.quiet_reason(_k(2027, 3, 15, 21, 45)) == \
+        "미국 브리핑 작성 시간대(한국 21:40~21:55)라 배포를 미룹니다. 21:56 이후 반영"

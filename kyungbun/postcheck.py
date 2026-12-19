@@ -44,11 +44,12 @@ def _when(v: str) -> bool:
 
 
 KINDS = ("morning", "early", "midday", "closing", "weekly")
+ALL_KINDS = KINDS + ("us_close", "us_pre")       # 미국 채널 (2026-12-19)
 # 하위 명령 → 인자 검사 (위치 인자 목록, 허용 옵션{이름: 값 검사 또는 None(값 없음)})
 WHITELIST = {
     "remarks": ([_day, _day], {"--check": None}),
-    "preview": ([lambda v: v in KINDS], {"--offline": None, "--no-ai": None}),
-    "replaycheck": ([_day], {"--kind": lambda v: v in KINDS}),
+    "preview": ([lambda v: v in ALL_KINDS], {"--offline": None, "--no-ai": None}),
+    "replaycheck": ([_day], {"--kind": lambda v: v in ALL_KINDS}),
     "flashreplay": ([_when], {}),
     "flashlog": ([_day], {}),
     "releasecheck": ([_when], {}),

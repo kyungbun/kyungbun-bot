@@ -106,3 +106,24 @@ dart:
 
 # 거래소 휴장일 추가 (공휴일·12/31·5/1 은 자동 처리). 예: ["2027-06-03"]
 extra_holidays: []
+
+# 🇺🇸 미국주식 채널 (경분이네 미국주식 브리핑). 채널 주소는 .env CHANNEL_US 또는 관리자 /setchannel us @아이디
+us:
+  briefings:
+    us_close: {collect: "06:30", tz: "Asia/Seoul", deadline: "07:35", auto: false}
+    us_pre:   {collect: "08:45", tz: "America/New_York", deadline: "09:20", auto: false}
+  alerts:
+    enabled: true
+    check_every_minutes: 5
+    sp500_move_pct: 1.5
+    nasdaq_move_pct: 2.0
+    vix_level: 30
+    max_per_day: 3
+    silent_hours: [0, 7]
+  watch: ["AAPL","MSFT","NVDA","AMZN","GOOGL","META","TSLA","AVGO","TSM","PLTR"]
+  sectors: ["XLK","XLC","XLY","XLF","XLV","XLI","XLE","XLP","XLU","XLB","XLRE"]
+  news:
+    us_close: ["뉴욕증시 마감","미국 증시 특징주","뉴욕증시 특징주","미국 실적 발표"]
+    us_pre: ["뉴욕증시 개장 전","미국 프리마켓","뉴욕증시 전망","미국 증시 일정"]
+  extra_holidays: []
+  early_close: []

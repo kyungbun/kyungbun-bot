@@ -74,3 +74,12 @@ items:
   - id: 2026-12-18-preview-morning
     cmd: preview morning --no-ai
     why: "[H4] 미국 지수 등락률 일봉 기준 고정(장 시간 밖), EWY 가격 검사(가격 있는 마지막 발송본까지), 전문가 줄 형식 (AI 없이, 발송 안 함). 12/18 아침 발표 결과 재현은 releasecheck 2026-12-18 07:40 항목"
+  - id: 2026-12-19-us1-preview-us-close
+    cmd: preview us_close --no-ai
+    why: "[US1] 미국 마감 브리핑 템플릿 초안·실제 데이터 수집 확인, 발송 안 함"
+  - id: 2026-12-19-us1-preview-us-pre
+    cmd: preview us_pre --no-ai
+    why: "[US1] 미국 프리뷰 템플릿·프리마켓 값 확인, 발송 안 함"
+  - id: 2026-12-19-us1-check
+    cmd: check
+    why: "[US1] 미국 채널 설정 여부"

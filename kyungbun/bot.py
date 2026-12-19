@@ -15,9 +15,10 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOpti
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
-from . import alerts, citations, events, flash, regen, repeat, sentlog, stockflow, usage, validate, quickedit
+from . import alerts, channels, citations, events, flash, regen, repeat, sentlog, stockflow, usage, validate, quickedit
+from . import us_calendar
 from .collect import build_snapshot, save_snapshot
-from .config import ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, ROOT, Settings
+from .config import ALL_KINDS, ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, MARKET_FLAG, ROOT, US_KINDS, Settings, market_of
 from .market_calendar import is_trading_day
 from .mood import MOODS, pick_mood
 from .review import CANCELLED, EXPIRED, PENDING, PUBLISHED, Draft, DraftStore
@@ -34,9 +35,12 @@ HELP = """🐱 경분이 비서 사용법
 /run midday   — 오전장 브리핑(12:30) 지금 만들기
 /run closing  — 마감시황 지금 만들기
 /run weekly   — 일요일 주간 브리핑(금요일 미국장 + 다음 주 일정) 지금 만들기
+/run us_close — 🇺🇸 미국장 마감 브리핑 지금 만들기 (미국 채널)
+/run us_pre   — 🇺🇸 미국장 프리뷰 지금 만들기 (미국 채널)
+/setchannel us @아이디 — 🇺🇸 미국 채널 설정 (봇이 그 채널 관리자·게시 권한이어야 함, 재시작 없이 바로 적용)
 /status       — 봇 상태, 현재 커밋·마지막 배포, 오늘 일정, 검수 대기 초안
 /deploy       — GitHub 최신 코드 지금 배포 (원래는 2분마다 자동)
-/regen [날짜] — 그날 브리핑을 새 코드로 다시 만들어 비교 보고서 받기 (날짜 생략 시 오늘, 예: /regen 2026-12-07)
+/regen [날짜] [us] — 그날 브리핑을 새 코드로 다시 만들어 비교 보고서 받기 (날짜 생략 시 오늘, 예: /regen 2026-12-07 · 미국: /regen 12/18 us)
 /replaycheck [날짜] [종류] — 스냅샷 원본 값과 재현 값 나란히 (AI·외부 요청 없음, 기본 아침. 예: /replaycheck 2026-12-07)
 /log [분] — 최근 N분(기본 30분) 봇 로그 중 시작·중지·수정·오류 줄 (키·토큰은 가림)
 /alertlog [날짜] [시작] [끝] — 장중 속보 점검 기록 (시각·지수 등락률·점검 간격·속보 감지 시간. 예: /alertlog 12/9 15:00 15:25)
@@ -79,6 +83,8 @@ def parse_day(arg: str, today: date) -> date | None:
 
 
 BUSY_FILE = DATA_DIR / "producing"
+NO_US_CHANNEL = "미국 채널 미설정: /setchannel us @아이디"
+ET = us_calendar.ET
 
 
 @contextlib.contextmanager
@@ -176,11 +182,20 @@ class BriefingBot:
         if self.s.admin_chat_id:
             return await bot.send_message(self.s.admin_chat_id, text, link_preview_options=NO_PREVIEW, **kw)
 
+    def channel_for(self, kind: str) -> str:
+        """kind 의 발송 채널 (국내: CHANNEL_KR, 미국: data/channels.json → CHANNEL_US). 비었으면 ''."""
+        return channels.channel_for(self.s, kind)
+
+    def _kb(self, d: Draft) -> InlineKeyboardMarkup:
+        return self._keyboard(d, bool(self.channel_for(d.kind)))
+
     @staticmethod
-    def _keyboard(d: Draft) -> InlineKeyboardMarkup:
-        """버튼에 초안 버전을 넣음: 승인·다시 쓰기는 가장 최근 미리보기 버튼만 유효."""
+    def _keyboard(d: Draft, can_send: bool = True) -> InlineKeyboardMarkup:
+        """버튼에 초안 버전을 넣음: 승인·다시 쓰기는 가장 최근 미리보기 버튼만 유효.
+        can_send=False(미국 채널 미설정): 승인 버튼 대신 설정 안내 버튼."""
         first = (InlineKeyboardButton("🧪 테스트(발송 불가)", callback_data=f"test:{d.id}") if d.test
-                 else InlineKeyboardButton("✅ 승인·발송", callback_data=f"ok:{d.id}:{d.version}"))
+                 else InlineKeyboardButton("✅ 승인·발송", callback_data=f"ok:{d.id}:{d.version}") if can_send
+                 else InlineKeyboardButton(NO_US_CHANNEL, callback_data=f"nochan:{d.id}"))
         return InlineKeyboardMarkup([[
             first,
             InlineKeyboardButton("🔄 다시 쓰기", callback_data=f"re:{d.id}:{d.version}"),
@@ -216,7 +231,7 @@ class BriefingBot:
                                        + "\n(기록 기준 추정치. 실제 잔액은 Anthropic Console 에서 확인)")
         except Exception as e:  # noqa: BLE001
             log.warning("budget check: %s", e)
-        info = [f"📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})"]
+        info = [f"{MARKET_FLAG[market_of(d.kind)]} 📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})"]
         replay = replay_label(self._load_snapshot(d))
         if replay:
             info.insert(0, replay)
@@ -225,8 +240,9 @@ class BriefingBot:
             snap = self._load_snapshot(d) or {}
             src = (f"{snap['replay_of']} 스냅샷 재현" if snap.get("replay_of")
                    else "실시간 데이터(/run … live)")
-            info.append(f"• 🧪 테스트 모드: 정해진 시간대({sc.collect:%H:%M}~{sc.deadline:%H:%M}"
-                        f"{', 일요일' if d.kind == 'weekly' else ', 개장일'}) 밖 실행 → 채널 발송 버튼을 껐습니다. "
+            zone = " 뉴욕 시간" if sc.tz is not None and str(sc.tz) != str(self.s.tz) else ""
+            info.append(f"• 🧪 테스트 모드: 정해진 시간대({sc.collect:%H:%M}~{sc.deadline:%H:%M}{zone}"
+                        f"{', 일요일' if d.kind == 'weekly' else ', 미국 개장일' if d.kind in US_KINDS else ', 개장일'}) 밖 실행 → 채널 발송 버튼을 껐습니다. "
                         f"데이터: {src}, 시점 {snap.get('as_of', '?')}.")
         info += [
                 f"• 경분이 표정: {MOODS[d.mood]['label']}",
@@ -234,6 +250,9 @@ class BriefingBot:
                                                else "지나면 자동 취소") + ")"]
         if d.note:
             info.append(f"• ⚠️ {d.note}")
+        if not d.test and not self.channel_for(d.kind):
+            info.append(f"• 🚫 {NO_US_CHANNEL} (설정 전에는 초안까지만, 승인 버튼 없음)" if market_of(d.kind) == "us"
+                        else "• 🚫 CHANNEL_KR 이 .env 에 없어 발송할 수 없습니다")
         if d.checks:
             info.append(f"• 🚫 발송 전 검증 실패 {len(d.checks)}건 (자동 발송 안 함, 확인 후 직접 승인):")
             info += [f"   - {c}" for c in d.checks[:12]]
@@ -264,7 +283,7 @@ class BriefingBot:
         old_preview = d.preview_message_id
         d.version += 1                    # 새 미리보기 = 새 버전 (이전 버전 버튼은 무효)
         m1 = await self._tell_admin(bot, "\n".join(info))
-        m2 = await self._tell_admin(bot, d.text, reply_markup=self._keyboard(d))
+        m2 = await self._tell_admin(bot, d.text, reply_markup=self._kb(d))
         d.admin_message_ids += [m.message_id for m in (m1, m2) if m]
         if m2:
             d.preview_message_id = m2.message_id
@@ -281,7 +300,7 @@ class BriefingBot:
         else:                       # 답장·AI 수정본: 금지 표현(G4)·숫자 대조(G5) 다시
             d.checks = [f"{g}: {why}" for g, ok, why in flash.reaction_gates(d.text, snap.get("nums") or []) if not ok]
         d.warnings = []
-        info = [f"📝 [검수 요청] {KIND_LABEL['flash']} (#{d.id})",
+        info = [f"{MARKET_FLAG['kr']} 📝 [검수 요청] {KIND_LABEL['flash']} (#{d.id})",
                 f"• 자동 발송 대신 검수 요청으로 전환한 이유: {snap.get('reason', '게이트 실패')}",
                 f"• 승인 마감: {datetime.fromisoformat(d.deadline):%H:%M} (지나면 자동 취소)"]
         info += [f"   {'✅' if ok else '🚫'} {g}: {why}" for g, ok, why in (snap.get("gates") or [])]
@@ -291,7 +310,7 @@ class BriefingBot:
         old_preview = d.preview_message_id
         d.version += 1
         m1 = await self._tell_admin(bot, "\n".join(info))
-        m2 = await self._tell_admin(bot, d.text, reply_markup=self._keyboard(d))
+        m2 = await self._tell_admin(bot, d.text, reply_markup=self._kb(d))
         d.admin_message_ids += [m.message_id for m in (m1, m2) if m]
         if m2:
             d.preview_message_id = m2.message_id
@@ -311,9 +330,32 @@ class BriefingBot:
     def in_window(self, kind: str, now: datetime) -> bool:
         """정해진 발송 시간대인가: 수집 15분 전 ~ 승인 마감, 개장일(주간은 일요일)."""
         sc = self.s.briefings[kind]
+        if kind in US_KINDS:                   # 미국: 예약 시간대(us_pre 는 뉴욕 시간)에서 판단, 미국 휴장일만 건너뜀
+            tz = sc.tz or self.s.tz
+            local = now.astimezone(tz)
+            start = (datetime.combine(local.date(), sc.collect, tz) - timedelta(minutes=15)).time()
+            return self.us_day_ok(now) and start <= local.time().replace(tzinfo=None) <= sc.deadline
         day_ok = now.weekday() == 6 if kind == "weekly" else is_trading_day(now.date(), self.s.extra_holidays)
         start = (datetime.combine(now.date(), sc.collect, self.s.tz) - timedelta(minutes=15)).time()
         return day_ok and start <= now.time().replace(tzinfo=None) <= sc.deadline
+
+    def us_day_ok(self, now: datetime) -> bool:
+        """미국 브리핑 실행일: 지금의 뉴욕 날짜가 미국 개장일 (us_close 06:30 KST = 뉴욕 전날 16:30 → 방금 마감한 세션).
+        한국 공휴일과 무관."""
+        return us_calendar.is_us_trading_day(now.astimezone(ET).date(), (self.s.us or {}).get("extra_holidays") or [])
+
+    def next_run_kst(self, kind: str, now: datetime) -> datetime | None:
+        """미국 일정 다음 실행 시각(한국 시간). 미국 휴장일은 건너뜀."""
+        sc = self.s.briefings.get(kind)
+        if not sc:
+            return None
+        tz = sc.tz or self.s.tz
+        day = now.astimezone(tz).date()
+        for i in range(10):
+            at = datetime.combine(day + timedelta(days=i), sc.collect, tz)
+            if at > now and self.us_day_ok(at):
+                return at.astimezone(self.s.tz)
+        return None
 
     async def produce(self, kind: str, bot, job_queue, manual: bool = False, source: str = ""):
         """브리핑 만들기. 만드는 동안 data/producing 을 두어 자동 배포가 재시작을 미루게 함."""
@@ -330,6 +372,10 @@ class BriefingBot:
                 return
             if kind == "weekly":
                 if now.weekday() != 6:  # 주간 브리핑은 일요일에만
+                    return
+            elif kind in US_KINDS:
+                if not self.us_day_ok(now):
+                    log.info("미국 휴장일: skip %s", kind)
                     return
             elif not is_trading_day(now.date(), self.s.extra_holidays):
                 log.info("휴장일: skip %s", kind)
@@ -365,7 +411,9 @@ class BriefingBot:
             text = TemplateWriter().write(snap, mood)
             note = f"AI 작성 실패로 숫자만 넣은 비상 초안입니다 ({type(e).__name__}: {str(e)[:150]})"
 
-        deadline = datetime.combine(now.date(), self.s.briefings[kind].deadline, self.s.tz)
+        sc = self.s.briefings[kind]
+        dtz = sc.tz or self.s.tz                 # 미국 프리뷰는 뉴욕 시간 마감 (국내는 지금과 같음)
+        deadline = datetime.combine(now.astimezone(dtz).date(), sc.deadline, dtz)
         if manual or deadline <= now + timedelta(minutes=5):
             deadline = now + timedelta(minutes=40)
         if snap.get("replay_of"):          # 테스트 재현 초안은 본문 첫 줄에도 표시 (채널 발송 불가 초안)
@@ -390,21 +438,25 @@ class BriefingBot:
     async def publish(self, bot, d: Draft):
         if d.test:
             raise RuntimeError("테스트 모드 초안은 채널로 보낼 수 없습니다")
-        if not self.s.channel_kr:
-            raise RuntimeError("CHANNEL_KR 이 .env 에 없습니다")
+        kind = getattr(d, "kind", "")
+        channel = channels.channel_for(self.s, kind)
+        if not channel:
+            raise RuntimeError(NO_US_CHANNEL if market_of(kind) == "us" else "CHANNEL_KR 이 .env 에 없습니다")
         if validate.REPRO_MARK in d.text or "[실제 값 없음]" in d.text:
             raise RuntimeError("재현 전용 블록('[실제 값 없음]')이 든 초안은 채널로 보낼 수 없습니다")
         for ext in (("png", "jpg", "jpeg", "webp") if d.kind != "flash" else ()):     # 지표 속보는 표정 이미지 없이
             img = ASSETS_DIR / f"mood_{d.mood}.{ext}"
             if img.exists():
                 with open(img, "rb") as f:
-                    await bot.send_photo(self.s.channel_kr, photo=f)
+                    await bot.send_photo(channel, photo=f)
                 break
-        msg = await bot.send_message(self.s.channel_kr, d.text, link_preview_options=NO_PREVIEW)
+        msg = await bot.send_message(channel, d.text, link_preview_options=NO_PREVIEW)
         d.status, d.channel_message_id = PUBLISHED, msg.message_id
         self.store.update(d)
         if d.kind == "flash":
             await self._after_flash_approved(bot, d)
+        if market_of(kind) == "us":         # 미국 채널은 국내 하루 발송 이력(중복 방지)에 넣지 않음
+            return
         try:                                # 하루 발송 이력 (다음 브리핑의 중복 방지)
             sentlog.record(datetime.fromisoformat(d.created_at).date(), d.kind, d.text, self._load_snapshot(d) or {})
         except Exception:  # noqa: BLE001 - 기록 실패가 발송을 되돌리지 않게
@@ -422,7 +474,7 @@ class BriefingBot:
             ev["first_approved"] = True
             rx = ev.get("reaction") or {}
             if rx.get("held") and rx.get("text") and not rx.get("sent"):
-                await bot.send_message(self.s.channel_kr, rx["text"], link_preview_options=NO_PREVIEW)
+                await bot.send_message(self.channel_for("flash"), rx["text"], link_preview_options=NO_PREVIEW)
                 rx.update(sent=True, held=False, sent_at=self._now().isoformat())
                 flash.day_state(st, self._now().date())["count"] += 1
                 await self._tell_admin(bot, "📣 ① 승인에 맞춰 보류해 둔 ② 시장 반응도 채널에 보냈다옹:\n\n" + rx["text"])
@@ -435,14 +487,15 @@ class BriefingBot:
         if not d or d.status != PENDING:
             return
         sched = self.s.briefings.get(d.kind)
-        if sched and sched.auto_publish_on_timeout and not d.checks and not d.test and not d.revising:
+        if (sched and sched.auto_publish_on_timeout and not d.checks and not d.test and not d.revising
+                and self.channel_for(d.kind)):
             await self.publish(context.bot, d)
             await self._tell_admin(context.bot, f"⏰ 승인 마감이 지나 #{d.id} {KIND_LABEL[d.kind]}을(를) 자동 발송했다옹.")
         else:
             d.status = EXPIRED
             self.store.update(d)
             await self._tell_admin(context.bot, f"⏰ 승인 마감이 지나 #{d.id} {KIND_LABEL[d.kind]}을(를) 취소했다옹. "
-                                                + (f"필요하면 /run {d.kind}" if d.kind in KINDS else ""))
+                                                + (f"필요하면 /run {d.kind}" if d.kind in ALL_KINDS else ""))
 
     # ---------- 버튼 / 답장 ----------
     async def on_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -455,6 +508,9 @@ class BriefingBot:
         if action == "regen":
             await q.answer()
             await self._regen(context.bot, (q.data or "").partition(":")[2])
+            return
+        if action == "nochan":                # 미국 채널 미설정 안내 버튼
+            await q.answer(NO_US_CHANNEL + " 로 설정한 뒤, 초안에 아무 답장(수정)을 보내면 승인 버튼이 생깁니다.", show_alert=True)
             return
         if action == "src":                   # 📎 출처 보기: 초안 상태와 상관없이 (발송 뒤에도)
             await q.answer()
@@ -496,14 +552,14 @@ class BriefingBot:
                 await q.message.reply_text(f"✅ #{d.id} 채널에 발송 완료다옹!")
             except Exception as e:  # noqa: BLE001
                 log.exception("publish failed")
-                await q.message.reply_text(f"🚨 발송 실패: {type(e).__name__}: {e}", reply_markup=self._keyboard(d))
+                await q.message.reply_text(f"🚨 발송 실패: {type(e).__name__}: {e}", reply_markup=self._kb(d))
         elif action == "no":
             d.status = CANCELLED
             self.store.update(d)
             await q.message.reply_text(f"❌ #{d.id} 취소했다옹.")
         elif action == "re" and d.kind == "flash":
             await q.message.reply_text("지표 속보는 템플릿이라 다시 쓰기가 없다옹. 초안에 답장으로 고쳐 주세요.",
-                                       reply_markup=self._keyboard(d))
+                                       reply_markup=self._kb(d))
         elif action == "re":
             await q.message.reply_text("🔄 다시 쓰는 중이다옹…")
             snap = self._load_snapshot(d)
@@ -515,7 +571,7 @@ class BriefingBot:
                 with usage.metering(meter):
                     d.text = await asyncio.to_thread(self.writer.write, snap, d.mood)
             except Exception as e:  # noqa: BLE001
-                await q.message.reply_text(f"다시 쓰기 실패: {e}", reply_markup=self._keyboard(d))
+                await q.message.reply_text(f"다시 쓰기 실패: {e}", reply_markup=self._kb(d))
                 return
             await self._send_preview(context.bot, d, meter=meter)
         elif action == "rv":
@@ -656,13 +712,96 @@ class BriefingBot:
                 ctx = await asyncio.to_thread(alerts.fetch_context, ev, indexes, now.date().isoformat(), errs)
                 ctx["observed"] = (st.get("extremes") or {}).get(ev["code"], {})
             text = alerts.render(ev, alerts.history(now.date()), ctx, hhmm)
-            await context.bot.send_message(self.s.channel_kr, text)
+            await context.bot.send_message(self.channel_for("alert"), text)
             det = alerts.detection(ev, chk["prev"], hhmm, now.timestamp())
             log.info("alert sent %s %s: %s", hhmm, ev["code"], det["text"])
             alerts.record(now.date(), {**ev, "time": hhmm, "detect": det["text"],     # 다음 속보의 반전·확대 판단용 발송 이력
                                        "lag_max_min": det["lag_max_min"]})
             note = f"\n\n⏱ {det['text']}" + (f"\n(맥락 수집 실패: {'; '.join(errs)})" if errs else "")
             await self._tell_admin(context.bot, "📣 속보를 채널에 보냈다옹:\n\n" + text + note)
+
+    # ---------- 미국 정규장 지수 속보 (미국 채널) ----------
+    async def job_us_alerts(self, context: ContextTypes.DEFAULT_TYPE):
+        """미국 정규장(us_calendar.session_kst) 중 5분마다 S&P500·나스닥·VIX → 기준 첫 돌파 때 미국 채널로 바로 (검수 없음)."""
+        cfg = (self.s.us or {}).get("alerts") or {}
+        now = self._now()
+        channel = self.channel_for("us_alert")
+        if self.paused or not cfg.get("enabled") or not channel:
+            return
+        us = self.s.us or {}
+        et_day = now.astimezone(ET).date()
+        if not us_calendar.is_us_trading_day(et_day, us.get("extra_holidays") or []):
+            return
+        o, c = us_calendar.session_kst(et_day, us.get("early_close") or [])
+        if not (o <= now <= c):
+            return
+        st = alerts.load_state(et_day.isoformat(), alerts.US_STATE_FILE)
+        if st["count"] >= int(cfg.get("max_per_day", 3)):
+            return
+        rows = []
+        for sym in alerts.US_INDEX:
+            try:
+                q = await asyncio.to_thread(yahoo.quote, sym)
+            except Exception as e:  # noqa: BLE001
+                log.warning("us alert %s: %s", sym, e)
+                continue
+            ts = q.get("market_time")
+            if ts and datetime.fromtimestamp(ts, ET).date() == et_day:     # 오늘 세션 시세만 (지난 값으로 속보 안 냄)
+                rows.append({"symbol": sym, **q})
+        events = alerts.us_decide(st, rows, cfg)
+        alerts.save_state(st, alerts.US_STATE_FILE)
+        silent = alerts.us_silent(now, cfg)
+        hhmm = now.strftime("%H:%M")
+        for ev in events:
+            text = alerts.us_render(ev, hhmm)
+            await context.bot.send_message(channel, text, disable_notification=silent)
+            log.info("us alert sent %s %s", hhmm, ev["code"])
+            await self._tell_admin(context.bot, f"🇺🇸 📣 미국 속보를 채널에 보냈다옹{' (무음)' if silent else ''}:\n\n" + text,
+                                   disable_notification=silent)
+
+    SETCHANNEL_USAGE = "사용법: /setchannel us @아이디 (비공개 채널이면 -100 으로 시작하는 숫자)"
+
+    async def cmd_setchannel(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """관리자만: /setchannel us @아이디 → ① 채널 확인 ② 봇이 관리자·게시 권한인지 ③ data/channels.json 저장(바로 적용)."""
+        if not self._is_admin(update):
+            return
+        args = list(context.args or [])
+        if len(args) != 2 or args[0].lower() != "us":
+            await update.message.reply_text(self.SETCHANNEL_USAGE)
+            return
+        target = args[1].strip()
+        if not re.fullmatch(r"@[A-Za-z0-9_]{4,64}|-100\d{5,20}", target):
+            await update.message.reply_text("채널 주소 형식이 아니다옹. " + self.SETCHANNEL_USAGE)
+            return
+        bot = context.bot
+        try:
+            chat = await bot.get_chat(target)
+        except Exception as e:  # noqa: BLE001
+            await update.message.reply_text(f"🚫 설정 안 함: 채널을 찾지 못했다옹 ({target}). 주소가 맞는지, 봇을 그 채널에 "
+                                            f"추가했는지 확인해 주세요. ({type(e).__name__}: {str(e)[:120]})")
+            return
+        if getattr(chat, "type", "") != "channel":
+            await update.message.reply_text(f"🚫 설정 안 함: {target} 는 채널이 아니다옹 (종류: {getattr(chat, 'type', '?')}).")
+            return
+        try:
+            me = await bot.get_me()
+            member = await bot.get_chat_member(chat.id, me.id)
+        except Exception as e:  # noqa: BLE001
+            await update.message.reply_text(f"🚫 설정 안 함: 봇이 '{chat.title}' 채널 관리자가 아니다옹 (권한 확인 실패: "
+                                            f"{type(e).__name__}). 채널 설정 > 관리자에 봇을 추가해 주세요.")
+            return
+        if getattr(member, "status", "") != "administrator":
+            await update.message.reply_text(f"🚫 설정 안 함: 봇이 '{chat.title}' 채널 관리자가 아니다옹 (지금 상태: "
+                                            f"{getattr(member, 'status', '?')}). 채널 설정 > 관리자에 봇을 추가해 주세요.")
+            return
+        if getattr(member, "can_post_messages", None) is not True:
+            await update.message.reply_text(f"🚫 설정 안 함: 봇이 '{chat.title}' 채널 관리자지만 게시 권한(메시지 게시)이 없다옹. "
+                                            f"채널 관리자 권한에서 '메시지 게시'를 켜 주세요.")
+            return
+        value = f"@{chat.username}" if getattr(chat, "username", None) else str(chat.id)
+        channels.save("us", value, chat.title or "")
+        await update.message.reply_text(f"✅ 🇺🇸 미국 채널을 '{chat.title}' ({value}) 로 설정했다옹. 재시작 없이 바로 적용돼요.\n"
+                                        f"다음 미국 초안부터 승인 버튼이 생깁니다. 확인: /run us_close live")
 
     # ---------- 주요 지표 자동 속보 ----------
     def _flash_status(self, now: datetime) -> str:
@@ -749,7 +888,7 @@ class BriefingBot:
                       + "\n" + flash.timeline_text(ev, k))
             sent_rows = [{"name": g["item"]["name"], "kst": k.isoformat(), "rows": g["rows"]} for g in res["group"]]
             if res["ok"] and day["count"] < int(c["max_per_day"]):
-                await context.bot.send_message(self.s.channel_kr, res["text"], link_preview_options=NO_PREVIEW,
+                await context.bot.send_message(self.channel_for("flash"), res["text"], link_preview_options=NO_PREVIEW,
                                                disable_notification=silent)
                 day["count"] += 1
                 ev.update(first="sent", sent_rows=sent_rows, text=res["text"], sent_at=now.isoformat(), silent=silent)
@@ -779,7 +918,7 @@ class BriefingBot:
             text, res3 = flash.history_for(ev.get("sent_rows") or [])     # ③ 과거 사례: 미국 CPI 전년비 상회·하회만
             ev["history"] = {"result": res3, "mode": mode, "at": now.isoformat(), "text": text}
             if text and mode == "auto" and ev.get("first") == "sent" and day["count"] < int(c["max_per_day"]):
-                await context.bot.send_message(self.s.channel_kr, text, link_preview_options=NO_PREVIEW,
+                await context.bot.send_message(self.channel_for("flash"), text, link_preview_options=NO_PREVIEW,
                                                disable_notification=silent)
                 day["count"] += 1
                 ev["history"]["sent"] = True
@@ -808,7 +947,7 @@ class BriefingBot:
                 note = (f"\n(못 구한 항목: {', '.join(missing)})" if missing else "")
                 ev["reaction"] = {"text": text, "ok": ok, "at": now.isoformat(), "silent": silent}
                 if ok:
-                    await context.bot.send_message(self.s.channel_kr, text, link_preview_options=NO_PREVIEW,
+                    await context.bot.send_message(self.channel_for("flash"), text, link_preview_options=NO_PREVIEW,
                                                    disable_notification=silent)
                     day["count"] += 1
                     await self._tell_admin(context.bot, f"📣 시장 반응을 채널에 보냈다옹{' (새벽 무음)' if silent else ''}:\n\n"
@@ -861,9 +1000,12 @@ class BriefingBot:
             else:
                 day = parse_day(args[1], self._now().date())
                 source = day.isoformat() if day else "?"
-        if kind not in KINDS or source == "?":
+        if kind in US_KINDS and kind not in self.s.briefings:
+            await update.message.reply_text(f"config.yaml 에 us.briefings.{kind} 설정이 없어 만들 수 없습니다.")
+            return
+        if kind not in ALL_KINDS or source == "?":
             await update.message.reply_text(
-                "사용법: /run morning | early | midday | closing | weekly [날짜|live]\n"
+                "사용법: /run morning | early | midday | closing | weekly | us_close | us_pre [날짜|live]\n"
                 "• 시간대 안: 실시간 데이터로 정식 초안\n"
                 "• 시간대 밖: 오늘 그 시간대 스냅샷으로 재현(테스트, 발송 불가)\n"
                 "• 날짜(예: 12/4): 그날 스냅샷 재현 · live: 지금 데이터로 테스트\n"
@@ -905,7 +1047,9 @@ class BriefingBot:
                  self._flash_status(now),
                  f"• 오늘은 {'개장일' if open_today else '휴장일 (자동 브리핑 없음)'}",
                  f"• AI 작성: {'Claude ' + self.s.claude_model + ' · 판정 ' + self.s.claude_judge_model if self.s.anthropic_api_key else '❌ 키 없음 (숫자만 초안)'}",
-                 f"• 발송 채널: {self.s.channel_kr or '❌ 미설정'}"]
+                 f"• 발송 채널: {self.channel_for('morning') or '❌ 미설정'}",
+                 "• 🇺🇸 미국 채널: " + (f"{self.channel_for('us_close')} ({channels.source_of_us(self.s)})"
+                                       if self.channel_for("us_close") else "❌ 미설정 (/setchannel us @아이디)")]
         t = usage.totals(now.date())
         ys = yahoo.stats(now.date())
         lines.append(f"• 야후 요청 제한(429): 오늘 {ys.get('429', 0)}회 → 재시도로 받음 {ys.get('recovered', 0)}회, "
@@ -923,6 +1067,14 @@ class BriefingBot:
             b = self.s.briefings[k]
             when = "일요일 " if k == "weekly" else ""
             lines.append(f"• {KIND_LABEL[k]}: {when}{b.collect:%H:%M} 작성 → {b.deadline:%H:%M} 승인 마감")
+        for k in US_KINDS:
+            b = self.s.briefings.get(k)
+            if not b:
+                continue
+            nxt = self.next_run_kst(k, now)
+            zone = "뉴욕 " if b.tz is not None and str(b.tz) != str(self.s.tz) else ""
+            lines.append(f"• 🇺🇸 {KIND_LABEL[k]}: {zone}{b.collect:%H:%M} 작성 → {zone}{b.deadline:%H:%M} 승인 마감 · 다음 실행 "
+                         + (f"{nxt:%m/%d}({'월화수목금토일'[nxt.weekday()]}) {nxt:%H:%M} 한국 시간" if nxt else "알 수 없음"))
         pend = self.store.pending()
         lines += ["", f"📝 검수 대기: {len(pend)}건"] + [f"• #{d.id} {KIND_LABEL[d.kind]}" for d in pend]
         await update.message.reply_text("\n".join(lines))
@@ -930,13 +1082,15 @@ class BriefingBot:
     async def cmd_regen(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not self._is_admin(update):
             return
-        arg = (context.args or [""])[0]
-        await self._regen(context.bot, arg)
+        args = list(context.args or [])
+        us = "us" in [a.lower() for a in args]                 # /regen 12/18 us → 미국 채널 브리핑만
+        rest = [a for a in args if a.lower() != "us"]
+        await self._regen(context.bot, rest[0] if rest else "", US_KINDS if us else None)
 
-    async def _regen(self, bot, arg: str):
+    async def _regen(self, bot, arg: str, kinds=None):
         day = parse_day(arg, self._now().date())
         if not day:
-            await self._tell_admin(bot, "사용법: /regen 또는 /regen 2026-12-07 (날짜 생략 시 오늘)")
+            await self._tell_admin(bot, "사용법: /regen 또는 /regen 2026-12-07 (날짜 생략 시 오늘) · 미국 채널: /regen 2026-12-18 us")
             return
         if self._regen_lock.locked():
             await self._tell_admin(bot, "이미 regen 중입니다. 끝나면 다시 시도해주세요.")
@@ -945,7 +1099,8 @@ class BriefingBot:
             await self._tell_admin(bot, f"🔁 {day.isoformat()} 브리핑 재생성 중… (몇 분 걸림, 끝나면 보고서 파일을 보냅니다)")
             try:
                 from . import regen
-                results = await asyncio.to_thread(regen.run, self.s, day, self.writer, True, True, log.info)
+                args = (self.s, day, self.writer, True, True, log.info) + ((kinds,) if kinds else ())   # 국내는 예전 호출 그대로
+                results = await asyncio.to_thread(regen.run, *args)
                 if not results:
                     await self._tell_admin(bot, f"{day.isoformat()} 에 저장된 초안·데이터가 없어 비교할 것이 없습니다.")
             except Exception as e:  # noqa: BLE001
@@ -1061,7 +1216,7 @@ class BriefingBot:
         kind = None
         for a in list(args):
             k = {v: k for k, v in KIND_LABEL.items()}.get(a, a)
-            if k in KINDS or k == "flash":
+            if k in ALL_KINDS or k == "flash":
                 kind = k
                 args.remove(a)
         day = None
@@ -1161,7 +1316,7 @@ class BriefingBot:
         log.info("bot start (pid %s)", os.getpid())
         now = self._now()
         for d in self.store.pending():  # 재시작 전 대기 중이던 초안의 마감 다시 걸기
-            if d.kind not in KINDS and d.kind != "flash":      # 없어진 브리핑 종류(예: 예전 opening)의 초안은 정리
+            if d.kind not in ALL_KINDS and d.kind != "flash":  # 없어진 브리핑 종류(예: 예전 opening)의 초안은 정리
                 d.status = EXPIRED
                 self.store.update(d)
                 continue
@@ -1211,6 +1366,7 @@ class BriefingBot:
         app.add_handler(CommandHandler("event", self.cmd_event))
         app.add_handler(CommandHandler("events", self.cmd_events))
         app.add_handler(CommandHandler("delevent", self.cmd_delevent))
+        app.add_handler(CommandHandler("setchannel", self.cmd_setchannel))
         app.add_handler(CallbackQueryHandler(self.on_button))
         app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.REPLY & filters.TEXT & ~filters.COMMAND,
                                        self.on_reply))
@@ -1222,10 +1378,20 @@ class BriefingBot:
             t = self.s.briefings[kind].collect
             app.job_queue.run_daily(self.job_briefing, time=dtime(t.hour, t.minute, tzinfo=self.s.tz),
                                     data=kind, name=kind)
-        if self.s.alerts.get("enabled", True) and self.s.channel_kr:
+        for kind in US_KINDS:                  # 미국: 예약 시각의 시간대 그대로 (us_pre 는 뉴욕 08:45 → 서머타임 자동)
+            sc = self.s.briefings.get(kind)
+            if sc:
+                t = sc.collect
+                app.job_queue.run_daily(self.job_briefing, time=dtime(t.hour, t.minute, tzinfo=sc.tz or self.s.tz),
+                                        data=kind, name=kind)
+        us_alerts = (self.s.us or {}).get("alerts") or {}
+        if us_alerts.get("enabled"):
+            app.job_queue.run_repeating(self.job_us_alerts, interval=int(us_alerts.get("check_every_minutes", 5)) * 60,
+                                        first=40, name="us_alerts")
+        if self.s.alerts.get("enabled", True) and self.channel_for("alert"):
             minutes = int(self.s.alerts.get("check_every_minutes", 5))
             app.job_queue.run_repeating(self.job_alerts, interval=minutes * 60, first=30, name="alerts")
-        if flash.cfg(self.s)["enabled"] and self.s.channel_kr:
+        if flash.cfg(self.s)["enabled"] and self.channel_for("flash"):
             app.job_queue.run_repeating(self.job_flash, interval=60, first=45, name="flash")
         return app
 
