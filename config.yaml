@@ -112,6 +112,7 @@ us:
   briefings:
     us_close: {collect: "06:30", tz: "Asia/Seoul", deadline: "07:35", auto: false}
     us_pre:   {collect: "08:45", tz: "America/New_York", deadline: "09:20", auto: false}
+    us_weekly: {collect: "10:00", tz: "Asia/Seoul", deadline: "11:30", auto: false}   # 토요일만 (2단계)
   alerts:
     enabled: true
     check_every_minutes: 5
@@ -125,5 +126,12 @@ us:
   news:
     us_close: ["뉴욕증시 마감","미국 증시 특징주","뉴욕증시 특징주","미국 실적 발표"]
     us_pre: ["뉴욕증시 개장 전","미국 프리마켓","뉴욕증시 전망","미국 증시 일정"]
+    us_weekly: ["뉴욕증시 주간","뉴욕증시 다음주","미국 증시 이번주","미국 빅테크 주가"]
+  # 장 마감 뒤 빅테크 실적 속보 (2단계): 뉴욕 16:00~20:00 5분마다, EPS 실제치가 나오면 검수 요청 → 승인 시 미국 채널
+  earnings_flash:
+    enabled: true
+    symbols: ["AAPL","MSFT","NVDA","AMZN","GOOGL","META","TSLA"]
+    check_every_minutes: 5
+    review_minutes: 60        # 검수 마감 (지나면 자동 취소)
   extra_holidays: []
   early_close: []

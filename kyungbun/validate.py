@@ -39,10 +39,11 @@ def _registry(snap: dict) -> dict[str, dict[str, dict]]:
     groups = {"daily": [snap.get(k) or [] for k in ("global_markets", "kr_previous_close", "kr_indexes", "fx", "us_futures")]
                        + [us.get("indexes") or [], us.get("sectors") or []]
                        + [snap.get(k) or [] for k in ("us_indexes", "us_sectors", "us_macro")],    # 미국 채널 (12/19)
-              "weekly": [snap.get("last_week") or [], snap.get("last_week_kr") or []],
+              "weekly": [snap.get("last_week") or [], snap.get("last_week_kr") or []]
+                        + [snap.get(k) or [] for k in ("us_week_indexes", "us_week_sectors", "us_week_macro")],   # 미국 주간 (2단계)
               "stock": [us.get("bigtech") or [], snap.get("watch_stocks") or []]
                        + list((snap.get("rankings") or {}).values())
-                       + [snap.get(k) or [] for k in ("us_watch", "us_movers", "us_premarket")]}
+                       + [snap.get(k) or [] for k in ("us_watch", "us_movers", "us_premarket", "us_week_watch")]}
     for g, lists in groups.items():
         for rows in lists:
             for r in rows:

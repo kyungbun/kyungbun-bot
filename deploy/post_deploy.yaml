@@ -83,3 +83,9 @@ items:
   - id: 2026-12-19-us1-check
     cmd: check
     why: "[US1] 미국 채널 설정 여부"
+  - id: 2026-12-19-us2-preview-us-weekly
+    cmd: preview us_weekly --no-ai
+    why: "[US2] 미국 주간 브리핑 템플릿·주간 등락(금요일 종가 vs 지난주 마지막 종가)·다음 주 미국 일정 수집 확인, 발송 안 함"
+  - id: 2026-12-19-us2-usearn
+    cmd: usearn
+    why: "[US2] 빅테크 실적 속보 문구를 나스닥 실제 최근 발표분으로 재현 (장 마감 후 발표만 대상인지, EPS·예상 출처), AI 없음·발송 안 함"

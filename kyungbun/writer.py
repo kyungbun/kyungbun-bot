@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import date
 
 import anthropic
 
@@ -100,7 +101,7 @@ US_RULES = [
     "DATA tonight_events 는 한국 시간으로 정리된 미국 일정 목록이다: 하나도 빼거나 더하지 않고 그대로 쓴다. "
     "일정 섹션 첫 줄은 DATA us_open.text 그대로('23:30 개장' 또는 '미국 휴장(사유)').",
 ]
-US_MAX_CHARS = {"us_close": "2,200", "us_pre": "1,500"}
+US_MAX_CHARS = {"us_close": "2,200", "us_pre": "1,500", "us_weekly": "2,500"}
 
 
 def system_for(kind: str | None) -> str:
@@ -327,6 +328,28 @@ FORMATS = {
 • 첫 줄은 DATA us_open.text 그대로, 다음 줄부터 DATA tonight_events 그대로. DATA calendar_failed 가 true 면 '• 일정을 불러오지 못했습니다'
 
 🐱 경분이 한마디: (한 문장, 규칙 9)""",
+    "us_weekly": """[미국 주간 브리핑 형식, 전체 2,500자 이내. 숫자는 모두 주간 등락(DATA basis.us_week), 하루 등락과 섞지 않는다]
+📅 {date}({weekday}) 경분이 미국 주간 브리핑
+{mood_emoji} (첫 인사 1~2문장: DATA us_week.label 한 주를 지수 주간 등락 숫자로. '간밤', '오늘 밤'은 쓰지 않는다)
+
+🇺🇸 (DATA us_week.label) 지수 (DATA basis.us_week)
+• DATA us_week_indexes 를 한 줄에 한 항목: S&P500 / 나스닥 / 다우 / 러셀2000 / 필라델피아 반도체 / VIX
+
+💎 빅테크·관심주 주간 (DATA basis.us_week)
+• DATA us_week_watch 순서대로(주간 등락률 높은 순) 전부: '엔비디아 182.30달러 🔺+5.10%' (이유는 DATA news 에 그 주 사건이 있을 때만 ' - 이유 (언론사)')
+
+🏢 업종 주간 (DATA basis.us_week)
+• DATA us_week_sectors(주간 등락률 순) 위 2개를 강한 업종, 아래 2개를 약한 업종으로: '기술(XLK) 🔺+3.20%'
+
+💵 금리·달러·원자재 주간 (DATA basis.us_week)
+• DATA us_week_macro: 10년물·30년물(bp), 달러인덱스, WTI, 금
+
+📰 이번 주 이슈 (2~3줄, DATA news 에 있는 그 주 사건만, 끝에 (언론사))
+
+📅 다음 주 미국 일정 (한국 시간)
+• DATA next_week_events 를 날짜별로 하나도 빼거나 더하지 않고: '12/23(화) 22:30 🇺🇸 미국 PCE ...'. DATA next_week_events_failed 가 true 면 '• 일정을 불러오지 못했습니다' 한 줄만, 실패가 아니고 비었으면 '• 확인된 주요 일정이 없습니다'
+
+🐱 경분이 한마디: (1~2문장, 규칙 9)""",
 }
 
 
@@ -344,6 +367,7 @@ TIME_SLOT = {
     "weekly": ("일요일 밤 21:00, 주말", ("출근길", "퇴근길", "점심", "장중", "오늘 장", "개장 전")),
     "us_close": ("아침 06:30, 미국장 마감 뒤 출근 전", ("퇴근길", "저녁", "점심", "오늘 하루 수고", "푹 쉬", "주말 잘")),
     "us_pre": ("밤 22:45(서머타임 21:45), 미국장 개장 전", ("출근길", "좋은 아침", "아침 커피", "점심", "오늘 아침")),
+    "us_weekly": ("토요일 오전 10:00, 주말", ("출근길", "퇴근길", "점심", "장중", "오늘 장", "개장 전", "오늘 밤", "간밤")),
 }
 
 
@@ -925,6 +949,8 @@ class TemplateWriter:
         us, op = snap.get("us_session") or {}, snap.get("us_open") or {}
         idx = {r.get("symbol"): r for r in snap.get("us_indexes") or []}
         lines = []
+        if kind == "us_weekly":
+            return TemplateWriter._us_weekly(snap, mood, d)
         if kind == "us_close":
             lines.append(f"☀️ {d} 경분이 미국장 마감 브리핑")
             moves = [f"{idx[s]['name']} {_fmt_pct(idx[s].get('change_pct'))}" for s in ("^GSPC", "^IXIC")
@@ -979,6 +1005,51 @@ class TemplateWriter:
         if cal:
             lines += ["\n📅 오늘 밤 일정" + (" (한국 시간)" if kind == "us_close" else " (한국 시간, 발표 전인 것만)")] + cal
         path = remarks.file_for(kind)
+        remark = remarks.pick(mood, path=path, market="us")
+        remarks.add(remark, path)
+        lines.append(f"\n🐱 {remarks.MARK} {remark}")
+        return finalize("\n".join(lines))
+
+    @staticmethod
+    def _us_weekly(snap: dict, mood: str, d: str) -> str:
+        """미국 주간 비상용(숫자만) 초안: 주간 등락만, 없는 섹션은 생략."""
+        basis = (snap.get("basis") or {}).get("us_week", "")
+        wk = snap.get("us_week") or {}
+        idx = {r.get("symbol"): r for r in snap.get("us_week_indexes") or []}
+        tail = f" ({basis})" if basis else ""
+        moves = [f"{idx[s]['name']} {_fmt_pct(idx[s].get('change_pct'))}" for s in ("^GSPC", "^IXIC")
+                 if s in idx and idx[s].get("change_pct") is not None]
+        greet = (f"지난주({wk.get('period', '')}) 미국 증시는 {', '.join(moves)}로 한 주를 마쳤습니다." if moves
+                 else "지난주 미국 증시 숫자를 정리했습니다.")
+        lines = [f"📅 {d} 경분이 미국 주간 브리핑", f"{MOODS[mood]['emoji']} {greet}", ""]
+        if idx:
+            lines.append(f"🇺🇸 {wk.get('label', '')} 지수{tail}")
+            lines += [f"• {r['name']} {_fmt_row(r)}" for r in snap["us_week_indexes"]]
+        watch = snap.get("us_week_watch") or []
+        if watch:
+            lines.append(f"\n💎 빅테크·관심주 주간{tail}")
+            lines += [f"• {r['name']} {_fmt_usd(r)}" for r in watch]
+        sec = snap.get("us_week_sectors") or []
+        if len(sec) >= 4:
+            fmt = lambda r: f"{r['name']} {_fmt_pct(r.get('change_pct'))}"  # noqa: E731
+            lines.append(f"\n🏢 업종 주간{tail}")
+            lines += ["• 강한 업종: " + " · ".join(fmt(r) for r in sec[:2]),
+                      "• 약한 업종: " + " · ".join(fmt(r) for r in sec[-2:][::-1])]
+        macro = [r for r in snap.get("us_week_macro") or [] if r.get("price") is not None]
+        if macro:
+            lines.append(f"\n💵 금리·달러·원자재 주간{tail}")
+            lines += [f"• {r['name']} {_fmt_row(r)}" for r in macro]
+        lines.append("\n📅 다음 주 미국 일정 (한국 시간)")
+        if snap.get("next_week_events_failed"):
+            lines.append("• 일정을 불러오지 못했습니다")
+        elif snap.get("next_week_events"):
+            for day in snap["next_week_events"]:
+                dd = date.fromisoformat(day["date"])
+                for it in day["items"]:
+                    lines.append(f"• {dd.month}/{dd.day}({day['weekday']}) {it}")
+        else:
+            lines.append("• 확인된 주요 일정이 없습니다")
+        path = remarks.file_for("us_weekly")
         remark = remarks.pick(mood, path=path, market="us")
         remarks.add(remark, path)
         lines.append(f"\n🐱 {remarks.MARK} {remark}")

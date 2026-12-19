@@ -192,6 +192,7 @@ def main(argv=None):
     rm.add_argument("--check", action="store_true", help="한마디 구조 검사(감정 짐작·권유 어미·같은 끝맺음)를 발송본에 적용 (AI 없음)")
     cs = sub.add_parser("cost", help="AI 비용 기록: 추정 잔액, 용도별 하루 평균, 판정 모델 바꾸기 전후 비교 (AI 호출 없음)")
     cs.add_argument("--days", type=int, default=7)
+    sub.add_parser("usearn", help="미국 빅테크 실적 속보 문구를 최근 실제 발표분으로 재현 (AI 없음, 발송 안 함)")
     args = p.parse_args(argv)
 
     if args.cmd == "setkey":
@@ -222,6 +223,9 @@ def main(argv=None):
         from .regen import KINDS4
         regen_run(settings, args.day, TemplateWriter() if args.no_ai else make_writer(settings),
                   dm=not args.no_dm, refetch=not args.no_refetch, kinds=US_KINDS if args.market == "us" else KINDS4)
+    elif args.cmd == "usearn":
+        from .us_earnings import replay_text
+        print(replay_text(settings))
     elif args.cmd == "replaycheck":
         from .replaycheck import report
         print(report(settings, args.day, args.kind))

@@ -81,6 +81,59 @@ def close_rows(symbols: list[tuple[str, str]], session: date, errors: list[str],
     return out
 
 
+def week_rows(symbols: list[tuple[str, str]], last: date, errors: list[str], bars_of=None) -> tuple[list[dict], date | None]:
+    """주간 등락: 그 주(월~금) 마지막 세션 last 의 종가 vs 그 주 첫 세션 전 마지막 종가(지난주 마지막 세션).
+    수정 종가 비율로 맞춤(분배금·분할). 그 주 일봉이 없으면 그 종목은 빼고 오류. (행, 기준 세션 날짜)."""
+    bars_of = bars_of or yahoo.daily_bars
+    monday = last - timedelta(days=last.weekday())
+    out, base_day = [], None
+    for sym, name in symbols:
+        try:
+            bars = bars_of(sym)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"야후 일봉 {sym}: {type(e).__name__}: {e}")
+            continue
+        before = sorted(d for d in bars if d < monday)
+        if last not in bars or not before:
+            errors.append(f"야후 일봉 {sym}: {last.isoformat()} 종가 또는 지난주 종가 없음 → 뺌")
+            continue
+        b = before[-1]
+        base_day = base_day or b
+        (c, a), (_, pa) = bars[last], bars[b]
+        base = c / a * pa if a else pa
+        row = {"symbol": sym, "name": name, "basis": "주간", "pinned_to": last.isoformat(), "base_date": b.isoformat(),
+               "as_of": f"{last.month}/{last.day} 종가, {b.month}/{b.day} 대비"}
+        if sym in yahoo.RATE_SYMBOLS:
+            row.update(price=round(c, 2), prev_close=round(base, 2), change=c - base,
+                       change_bp=round((c - base) * 100, 1), change_pct=None)
+        else:
+            row.update(price=c, prev_close=base, change=c - base, change_pct=(c - base) / base * 100 if base else None)
+        out.append(row)
+    return out, base_day
+
+
+WEEK_MACRO = [("^TNX", "미국 10년물 금리"), ("^TYX", "미국 30년물 금리"), ("DX-Y.NYB", "달러인덱스"),
+              ("CL=F", "WTI 유가"), ("GC=F", "금")]
+
+
+def _next_week(settings: Settings, now: datetime, errors: list[str]) -> tuple[list[dict], bool, list[str]]:
+    """다음 주 미국 일정 (한국 시간 월 00:00 ~ 토 08:00 = 뉴욕 월~금 세션): 지표·연준·대형주 실적."""
+    from . import collect, events
+    from .sources import econcal
+    start, _end = events.next_week_range(now.astimezone(KST).date())
+    end = start + timedelta(days=5)                  # 토요일 새벽(금요일 장 마감 뒤 실적)까지
+    st: dict = {}
+    try:
+        items, _manual = collect._calendar_items(settings, errors, start, end, st)
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"다음 주 미국 일정: {type(e).__name__}: {e}")
+        return [], True, []
+    until = datetime.combine(end, time(TONIGHT_UNTIL_HOUR), KST)
+    us = [i for i in items if _is_us_item(i) and not (i.get("kst") and i["kst"].astimezone(KST) >= until)]
+    picked = econcal.top(us, int(((getattr(settings, "us", {}) or {}).get("weekly") or {}).get("max_events", 12)))
+    return econcal.group(picked), bool(st.get("failed")), collect.calendar_warnings(picked)
+
+
 def live_rows(symbols: list[tuple[str, str]], now: datetime, errors: list[str], quotes=None) -> list[dict]:
     rows, errs = (quotes or yahoo.quotes)(symbols)
     errors += errs
@@ -255,6 +308,29 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
         snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, 12, errors)))()
         start = datetime.combine(et_day, time(0), ET).astimezone(KST)       # 오늘(뉴욕) 0시 이후: 08:30 지표 결과 포함
         snap["releases"], snap["release_warnings"] = (deps.get("releases") or (lambda: _releases(settings, now, start, errors)))()
+    elif kind == "us_weekly":
+        last = uc.last_closed_session(now, extra, early)          # 토 10:00 → 금요일 세션 (금요일 휴장이면 목요일)
+        bars_of = deps.get("bars_of")
+        monday = last - timedelta(days=last.weekday())
+        snap["us_week"] = {"start": day_label(monday), "end": day_label(last), "end_date": last.isoformat(),
+                           "period": f"{monday.month}/{monday.day}~{last.month}/{last.day}",
+                           "label": f"미국 {monday.month}/{monday.day}~{last.month}/{last.day} 주간"}
+        snap["us_week_indexes"], base_day = week_rows(US_INDEXES, last, errors, bars_of)
+        sectors, _ = week_rows(sector_symbols(settings), last, errors, bars_of)
+        snap["us_week_sectors"] = sorted([r for r in sectors if r.get("change_pct") is not None],
+                                         key=lambda r: r["change_pct"], reverse=True)
+        snap["us_week_watch"], _ = week_rows(watch, last, errors, bars_of)
+        snap["us_week_watch"].sort(key=lambda r: -(r.get("change_pct") or 0))
+        snap["us_week_macro"], _ = week_rows(WEEK_MACRO, last, errors, bars_of)
+        base_txt = f"{base_day.month}/{base_day.day} 대비" if base_day else "지난주 마지막 종가 대비"
+        snap["basis"] = {"us_week": f"{day_label(last)} 종가, {base_txt}"}
+        snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, 120, errors)))()
+        nw = deps.get("next_week") or (lambda: _next_week(settings, now, errors))
+        snap["next_week_events"], snap["next_week_events_failed"], snap["calendar_warnings"] = nw()
+        snap["tonight_events"], snap["calendar_failed"] = [], bool(snap["next_week_events_failed"])   # 검증(check_calendar_failed)은 calendar_failed 를 봄
+        newsclean.clean(snap)
+        snap["errors"] = errors
+        return snap
     else:
         raise ValueError(f"unknown US briefing kind: {kind}")
     snap["tonight_events"], snap["calendar_failed"], snap["calendar_warnings"] = tonight()

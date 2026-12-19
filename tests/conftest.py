@@ -139,3 +139,5 @@ def _isolated_us(tmp_path, monkeypatch):
     from kyungbun import alerts, channels
     monkeypatch.setattr(channels, "FILE", tmp_path / "channels.json")
     monkeypatch.setattr(alerts, "US_STATE_FILE", tmp_path / "us_alerts_state.json")
+    from kyungbun import us_earnings
+    monkeypatch.setattr(us_earnings, "STATE_FILE", tmp_path / "us_earnings_state.json")

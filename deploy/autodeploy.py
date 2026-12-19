@@ -44,7 +44,8 @@ KST = "Asia/Seoul"
 QUIET_BEFORE, QUIET_AFTER = 5, 10
 DEFAULT_COLLECT = {"morning": "07:45", "early": "10:00", "midday": "12:30", "closing": "16:00", "weekly": "21:00"}
 # 미국 채널 (2026-12-19): (작성 시각, 그 시각의 시간대). us_pre 는 뉴욕 08:45 → 한국 22:45(겨울)/21:45(서머타임)
-DEFAULT_US_COLLECT = {"us_close": ("06:30", "Asia/Seoul"), "us_pre": ("08:45", "America/New_York")}
+DEFAULT_US_COLLECT = {"us_close": ("06:30", "Asia/Seoul"), "us_pre": ("08:45", "America/New_York"),
+                      "us_weekly": ("10:00", "Asia/Seoul")}   # 토 10:00 = 뉴욕 금요일 밤
 PY = APP / ".venv" / "bin" / "python"
 SERVICE = "kyungbun"
 

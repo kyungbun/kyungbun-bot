@@ -202,7 +202,7 @@ def _k(*a):
     (_k(2026, 12, 8, 7, 56), False), (_k(2026, 12, 8, 9, 57), True), (_k(2026, 12, 8, 12, 40), True),
     (_k(2026, 12, 8, 15, 55), True), (_k(2026, 12, 8, 16, 10), True), (_k(2026, 12, 8, 16, 11), False),
     (_k(2026, 12, 13, 21, 5), True), (_k(2026, 12, 13, 7, 45), False),     # 일요일: 주간 브리핑 시간만
-    (_k(2026, 12, 12, 10, 0), False), (_k(2026, 12, 8, 21, 0), False),      # 토요일 / 평일 밤
+    (_k(2026, 12, 12, 10, 0), True), (_k(2026, 12, 8, 21, 0), False),      # 토요일 10:00(2단계부터 미국 주간 브리핑 작성 시각) / 평일 밤
 ])
 def test_quiet_windows(tmp_path, monkeypatch, when, blocked):
     monkeypatch.setattr(ad, "BUSY", tmp_path / "producing")
