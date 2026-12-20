@@ -106,6 +106,18 @@ def _plain(v) -> str:
     return str(v or "").strip().lstrip("<>≤≥ ").strip()
 
 
+def covers(rows: list[dict], et_day: date) -> bool:
+    """ForexFactory 응답에 그 미국 동부 날짜의 일정이 (나라 상관없이) 하나라도 있나 = 그날을 다루는 주간 자료인가.
+    다루는 날인데 미국 대상 지표가 없으면 '수집 실패'가 아니라 '그날 대상 지표 없음' (12/20: 12/21 월요일)."""
+    for e in rows or []:
+        try:
+            if datetime.fromisoformat(str(e.get("date"))).astimezone(ET).date() == et_day:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
 def to_nasdaq_rows(rows: list[dict], et_day: date) -> list[dict]:
     """미국 동부 날짜 et_day 의 일정을 나스닥 응답과 같은 모양으로 (econcal.parse_econ 에 그대로 넣기 위해)."""
     out = []

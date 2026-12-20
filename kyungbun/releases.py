@@ -527,7 +527,7 @@ def earnings_results(start: datetime, now: datetime, errors: list[str], get=None
     out, warns = [], []
     d, end = start.astimezone(econcal.ET).date() - timedelta(days=1), now.astimezone(econcal.ET).date()
     while d <= end:
-        if d.weekday() >= 5:
+        if d.weekday() >= 5 or econcal.us_holiday(d):      # 주말·미국 공휴일: 실적 발표 없음
             d += timedelta(days=1)
             continue
         try:
@@ -583,6 +583,8 @@ def schedule_gaps(failed_days: list[date], ff_rows: list[dict], targets: dict, s
     ForexFactory 에도 그날이 없으면 그날 전체를 한 줄로."""
     out = []
     for d in failed_days:
+        if econcal.us_holiday(d):           # 미국 공휴일: 지표 발표 없음 (12/20)
+            continue
         qd = econcal.econ_query_day(d)
         backup = ffcal.to_nasdaq_rows(ff_rows, d) if ff_rows else []
         found = [it for it in econcal.parse_econ(backup, qd)
@@ -591,7 +593,7 @@ def schedule_gaps(failed_days: list[date], ff_rows: list[dict], targets: dict, s
             k = it["kst"]
             out.append(unconfirmed(it["name"], title(targets[it["name"]], k), f"{k.month}/{k.day} {k:%H:%M}",
                                    "나스닥 일정 응답 없음, 일정은 ForexFactory 기준"))
-        if not backup:
+        if not backup and not ffcal.covers(ff_rows, d):
             out.append(unconfirmed("일정", f"미국 {d.month}/{d.day}(현지) 경제지표", "", "나스닥·ForexFactory 일정 모두 응답 없음"))
     return out
 

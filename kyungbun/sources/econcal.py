@@ -140,6 +140,13 @@ def _get(url: str, day: date, tries: int = 6, wait: float = 1.0) -> list[dict]:
     raise ValueError(f"나스닥 빈 응답 {tries}회 연속 (No record found)")
 
 
+def us_holiday(d: date) -> str:
+    """미국 연방 공휴일 이름 (경제지표 발표 없음 → 나스닥 빈 응답이어도 '수집 실패'로 보지 않음). 아니면 ''.
+    증시 휴장일(성금요일 등)이 아니라 연방 공휴일 기준: 성금요일에도 고용지표는 나옴."""
+    import holidays
+    return str(holidays.US(years=d.year).get(d) or "")
+
+
 def failed_span(et_day: date) -> str:
     """미국 동부 날짜 하루치 응답이 덮는 한국 날짜: 그날 밤 ~ 다음 날 낮 → '12/21(월)~12/22(화)'."""
     nxt = et_day + timedelta(days=1)
@@ -479,6 +486,10 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
                 if backup:
                     econ += parse_econ(backup, econ_query_day(d))
                     errors.append(f"econ calendar {d}: 나스닥 {type(e).__name__} → 보조 캘린더(ForexFactory)로 대체")
+                elif us_holiday(d):          # 12/20: 크리스마스(12/25)를 '일정을 불러오지 못했습니다'로 표시했음
+                    errors.append(f"econ calendar {d}: 나스닥 {type(e).__name__}, 미국 공휴일({us_holiday(d)})이라 지표 없음으로 봄")
+                elif ffcal.covers(ff_rows, d):
+                    errors.append(f"econ calendar {d}: 나스닥 {type(e).__name__}, ForexFactory 에 그날 미국 대상 지표 없음 → 지표 없음으로 봄")
                 else:
                     failed_days += 1
                     errors.append(f"econ calendar {d}: {type(e).__name__}: {e} (보조 캘린더에도 없음)")

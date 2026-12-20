@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
@@ -106,8 +107,36 @@ def release_lines(settings, now: datetime, errors: list[str], days: list[date], 
     lines = []
     for r in rels:
         for i, ln in enumerate(r.get("lines") or []):
-            lines.append(f"{ln} ({r['time']} 발표)" if i == 0 else ln)
-    return lines, warns
+            lines.append(f"{ln} ({r['time']} 발표)" if i == 0 and r.get("time") else ln)
+    return merge_unconfirmed(lines), warns
+
+
+DAY_FAIL = re.compile(r"^미국 (\d+)/(\d+)\(현지\) (.+?): 결과 확인 못 함 \((.+)\)$")
+
+
+def merge_unconfirmed(lines: list[str]) -> list[str]:
+    """날짜만 다르고 내용·이유가 같은 '미국 M/D(현지) … 결과 확인 못 함 (이유)' 줄을 한 줄로 (12/20: 10줄 반복).
+    '미국 12/14~12/18(현지) 대형주 실적: 결과 확인 못 함 (나스닥 실적 일정 응답 없음, 5일)'. 날짜가 하나면 그대로."""
+    groups: dict[tuple[str, str], list[tuple[int, int]]] = {}
+    for ln in lines:
+        m = DAY_FAIL.match(ln)
+        if m:
+            groups.setdefault((m.group(3), m.group(4)), []).append((int(m.group(1)), int(m.group(2))))
+    out, done = [], set()
+    for ln in lines:
+        m = DAY_FAIL.match(ln)
+        if not m:
+            out.append(ln)
+            continue
+        key = (m.group(3), m.group(4))
+        days = groups[key]
+        if len(days) == 1:
+            out.append(ln)
+        elif key not in done:
+            done.add(key)
+            (m1, d1), (m2, d2) = days[0], days[-1]
+            out.append(f"미국 {m1}/{d1}~{m2}/{d2}(현지) {key[0]}: 결과 확인 못 함 ({key[1]}, {len(days)}일)")
+    return out
 
 
 def _halt_news(missing: list[date], now: datetime) -> dict:
