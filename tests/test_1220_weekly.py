@@ -57,3 +57,51 @@ def test_week_review_gaps_skip_holiday_and_earnings():
     out, _ = releases.earnings_results(datetime(2026, 12, 25, 9, 0, tzinfo=KST), datetime(2026, 12, 27, 21, 0, tzinfo=KST),
                                        errors, get=get, surprise_of=lambda s: [])
     assert not any("12/25" in r["display"] for r in out)                     # 크리스마스는 실적 확인 대상 아님
+
+
+# ---------- 휴장일 자동 일정 (12/20 요청) ----------
+def _holiday_items(monkeypatch, start, end):
+    def broken(url, day, **k):
+        raise ValueError("나스닥 빈 응답 6회 연속 (No record found)")
+    monkeypatch.setattr(econcal, "_get", broken)
+    monkeypatch.setattr(ffcal, "fetch", lambda: FF)
+    from kyungbun.market_calendar import is_trading_day
+    items, _ = econcal.collect(start, end, is_trading_day)
+    return items
+
+
+def test_market_holidays_christmas_week(monkeypatch):
+    from kyungbun import collect
+    items = _holiday_items(monkeypatch, date(2026, 12, 21), date(2026, 12, 27))
+    hol = [(i["kst_date"].isoformat(), i["text"]) for i in items if i.get("market_holiday")]
+    assert sorted(hol) == [("2026-12-25", "03:00 🇺🇸 미국 증시 조기 폐장 (뉴욕 13:00, 12/24 장)"),
+                   ("2026-12-25", "🇰🇷 국내 증시 휴장 (성탄절)"),
+                   ("2026-12-25", "🇺🇸 미국 증시 휴장 (크리스마스)")]
+    grouped = econcal.group(econcal.top(items, 14))
+    assert {"date": "2026-12-25", "weekday": "금",
+            "items": ["03:00 🇺🇸 미국 증시 조기 폐장 (뉴욕 13:00, 12/24 장)",
+                      "🇰🇷 국내 증시 휴장 (성탄절)", "🇺🇸 미국 증시 휴장 (크리스마스)"]} in grouped     # 시각 있는 것 먼저
+    releases.label_calendar(items, FF)                     # 다른 일정 처리에 넣어도 오류 없음
+    collect.calendar_warnings(items)
+    # 12/24 마감시황 '오늘 밤 미국장'에 조기 폐장 한 줄
+    assert collect.tonight_us(items, datetime(2026, 12, 24, 16, 0, tzinfo=KST)) == ["뉴욕증시 조기 폐장(뉴욕 13:00) 12/25(금) 03:00"]
+
+
+def test_market_holidays_year_end_and_dst(monkeypatch):
+    items = _holiday_items(monkeypatch, date(2026, 12, 28), date(2027, 1, 3))
+    hol = [(i["kst_date"].isoformat(), i["text"]) for i in items if i.get("market_holiday")]
+    assert ("2026-12-31", "🇰🇷 국내 증시 휴장 (연말 휴장)") in hol
+    assert ("2027-01-01", "🇰🇷 국내 증시 휴장 (신정)") in hol
+    assert ("2027-01-01", "🇺🇸 미국 증시 휴장 (새해 첫날)") in hol
+    summer = econcal.market_holidays(date(2027, 7, 4), date(2027, 7, 6), lambda d: True)
+    assert [i["text"] for i in summer] == ["🇺🇸 미국 증시 휴장 (독립기념일 대체 휴일)"]     # 2027-07-05(월)
+    july3 = econcal.market_holidays(date(2026, 7, 3), date(2026, 7, 4), lambda d: True)
+    assert all("조기 폐장" not in i["text"] for i in july3)       # 2026-07-03 은 독립기념일 대체 휴장 → 조기 폐장 아님
+
+
+def test_us_channel_tonight_skips_holiday_items():
+    from kyungbun import us_collect
+    k = datetime(2026, 12, 25, 3, 0, tzinfo=KST)
+    items = [{"kst": k, "kst_date": k.date(), "flag": "🇺🇸", "text": "03:00 🇺🇸 미국 증시 조기 폐장 (뉴욕 13:00, 12/24 장)",
+              "market_holiday": True}]
+    assert us_collect.tonight_items(items, datetime(2026, 12, 24, 22, 45, tzinfo=KST)) == []

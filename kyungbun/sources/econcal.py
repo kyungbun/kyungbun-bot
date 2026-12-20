@@ -436,6 +436,46 @@ def us_quad_witching(start: date, end: date) -> list[dict]:
     return out
 
 
+KR_HOLIDAY_SHORT = {"기독탄신일": "성탄절", "신정연휴": "신정"}
+
+
+def kr_closed_reason(d: date) -> str:
+    """국내 증시 평일 휴장 사유 (market_calendar.is_trading_day 와 같은 기준). 휴장 아니면 ''."""
+    import holidays
+    if (d.month, d.day) == (12, 31):
+        return "연말 휴장"
+    if (d.month, d.day) == (5, 1):
+        return "근로자의 날"
+    name = holidays.KR(years=d.year, language="ko").get(d)
+    return KR_HOLIDAY_SHORT.get(str(name), str(name)) if name else "휴장일 지정"
+
+
+def market_holidays(start: date, end: date, is_trading_day) -> list[dict]:
+    """12/20 요청: 한국 날짜 start~end 의 증시 휴장·미국 조기 폐장을 일정으로 (1순위).
+    - 국내: 평일인데 is_trading_day 가 False → '🇰🇷 국내 증시 휴장 (성탄절)'
+    - 미국: 그 한국 날짜 밤에 열릴 뉴욕 세션(같은 날짜)이 휴장 → '🇺🇸 미국 증시 휴장 (크리스마스)'
+    - 미국 조기 폐장(뉴욕 13:00): 마감 한국 시각에 '03:00 🇺🇸 미국 증시 조기 폐장 (뉴욕 13:00, 12/24 장)'
+    market_holiday=True: 미국 채널 '오늘 밤 일정'은 us_open 줄이 이미 알려 주므로 거기선 뺌."""
+    from .. import us_calendar as uc
+    out = []
+    d = start
+    while d <= end:
+        if d.weekday() < 5 and not is_trading_day(d):
+            out.append({"kst": None, "kst_date": d, "flag": "🇰🇷", "text": f"🇰🇷 국내 증시 휴장 ({kr_closed_reason(d)})",
+                        "name": "국내 증시 휴장", "priority": 1, "market_holiday": True, "rows": []})
+        if d.weekday() < 5 and not uc.is_us_trading_day(d):
+            out.append({"kst": None, "kst_date": d, "flag": "🇺🇸", "text": f"🇺🇸 미국 증시 휴장 ({uc.closed_reason(d)})",
+                        "name": "뉴욕증시 휴장", "priority": 1, "market_holiday": True, "rows": []})
+        et = d - timedelta(days=1)                 # 이 한국 날짜 새벽에 끝나는 뉴욕 세션
+        if uc.is_early_close(et):
+            close = uc.session_kst(et)[1]
+            out.append({"kst": close, "kst_date": close.date(), "flag": "🇺🇸",
+                        "text": f"{close:%H:%M} 🇺🇸 미국 증시 조기 폐장 (뉴욕 13:00, {et.month}/{et.day} 장)",
+                        "name": "뉴욕증시 조기 폐장(뉴욕 13:00)", "et_date": et, "priority": 1, "market_holiday": True, "rows": []})
+        d += timedelta(days=1)
+    return out
+
+
 def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100,
             earnings_per_day: int = 6, fomc_days: set[date] | None = None) -> tuple[list[dict], list[str]]:
     """한국 날짜 start~end 사이 일정. 미국 동부 날짜는 하루 앞부터 조회해 경계 일정을 놓치지 않습니다.
@@ -509,6 +549,7 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
     items += econ
     items += kr_option_expiry(start, end, is_trading_day)
     items += us_quad_witching(start, end)
+    items += market_holidays(start, end, is_trading_day)
     return [i for i in items if start <= i["kst_date"] <= end], errors
 
 

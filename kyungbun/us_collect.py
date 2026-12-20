@@ -169,7 +169,7 @@ def tonight_items(items: list[dict], now: datetime) -> list[str]:
     until = datetime.combine(now.date() + timedelta(days=1), time(TONIGHT_UNTIL_HOUR), KST)
     picked = []
     for i in items:
-        if not _is_us_item(i):
+        if not _is_us_item(i) or i.get("market_holiday"):     # 휴장·조기 폐장은 첫 줄(us_open.text)이 알려 줌
             continue
         if i.get("kst"):
             k = i["kst"].astimezone(KST)
