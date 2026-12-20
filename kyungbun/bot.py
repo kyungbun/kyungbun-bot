@@ -379,6 +379,7 @@ class BriefingBot:
 
     async def job_briefing(self, context: ContextTypes.DEFAULT_TYPE):
         kind = context.job.data
+        log.info("briefing job start: %s", kind)
         try:
             await self.produce(kind, context.bot, context.job_queue)
         except Exception as e:  # noqa: BLE001
@@ -868,7 +869,7 @@ class BriefingBot:
                 "• 시간대 밖: 오늘 그 시간대 스냅샷으로 재현(테스트, 발송 불가)\n"
                 "• 날짜(예: 12/4): 그날 스냅샷 재현 · live: 지금 데이터로 테스트\n"
                 "읽기 전용 점검: /run remarks 2026-12-07 2026-12-13 | preview weekly --no-ai | replaycheck 날짜 [--kind k] | "
-                "flashreplay 2026-12-10 22:30 | cost [--days N] | check")
+                "flashreplay 2026-12-10 22:30 | daylog 날짜 [--kind k] | cost [--days N] | check")
             return
         await update.message.reply_text(f"🐱 {KIND_LABEL[kind]} 만드는 중이다옹… (1~2분)")
         try:

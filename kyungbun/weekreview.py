@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
@@ -104,10 +105,43 @@ def release_lines(settings, now: datetime, errors: list[str], days: list[date], 
     rels, warns = (collect or releases.collect)(settings, now, errors, start=start, reactions_on=False,
                                        extra_targets=releases.WEEKLY_EXTRA)          # 12/14 [C]: 실업수당 포함
     lines = []
-    for r in rels:
+    for r in _merge_unconfirmed(rels):
         for i, ln in enumerate(r.get("lines") or []):
-            lines.append(f"{ln} ({r['time']} 발표)" if i == 0 else ln)
+            lines.append(f"{ln} ({r['time']} 발표)" if i == 0 and r.get("time") else ln)
     return lines, warns
+
+
+DAY_TITLE = re.compile(r"^(미국 )(\d{1,2}/\d{1,2})\(현지\) (.+)$")
+
+
+def _merge_unconfirmed(rels: list[dict]) -> list[dict]:
+    """12/20: 주간은 날짜마다 '결과 확인 못 함' 한 줄씩(최대 10줄) → 같은 항목·같은 이유는 한 줄로 묶음
+    (예: '미국 12/14~12/18(현지) 경제지표: 결과 확인 못 함 (…)')."""
+    from .releases import UNCONFIRMED
+    groups: dict[tuple, list[str]] = {}
+    out: list[dict] = []
+    for r in rels:
+        ln = (r.get("lines") or [""])[0]
+        ttl, _, rest = ln.partition(f": {UNCONFIRMED}")
+        m = DAY_TITLE.match(ttl) if r.get("unconfirmed") else None
+        if not m:
+            out.append(r)
+            continue
+        key = (m.group(1), m.group(3), rest)
+        if key not in groups:
+            groups[key] = []
+            out.append({"_group": key})
+        groups[key].append(m.group(2))
+    res = []
+    for r in out:
+        if "_group" not in r:
+            res.append(r)
+            continue
+        pre, name, rest = r["_group"]
+        ds = groups[r["_group"]]
+        span = ds[0] if len(ds) == 1 else f"{ds[0]}~{ds[-1]}"
+        res.append({"time": "", "unconfirmed": True, "lines": [f"{pre}{span}(현지) {name}: {UNCONFIRMED}{rest}"]})
+    return res
 
 
 def _halt_news(missing: list[date], now: datetime) -> dict:

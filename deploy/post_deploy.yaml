@@ -74,3 +74,9 @@ items:
   - id: 2026-12-18-preview-morning
     cmd: preview morning --no-ai
     why: "[H4] 미국 지수 등락률 일봉 기준 고정(장 시간 밖), EWY 가격 검사(가격 있는 마지막 발송본까지), 전문가 줄 형식 (AI 없이, 발송 안 함). 12/18 아침 발표 결과 재현은 releasecheck 2026-12-18 07:40 항목"
+  - id: 2026-12-20-daylog-weekly
+    cmd: daylog 2026-12-20 --kind weekly
+    why: "12/20 일요일 주간 브리핑이 채널에 안 옴: 21:00 수집 스냅샷이 있는지, 관리자 초안이 갔는지·상태(검수 대기/마감 취소/발송본)·검증 실패, 그날 봇 로그 (읽기만)"
+  - id: 2026-12-20-replaycheck-weekly
+    cmd: replaycheck 2026-12-20 --kind weekly
+    why: "12/20 주간 스냅샷이 있으면 원본 값과 재현 값 대조 (없으면 '스냅샷 없음'으로 수집 단계에서 멈춘 것)"
