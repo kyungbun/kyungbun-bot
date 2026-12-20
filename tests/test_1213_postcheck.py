@@ -109,3 +109,9 @@ def test_current_commit(tmp_path):
     postcheck.run_pending(sent.append, _plan(tmp_path, "  - id: a\n    cmd: check\n"), tmp_path / "d.json",
                           runner=lambda a: (0, "ok"))
     assert sent[0].startswith(f"서버 커밋: {head} ")
+
+
+def test_parse_us_kinds():
+    assert postcheck.parse("preview us_close --no-ai")[0] == ["preview", "us_close", "--no-ai"]
+    assert postcheck.parse("preview us_pre --no-ai")[0] == ["preview", "us_pre", "--no-ai"]
+    assert postcheck.parse("replaycheck 2026-12-18 --kind us_close")[0]

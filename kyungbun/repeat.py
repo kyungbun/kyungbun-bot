@@ -65,10 +65,12 @@ def previous_sent(kind: str, today: date, path: Path | None = None) -> dict | No
 
 def previous_sent_today(kind: str, now: datetime, path: Path | None = None) -> dict | None:
     """오늘 바로 앞에 나간 발송본 (다른 시간대 포함, 지금 만드는 것보다 먼저 만든 것)."""
+    from .config import market_of
     day = now.date().isoformat()
     cut = now.isoformat()
     sent = [d for d in _published(path) if str(d.get("created_at", ""))[:10] == day
-            and str(d.get("created_at", "")) < cut]
+            and str(d.get("created_at", "")) < cut
+            and market_of(d.get("kind", "")) == market_of(kind)]      # 같은 채널(국내/미국) 발송본만 (2026-12-19)
     if not sent:
         return None
     return _ref(max(sent, key=lambda d: d.get("created_at", "")), "오늘 직전 발송본")

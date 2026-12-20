@@ -108,7 +108,7 @@ MORNING_SYMBOLS = [
 ]
 FX_SYMBOL = ("KRW=X", "원/달러 환율")
 FUTURES = [("NQ=F", "나스닥100 선물"), ("ES=F", "S&P500 선물")]   # 표시 순서
-RATE_SYMBOLS = {"^TNX"}   # 값 자체가 금리(%)인 종목
+RATE_SYMBOLS = {"^TNX", "^TYX"}   # 값 자체가 금리(%)인 종목 (^TYX 30년물은 미국 채널만 씀)
 
 
 def parse_chart(data: dict) -> dict:
@@ -340,3 +340,31 @@ def quotes(symbols: list[tuple[str, str]]) -> tuple[list[dict], list[str]]:
         except Exception as e:  # noqa: BLE001 - 한 종목 실패가 전체를 막지 않게
             errors.append(f"yahoo {sym}: {e}")
     return rows, errors
+
+
+# ---- 미국 채널 (2026-12-19) ----
+US_NAMES = {"AAPL": "애플", "MSFT": "마이크로소프트", "NVDA": "엔비디아", "AMZN": "아마존", "GOOGL": "알파벳",
+            "META": "메타", "TSLA": "테슬라", "AVGO": "브로드컴", "TSM": "TSMC", "PLTR": "팔란티어"}
+
+
+def premarket(symbol: str, et_day, get=None) -> dict | None:
+    """그날(뉴욕 날짜 et_day) 프리마켓 마지막 가격과 전일 종가 대비 등락. includePrePost=true 5분봉.
+    프리마켓 봉이 없거나(장 시작 전 거래 없음·주말·다른 날짜) 전일 종가가 없으면 None → 그 줄은 생략 (추측 금지)."""
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo
+    data = (get or get_json)(URL.format(symbol=symbol), params={"range": "1d", "interval": "5m", "includePrePost": "true"})
+    r = data["chart"]["result"][0]
+    meta = r.get("meta") or {}
+    pre = (meta.get("currentTradingPeriod") or {}).get("pre") or {}
+    start, end = pre.get("start"), pre.get("end")
+    et = ZoneInfo("America/New_York")
+    if not start or not end or _dt.fromtimestamp(start, et).date() != et_day:
+        return None
+    closes = ((r.get("indicators", {}).get("quote") or [{}])[0].get("close")) or []
+    bars = [(t, c) for t, c in zip(r.get("timestamp") or [], closes) if c is not None and start <= t < end]
+    base = to_float(meta.get("chartPreviousClose")) or to_float(meta.get("previousClose"))
+    if not bars or not base:
+        return None
+    t, price = bars[-1]
+    return {"price": price, "prev_close": base, "change": price - base, "change_pct": (price - base) / base * 100,
+            "price_ts": t}

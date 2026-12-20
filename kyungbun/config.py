@@ -13,11 +13,24 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 ASSETS_DIR = ROOT / "assets"
 
-KINDS = ("morning", "early", "midday", "closing", "weekly")
+KINDS = ("morning", "early", "midday", "closing", "weekly")          # 국내 채널 (config.yaml briefings)
+US_KINDS = ("us_close", "us_pre", "us_weekly")                                     # 미국 채널 (config.yaml us.briefings)
+ALL_KINDS = KINDS + US_KINDS
 KIND_LABEL = {"morning": "아침 브리핑", "early": "오전 장 시황 브리핑(10:00)", "midday": "오전장 브리핑(12:30)", "closing": "마감시황",
-              "weekly": "일요일 주간 브리핑", "flash": "지표 속보"}
+              "weekly": "일요일 주간 브리핑", "flash": "지표 속보",
+              "us_close": "미국장 마감 브리핑", "us_pre": "미국장 프리뷰", "us_weekly": "미국 주간 브리핑",
+              "us_earn": "미국 빅테크 실적 속보"}
 DEFAULT_TIMES = {"morning": ("07:45", "08:30"), "early": ("10:00", "10:30"), "midday": ("12:30", "13:00"),
-                 "closing": ("16:00", "17:30"), "weekly": ("21:00", "22:30")}
+                 "closing": ("16:00", "17:30"), "weekly": ("21:00", "22:30"),
+                 "us_close": ("06:30", "07:35"), "us_pre": ("08:45", "09:20"),
+                 "us_weekly": ("10:00", "11:30")}
+US_DEFAULT_TZ = {"us_close": "Asia/Seoul", "us_pre": "America/New_York", "us_weekly": "Asia/Seoul"}
+MARKET_FLAG = {"kr": "🇰🇷", "us": "🇺🇸"}
+
+
+def market_of(kind: str) -> str:
+    """브리핑 종류의 시장: 미국 종류·미국 속보는 'us', 나머지(국내 브리핑·지표 속보·국내 속보)는 'kr'."""
+    return "us" if kind in US_KINDS or kind in ("us_alert", "us_earn") else "kr"
 
 
 def _parse_hm(value: str) -> time:
@@ -30,6 +43,7 @@ class BriefingSchedule:
     collect: time
     deadline: time
     auto_publish_on_timeout: bool
+    tz: ZoneInfo | None = None       # None = 설정 기본 시간대(한국). 미국 프리뷰는 뉴욕 시간으로 예약 (서머타임 자동)
 
 
 @dataclass
@@ -53,6 +67,8 @@ class Settings:
     bls_api_key: str = ""     # BLS 무료 등록 키 (없으면 하루 25회, 있으면 500회)
     raw: dict = field(default_factory=dict)
     claude_judge_model: str = "claude-haiku-5-5"
+    channel_us: str = ""                       # .env CHANNEL_US (data/channels.json 의 us 값이 있으면 그게 우선)
+    us: dict = field(default_factory=dict)     # config.yaml us: 블록 (알림·관심 종목·업종·뉴스·휴장일)
 
 
 def load_settings(config_path: Path | None = None) -> Settings:
@@ -67,6 +83,18 @@ def load_settings(config_path: Path | None = None) -> Settings:
             collect=_parse_hm(b.get("collect", DEFAULT_TIMES[kind][0])),
             deadline=_parse_hm(b.get("deadline", DEFAULT_TIMES[kind][1])),
             auto_publish_on_timeout=bool(b.get("auto_publish_on_timeout", False)),
+        )
+
+    us_cfg = cfg.get("us", {}) or {}
+    for kind in US_KINDS:
+        b = (us_cfg.get("briefings") or {}).get(kind)
+        if b is None:                      # us 블록이 없으면 미국 브리핑 일정 없음
+            continue
+        briefings[kind] = BriefingSchedule(
+            collect=_parse_hm(b.get("collect", DEFAULT_TIMES[kind][0])),
+            deadline=_parse_hm(b.get("deadline", DEFAULT_TIMES[kind][1])),
+            auto_publish_on_timeout=bool(b.get("auto_publish_on_timeout", False)),
+            tz=ZoneInfo(str(b.get("tz") or US_DEFAULT_TZ[kind])),
         )
 
     admin = os.getenv("ADMIN_CHAT_ID", "").strip()
@@ -89,5 +117,7 @@ def load_settings(config_path: Path | None = None) -> Settings:
         naver_client_id=os.getenv("NAVER_CLIENT_ID", "").strip(),
         naver_client_secret=os.getenv("NAVER_CLIENT_SECRET", "").strip(),
         bls_api_key=os.getenv("BLS_API_KEY", "").strip(),
+        channel_us=os.getenv("CHANNEL_US", "").strip(),
+        us=us_cfg,
         raw=cfg,
     )

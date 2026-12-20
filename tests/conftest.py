@@ -7,7 +7,8 @@ from kyungbun import remarks
 def _isolated_remarks(tmp_path, monkeypatch):
     """테스트가 실제 data/recent_remarks.json·발송 기록(drafts.json)을 건드리지 않게."""
     monkeypatch.setattr(remarks, "FILE", tmp_path / "recent_remarks.json")
-    monkeypatch.setattr(remarks, "sent_recent", lambda n=5, drafts_file=None: [])
+    monkeypatch.setattr(remarks, "FILE_US", tmp_path / "recent_remarks_us.json")
+    monkeypatch.setattr(remarks, "sent_recent", lambda n=5, drafts_file=None, market="kr": [])
 
 
 @pytest.fixture(autouse=True)
@@ -130,3 +131,13 @@ def _no_daily_bar_network(monkeypatch):
     def _blocked(symbol, get=None):
         raise RuntimeError("테스트: 일봉 요청 막음")
     monkeypatch.setattr(yahoo, "daily_bars", _blocked)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_us(tmp_path, monkeypatch):
+    """미국 채널: 실제 data/channels.json·data/us_alerts_state.json 을 건드리지 않게 (2026-12-19)."""
+    from kyungbun import alerts, channels
+    monkeypatch.setattr(channels, "FILE", tmp_path / "channels.json")
+    monkeypatch.setattr(alerts, "US_STATE_FILE", tmp_path / "us_alerts_state.json")
+    from kyungbun import us_earnings
+    monkeypatch.setattr(us_earnings, "STATE_FILE", tmp_path / "us_earnings_state.json")

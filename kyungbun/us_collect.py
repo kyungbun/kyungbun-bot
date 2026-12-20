@@ -1,0 +1,339 @@
+"""미국주식 채널 브리핑(us_close·us_pre) 데이터 수집 (2026-12-19).
+
+국내 수집(collect.py)과 같은 출처(야후·구글 뉴스 RSS·나스닥 캘린더·releases)를 쓰고, 값마다 기준(basis)을 붙입니다.
+- us_close: 직전 마감 세션(us_calendar.last_closed_session)의 일봉 종가로 고정 (장 시간 밖 실행에도 같은 값)
+- us_pre  : 오늘(뉴욕 날짜) 프리마켓 가격(includePrePost) - 없으면 그 종목 줄을 만들지 않음 (추측 금지)
+시각 문구는 모두 한국 시간. 미국 날짜가 한국 날짜와 다르면 '미국 12/18(목) 장'처럼 미국 날짜를 붙입니다.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from . import newsclean, us_calendar as uc
+from .config import Settings
+from .sources import news, yahoo
+
+KST = ZoneInfo("Asia/Seoul")
+ET = uc.ET
+WEEKDAYS = "월화수목금토일"
+
+US_INDEXES = [("^GSPC", "S&P500"), ("^IXIC", "나스닥"), ("^DJI", "다우"), ("^RUT", "러셀2000"),
+              ("^SOX", "필라델피아 반도체"), ("^VIX", "VIX(변동성 지수)")]
+US_MACRO = [("^TNX", "미국 10년물 금리"), ("^TYX", "미국 30년물 금리"), ("DX-Y.NYB", "달러인덱스"),
+            ("KRW=X", "원/달러 환율"), ("CL=F", "WTI 유가"), ("GC=F", "금"), ("BTC-USD", "비트코인(달러)")]
+SECTOR_NAMES = dict(yahoo.SECTOR_SYMBOLS)
+DEFAULT_WATCH = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "AVGO", "TSM", "PLTR"]
+DEFAULT_SECTORS = ["XLK", "XLC", "XLY", "XLF", "XLV", "XLI", "XLE", "XLP", "XLU", "XLB", "XLRE"]
+MOVERS_MAX = 6                  # 기사에 나온 관심 종목 밖 미국 종목 (특징주 등락률 대조용)
+TONIGHT_UNTIL_HOUR = 8          # '오늘 밤 일정': 지금부터 다음 날 한국 08:00 전까지
+
+
+def day_label(d: date) -> str:
+    return f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]})"
+
+
+def session_label(session: date, now: datetime) -> str:
+    """'간밤'은 직전 세션이 바로 전날 밤(뉴욕 날짜 = 한국 날짜 - 1일)일 때만. 아니면 '미국 12/18(목) 장'."""
+    today = now.astimezone(KST).date()
+    return "간밤" if session == today - timedelta(days=1) else f"미국 {day_label(session)} 장"
+
+
+def _names(settings: Settings, key: str, default: list[str]) -> list[str]:
+    return [str(x) for x in ((getattr(settings, "us", {}) or {}).get(key) or default)]
+
+
+def watch_symbols(settings: Settings) -> list[tuple[str, str]]:
+    from .sources import econcal
+    names = {**econcal.EARN_NAMES, **yahoo.US_NAMES}
+    return [(s, names.get(s, s)) for s in _names(settings, "watch", DEFAULT_WATCH)]
+
+
+def sector_symbols(settings: Settings) -> list[tuple[str, str]]:
+    return [(s, f"{SECTOR_NAMES.get(s, s)}({s})") for s in _names(settings, "sectors", DEFAULT_SECTORS)]
+
+
+def close_rows(symbols: list[tuple[str, str]], session: date, errors: list[str], bars_of=None) -> list[dict]:
+    """세션(뉴욕 날짜) 일봉 종가와 그 전 거래일 종가(수정 종가 비율로 맞춤)로 등락 계산 → basis '미국 종가'.
+    일봉에 그 날짜가 없으면 그 종목은 빼고 오류로 남김 (다른 날 값으로 채우지 않음)."""
+    bars_of = bars_of or yahoo.daily_bars
+    out = []
+    for sym, name in symbols:
+        try:
+            bars = bars_of(sym)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"야후 일봉 {sym}: {type(e).__name__}: {e}")
+            continue
+        days = sorted(d for d in bars if d <= session)
+        if not days or days[-1] != session or len(days) < 2:
+            errors.append(f"야후 일봉 {sym}: {session.isoformat()} 종가 없음 → 뺌")
+            continue
+        (c, a), (_, pa) = bars[days[-1]], bars[days[-2]]
+        base = c / a * pa if a else pa
+        row = {"symbol": sym, "name": name, "basis": "미국 종가", "pinned_to": session.isoformat(),
+               "as_of": f"{session.month}/{session.day} 종가"}
+        if sym in yahoo.RATE_SYMBOLS:
+            row.update(price=round(c, 2), prev_close=round(base, 2), change=c - base,
+                       change_bp=round((c - base) * 100, 1), change_pct=None)
+        else:
+            row.update(price=c, prev_close=base, change=c - base, change_pct=(c - base) / base * 100 if base else None)
+        out.append(row)
+    return out
+
+
+def week_rows(symbols: list[tuple[str, str]], last: date, errors: list[str], bars_of=None) -> tuple[list[dict], date | None]:
+    """주간 등락: 그 주(월~금) 마지막 세션 last 의 종가 vs 그 주 첫 세션 전 마지막 종가(지난주 마지막 세션).
+    수정 종가 비율로 맞춤(분배금·분할). 그 주 일봉이 없으면 그 종목은 빼고 오류. (행, 기준 세션 날짜)."""
+    bars_of = bars_of or yahoo.daily_bars
+    monday = last - timedelta(days=last.weekday())
+    out, base_day = [], None
+    for sym, name in symbols:
+        try:
+            bars = bars_of(sym)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"야후 일봉 {sym}: {type(e).__name__}: {e}")
+            continue
+        before = sorted(d for d in bars if d < monday)
+        if last not in bars or not before:
+            errors.append(f"야후 일봉 {sym}: {last.isoformat()} 종가 또는 지난주 종가 없음 → 뺌")
+            continue
+        b = before[-1]
+        base_day = base_day or b
+        (c, a), (_, pa) = bars[last], bars[b]
+        base = c / a * pa if a else pa
+        row = {"symbol": sym, "name": name, "basis": "주간", "pinned_to": last.isoformat(), "base_date": b.isoformat(),
+               "as_of": f"{last.month}/{last.day} 종가, {b.month}/{b.day} 대비"}
+        if sym in yahoo.RATE_SYMBOLS:
+            row.update(price=round(c, 2), prev_close=round(base, 2), change=c - base,
+                       change_bp=round((c - base) * 100, 1), change_pct=None)
+        else:
+            row.update(price=c, prev_close=base, change=c - base, change_pct=(c - base) / base * 100 if base else None)
+        out.append(row)
+    return out, base_day
+
+
+WEEK_MACRO = [("^TNX", "미국 10년물 금리"), ("^TYX", "미국 30년물 금리"), ("DX-Y.NYB", "달러인덱스"),
+              ("CL=F", "WTI 유가"), ("GC=F", "금")]
+
+
+def _next_week(settings: Settings, now: datetime, errors: list[str]) -> tuple[list[dict], bool, list[str]]:
+    """다음 주 미국 일정 (한국 시간 월 00:00 ~ 토 08:00 = 뉴욕 월~금 세션): 지표·연준·대형주 실적."""
+    from . import collect, events
+    from .sources import econcal
+    start, _end = events.next_week_range(now.astimezone(KST).date())
+    end = start + timedelta(days=5)                  # 토요일 새벽(금요일 장 마감 뒤 실적)까지
+    st: dict = {}
+    try:
+        items, _manual = collect._calendar_items(settings, errors, start, end, st)
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"다음 주 미국 일정: {type(e).__name__}: {e}")
+        return [], True, []
+    until = datetime.combine(end, time(TONIGHT_UNTIL_HOUR), KST)
+    us = [i for i in items if _is_us_item(i) and not (i.get("kst") and i["kst"].astimezone(KST) >= until)]
+    picked = econcal.top(us, int(((getattr(settings, "us", {}) or {}).get("weekly") or {}).get("max_events", 12)))
+    return econcal.group(picked), bool(st.get("failed")), collect.calendar_warnings(picked)
+
+
+def live_rows(symbols: list[tuple[str, str]], now: datetime, errors: list[str], quotes=None) -> list[dict]:
+    rows, errs = (quotes or yahoo.quotes)(symbols)
+    errors += errs
+    for r in rows:
+        r["basis"] = "실시간"
+        r["as_of"] = datetime.fromtimestamp(r["market_time"], KST).strftime("%m/%d %H:%M") if r.get("market_time") else ""
+    return rows
+
+
+def open_info(et_day: date, settings: Settings) -> dict:
+    """그 뉴욕 날짜 정규장: 개장·마감 한국 시각 또는 휴장 사유."""
+    us = getattr(settings, "us", {}) or {}
+    extra, early = us.get("extra_holidays") or [], us.get("early_close") or []
+    reason = uc.closed_reason(et_day, extra)
+    if reason:
+        return {"et_date": et_day.isoformat(), "closed": True, "reason": reason,
+                "text": f"미국 휴장({reason})"}
+    is_early = uc.is_early_close(et_day, early)
+    close_t = uc.EARLY_CLOSE if is_early else uc.CLOSE
+    o, c = uc.kst_hm(et_day, uc.OPEN), uc.kst_hm(et_day, close_t)
+    text = f"{o} 개장" + (f" · 조기 폐장 {c} (뉴욕 13:00)" if is_early else "")
+    return {"et_date": et_day.isoformat(), "closed": False, "open_kst": o, "close_kst": c, "early_close": is_early,
+            "dst": uc.is_dst(et_day), "text": text}
+
+
+def _is_us_item(i: dict) -> bool:
+    return i.get("flag") == "🇺🇸" or "🇺🇸" in str(i.get("text", "")) or bool(i.get("earnings"))
+
+
+def tonight_items(items: list[dict], now: datetime) -> list[str]:
+    """지금 이후 ~ 다음 날 한국 08:00 전 미국 일정 (지표·연준·실적). 이미 발표된 것은 뺌. 시각은 한국 시간."""
+    now = now.astimezone(KST)
+    until = datetime.combine(now.date() + timedelta(days=1), time(TONIGHT_UNTIL_HOUR), KST)
+    picked = []
+    for i in items:
+        if not _is_us_item(i) or i.get("market_holiday"):     # 휴장·조기 폐장은 첫 줄(us_open.text)이 알려 줌
+            continue
+        if i.get("kst"):
+            k = i["kst"].astimezone(KST)
+            if not (now < k < until):
+                continue
+            text = str(i["text"])
+            hm = k.strftime("%H:%M")
+            if k.date() != now.date():
+                text = f"{k.month}/{k.day}({WEEKDAYS[k.weekday()]}) " + (text[6:] if text.startswith(hm + " ") else text)
+            picked.append((k, text))
+        elif i.get("earnings"):
+            rel = (i["earnings"] or {}).get("release_kst")
+            if rel and now < rel.astimezone(KST) < until:
+                picked.append((rel.astimezone(KST), str(i["text"])))
+    out = []
+    for _, t in sorted(picked, key=lambda x: x[0]):
+        if t not in out:
+            out.append(t)
+    return out
+
+
+def _tonight(settings: Settings, now: datetime, errors: list[str]) -> tuple[list[str], bool, list[str]]:
+    from . import collect
+    st: dict = {}
+    today = now.astimezone(KST).date()
+    try:
+        items, _manual = collect._calendar_items(settings, errors, today, today + timedelta(days=1), st)
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"미국 일정: {type(e).__name__}: {e}")
+        return [], True, []
+    return tonight_items(items, now), bool(st.get("failed")), collect.calendar_warnings(
+        [i for i in items if _is_us_item(i)])
+
+
+def _releases(settings: Settings, now: datetime, start: datetime, errors: list[str]) -> tuple[list[dict], list[str]]:
+    from . import releases
+    try:
+        rels, warns = releases.collect(settings, now, errors, start=start)
+        return [r for r in rels if is_us_release(r)], warns
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"발표 결과: {type(e).__name__}: {e}")
+        return ([releases.unconfirmed("발표 결과", "미국 주요 발표", "", "발표 결과 수집 오류")],
+                [f"발표 결과 수집 오류: {type(e).__name__}: {e}"])
+
+
+def is_us_release(r: dict) -> bool:
+    """미국 채널엔 미국 지표·미국 대형주 실적만 (한국·중국 지표는 국내 채널 몫)."""
+    name = str(r.get("name") or r.get("title") or "")
+    return bool(r.get("earnings")) or name.startswith("미국") or "FOMC" in name or "연준" in name
+
+
+def _news(settings: Settings, kind: str, max_age_hours: float, errors: list[str]) -> list[dict]:
+    from . import usnews
+    queries = ((getattr(settings, "us", {}) or {}).get("news") or {}).get(kind) or []
+    rows, errs = news.collect(queries, int(settings.news.get("max_items", 15)), max_age_hours=max_age_hours)
+    errors += errs
+    rows, _dropped, _w = usnews.confirm_big_events(rows)
+    return rows
+
+
+def _movers(rows: list[dict], watch: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """기사에 나온 미국 종목 중 관심 종목 밖 (특징주 등락률 대조용)."""
+    from . import usnews
+    have = {n for _, n in watch} | {s for s, _ in watch}
+    names = usnews.us_names()
+    return [(names[n], n) for n in usnews.mentioned(rows) if n not in have and names[n] not in have][:MOVERS_MAX]
+
+
+def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict | None = None) -> dict:
+    """deps: 테스트용 대체 함수 {bars_of, quotes, premarket, tonight, releases, news} (없으면 실제 출처)."""
+    deps = deps or {}
+    now = (now or datetime.now(KST)).astimezone(KST)
+    errors: list[str] = []
+    us = getattr(settings, "us", {}) or {}
+    extra, early = us.get("extra_holidays") or [], us.get("early_close") or []
+    snap: dict = {"kind": kind, "market": "us", "as_of": now.strftime("%Y-%m-%d %H:%M KST"), "as_of_ts": now.timestamp(),
+                  "weekday": WEEKDAYS[now.weekday()],
+                  "people": dict((getattr(settings, "raw", {}) or {}).get("people") or {})}
+    hm = f"{now.month}/{now.day} {now:%H:%M} 기준"
+    watch = watch_symbols(settings)
+    tonight = deps.get("tonight") or (lambda: _tonight(settings, now, errors))
+    if kind == "us_close":
+        session = uc.last_closed_session(now, extra, early)
+        snap["us_session"] = {"date": day_label(session), "et_date": session.isoformat(),
+                              "label": session_label(session, now), "early_close": uc.is_early_close(session, early),
+                              "close_kst": uc.kst_hm(session, uc.EARLY_CLOSE if uc.is_early_close(session, early) else uc.CLOSE)}
+        snap["basis"] = {"us_close": "종가 기준", "live": hm}
+        bars_of = deps.get("bars_of")
+        snap["us_indexes"] = close_rows(US_INDEXES, session, errors, bars_of)
+        sectors = close_rows(sector_symbols(settings), session, errors, bars_of)
+        snap["us_sectors"] = sorted([r for r in sectors if r.get("change_pct") is not None],
+                                    key=lambda r: r["change_pct"], reverse=True)
+        snap["us_watch"] = close_rows(watch, session, errors, bars_of)
+        snap["us_watch_top"] = [r["name"] for r in sorted([r for r in snap["us_watch"] if r.get("change_pct") is not None],
+                                                          key=lambda r: -abs(r["change_pct"]))[:6]]
+        snap["us_macro"] = live_rows(US_MACRO, now, errors, deps.get("quotes"))
+        if not deps.get("quotes"):
+            from .collect import apply_seoul_fx
+            apply_seoul_fx(snap["us_macro"], now.date(), kind, now, settings, errors)
+        open_kst = datetime.combine(session, uc.OPEN, ET).astimezone(KST)
+        age = max(8.0, (now - open_kst).total_seconds() / 3600 + 2)     # 그 세션 개장 2시간 전 이후 기사만
+        snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, age, errors)))()
+        snap["us_movers"] = close_rows(_movers(snap["news"], watch), session, errors, bars_of) if snap["news"] else []
+        start = datetime.combine(session, time(0), ET).astimezone(KST)    # 세션 날짜(뉴욕) 0시 이후 발표·실적
+        snap["releases"], snap["release_warnings"] = (deps.get("releases") or (lambda: _releases(settings, now, start, errors)))()
+        snap["us_open"] = open_info(now.date(), settings)                # 오늘 밤 세션 (한국 날짜 = 뉴욕 날짜)
+    elif kind == "us_pre":
+        et_day = now.astimezone(ET).date()
+        info = open_info(et_day, settings)
+        snap["us_open"] = info
+        snap["us_session"] = {"date": day_label(et_day), "et_date": et_day.isoformat(),
+                              "label": f"미국 {day_label(et_day)} 장"}
+        snap["basis"] = {"live": hm, "premarket": f"프리마켓 {hm}"}
+        fut, errs = (deps.get("quotes") or yahoo.quotes)(yahoo.FUTURES)
+        errors += errs
+        if not deps.get("quotes"):
+            from .collect import apply_futures_since_close
+            fut = apply_futures_since_close(fut, now, KST, errors, vs="전일 미국 정규장 마감 대비")
+        for r in fut:
+            r.setdefault("basis", "실시간")
+        snap["us_futures"] = fut
+        pre_of = deps.get("premarket") or yahoo.premarket
+        rows = []
+        for sym, name in watch:
+            try:
+                p = pre_of(sym, et_day)
+            except Exception as e:  # noqa: BLE001
+                errors.append(f"야후 프리마켓 {sym}: {type(e).__name__}: {e}")
+                continue
+            if not p:
+                continue                       # 프리마켓 값 없음 → 줄 생략 (추측 금지)
+            rows.append({"symbol": sym, "name": name, **p, "basis": "프리마켓",
+                         "as_of": datetime.fromtimestamp(p["price_ts"], KST).strftime("%H:%M") if p.get("price_ts") else ""})
+        snap["us_premarket"] = sorted(rows, key=lambda r: -abs(r.get("change_pct") or 0))
+        snap["us_premarket_top"] = [r["name"] for r in snap["us_premarket"][:3]]
+        snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, 12, errors)))()
+        start = datetime.combine(et_day, time(0), ET).astimezone(KST)       # 오늘(뉴욕) 0시 이후: 08:30 지표 결과 포함
+        snap["releases"], snap["release_warnings"] = (deps.get("releases") or (lambda: _releases(settings, now, start, errors)))()
+    elif kind == "us_weekly":
+        last = uc.last_closed_session(now, extra, early)          # 토 10:00 → 금요일 세션 (금요일 휴장이면 목요일)
+        bars_of = deps.get("bars_of")
+        monday = last - timedelta(days=last.weekday())
+        snap["us_week"] = {"start": day_label(monday), "end": day_label(last), "end_date": last.isoformat(),
+                           "period": f"{monday.month}/{monday.day}~{last.month}/{last.day}",
+                           "label": f"미국 {monday.month}/{monday.day}~{last.month}/{last.day} 주간"}
+        snap["us_week_indexes"], base_day = week_rows(US_INDEXES, last, errors, bars_of)
+        sectors, _ = week_rows(sector_symbols(settings), last, errors, bars_of)
+        snap["us_week_sectors"] = sorted([r for r in sectors if r.get("change_pct") is not None],
+                                         key=lambda r: r["change_pct"], reverse=True)
+        snap["us_week_watch"], _ = week_rows(watch, last, errors, bars_of)
+        snap["us_week_watch"].sort(key=lambda r: -(r.get("change_pct") or 0))
+        snap["us_week_macro"], _ = week_rows(WEEK_MACRO, last, errors, bars_of)
+        base_txt = f"{base_day.month}/{base_day.day} 대비" if base_day else "지난주 마지막 종가 대비"
+        snap["basis"] = {"us_week": f"{day_label(last)} 종가, {base_txt}"}
+        snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, 120, errors)))()
+        nw = deps.get("next_week") or (lambda: _next_week(settings, now, errors))
+        snap["next_week_events"], snap["next_week_events_failed"], snap["calendar_warnings"] = nw()
+        snap["tonight_events"], snap["calendar_failed"] = [], bool(snap["next_week_events_failed"])   # 검증(check_calendar_failed)은 calendar_failed 를 봄
+        newsclean.clean(snap)
+        snap["errors"] = errors
+        return snap
+    else:
+        raise ValueError(f"unknown US briefing kind: {kind}")
+    snap["tonight_events"], snap["calendar_failed"], snap["calendar_warnings"] = tonight()
+    newsclean.clean(snap)
+    snap["errors"] = errors
+    return snap

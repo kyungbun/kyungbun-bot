@@ -13,6 +13,12 @@ from pathlib import Path
 from .config import DATA_DIR
 
 FILE = DATA_DIR / "recent_remarks.json"
+FILE_US = DATA_DIR / "recent_remarks_us.json"      # 미국 채널 한마디 (국내 기록과 섞지 않음, 2026-12-19)
+
+
+def file_for(kind: str | None) -> Path:
+    from .config import market_of
+    return FILE_US if market_of(kind or "") == "us" else FILE
 KEEP = 30
 MARK = "경분이 한마디:"
 
@@ -36,6 +42,25 @@ POOL = {
         "조용한 장에서는 다음 주요 일정이 방향을 정하는 계기가 되곤 합니다.",
         "보합 마감 아래에서도 외국인과 기관의 순매수 방향은 갈려 있을 수 있습니다.",
         "변동이 작은 날의 수급 기록은 큰 움직임이 나온 날보다 오래 이어지기도 합니다.",
+    ],
+}
+
+# 미국 채널 비상용 문장 (같은 톤 원칙: 감정 짐작·권유 없이 관점만)
+US_POOL = {
+    "down": [
+        "지수가 함께 밀린 날에도 업종 ETF별 낙폭 차이는 꽤 벌어지곤 합니다.",
+        "하락 폭보다 그 하락이 어느 업종에서 시작됐는지가 다음 흐름을 가르는 경우가 많습니다.",
+        "대형 기술주 하락이 지수 하락 폭의 큰 몫을 차지하는 날이 적지 않습니다.",
+    ],
+    "up": [
+        "오른 날은 지수보다 상승이 몇 개 업종에 걸쳐 있었는지가 더 오래 남는 정보입니다.",
+        "지수 상승이 대형주에 몰렸는지 넓게 퍼졌는지는 러셀2000과 나란히 놓으면 드러나곤 합니다.",
+        "오른 날에도 금리와 달러가 같이 움직였는지에 따라 그 상승의 성격은 달라집니다.",
+    ],
+    "flat": [
+        "지수가 제자리여도 업종 ETF 사이의 자금 이동은 계속되고 있을 때가 많습니다.",
+        "조용한 장에서는 다음 주요 지표 발표가 방향을 정하는 계기가 되곤 합니다.",
+        "변동이 작은 날에도 금리와 달러의 움직임은 다음 흐름의 단서가 되기도 합니다.",
     ],
 }
 
@@ -164,11 +189,13 @@ def same_ending(remark: str, recent_sent: list[str] | None = None) -> list[str]:
     return [f"최근 발송 한마디와 같은 끝맺음 '{pat}' ({len(same)}개)"] if same else []
 
 
-def sent_recent(n: int = 5, drafts_file: Path | None = None) -> list[str]:
-    """최근 채널 발송본(published) 한마디 n개 (오래된 것부터)."""
+def sent_recent(n: int = 5, drafts_file: Path | None = None, market: str = "kr") -> list[str]:
+    """최근 채널 발송본(published) 한마디 n개 (오래된 것부터). market: 같은 채널(국내/미국) 발송본만."""
     from datetime import date, timedelta
+
+    from .config import market_of
     rows = sent_between(date.today() - timedelta(days=30), date.today() + timedelta(days=1), drafts_file)
-    return [r["remark"] for r in rows][-n:]
+    return [r["remark"] for r in rows if market_of(r.get("kind", "")) == market][-n:]
 
 
 def recent(n: int = 14, path: Path | None = None) -> list[str]:
@@ -199,11 +226,12 @@ def extract(briefing: str) -> str:
     return re.sub(r"\s+", " ", m.group(1)).strip() if m else ""
 
 
-def pick(mood: str, rng: random.Random | None = None, path: Path | None = None) -> str:
+def pick(mood: str, rng: random.Random | None = None, path: Path | None = None, market: str = "kr") -> str:
     """최근에 안 쓴 문장 중 하나 (모두 썼으면 가장 오래전에 쓴 것)."""
     rng = rng or random.Random()
     used = recent(KEEP, path)
-    pool = POOL.get(mood, POOL["flat"])
+    src = US_POOL if market == "us" else POOL
+    pool = src.get(mood, src["flat"])
     fresh = [p for p in pool if p not in used]
     if fresh:
         return rng.choice(fresh)

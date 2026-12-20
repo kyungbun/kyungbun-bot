@@ -140,6 +140,13 @@ def _get(url: str, day: date, tries: int = 6, wait: float = 1.0) -> list[dict]:
     raise ValueError(f"나스닥 빈 응답 {tries}회 연속 (No record found)")
 
 
+def us_holiday(d: date) -> str:
+    """미국 연방 공휴일 이름 (경제지표 발표 없음 → 나스닥 빈 응답이어도 '수집 실패'로 보지 않음). 아니면 ''.
+    증시 휴장일(성금요일 등)이 아니라 연방 공휴일 기준: 성금요일에도 고용지표는 나옴."""
+    import holidays
+    return str(holidays.US(years=d.year).get(d) or "")
+
+
 def failed_span(et_day: date) -> str:
     """미국 동부 날짜 하루치 응답이 덮는 한국 날짜: 그날 밤 ~ 다음 날 낮 → '12/21(월)~12/22(화)'."""
     nxt = et_day + timedelta(days=1)
@@ -429,6 +436,46 @@ def us_quad_witching(start: date, end: date) -> list[dict]:
     return out
 
 
+KR_HOLIDAY_SHORT = {"기독탄신일": "성탄절", "신정연휴": "신정"}
+
+
+def kr_closed_reason(d: date) -> str:
+    """국내 증시 평일 휴장 사유 (market_calendar.is_trading_day 와 같은 기준). 휴장 아니면 ''."""
+    import holidays
+    if (d.month, d.day) == (12, 31):
+        return "연말 휴장"
+    if (d.month, d.day) == (5, 1):
+        return "근로자의 날"
+    name = holidays.KR(years=d.year, language="ko").get(d)
+    return KR_HOLIDAY_SHORT.get(str(name), str(name)) if name else "휴장일 지정"
+
+
+def market_holidays(start: date, end: date, is_trading_day) -> list[dict]:
+    """12/20 요청: 한국 날짜 start~end 의 증시 휴장·미국 조기 폐장을 일정으로 (1순위).
+    - 국내: 평일인데 is_trading_day 가 False → '🇰🇷 국내 증시 휴장 (성탄절)'
+    - 미국: 그 한국 날짜 밤에 열릴 뉴욕 세션(같은 날짜)이 휴장 → '🇺🇸 미국 증시 휴장 (크리스마스)'
+    - 미국 조기 폐장(뉴욕 13:00): 마감 한국 시각에 '03:00 🇺🇸 미국 증시 조기 폐장 (뉴욕 13:00, 12/24 장)'
+    market_holiday=True: 미국 채널 '오늘 밤 일정'은 us_open 줄이 이미 알려 주므로 거기선 뺌."""
+    from .. import us_calendar as uc
+    out = []
+    d = start
+    while d <= end:
+        if d.weekday() < 5 and not is_trading_day(d):
+            out.append({"kst": None, "kst_date": d, "flag": "🇰🇷", "text": f"🇰🇷 국내 증시 휴장 ({kr_closed_reason(d)})",
+                        "name": "국내 증시 휴장", "priority": 1, "market_holiday": True, "rows": []})
+        if d.weekday() < 5 and not uc.is_us_trading_day(d):
+            out.append({"kst": None, "kst_date": d, "flag": "🇺🇸", "text": f"🇺🇸 미국 증시 휴장 ({uc.closed_reason(d)})",
+                        "name": "뉴욕증시 휴장", "priority": 1, "market_holiday": True, "rows": []})
+        et = d - timedelta(days=1)                 # 이 한국 날짜 새벽에 끝나는 뉴욕 세션
+        if uc.is_early_close(et):
+            close = uc.session_kst(et)[1]
+            out.append({"kst": close, "kst_date": close.date(), "flag": "🇺🇸",
+                        "text": f"{close:%H:%M} 🇺🇸 미국 증시 조기 폐장 (뉴욕 13:00, {et.month}/{et.day} 장)",
+                        "name": "뉴욕증시 조기 폐장(뉴욕 13:00)", "et_date": et, "priority": 1, "market_holiday": True, "rows": []})
+        d += timedelta(days=1)
+    return out
+
+
 def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100,
             earnings_per_day: int = 6, fomc_days: set[date] | None = None) -> tuple[list[dict], list[str]]:
     """한국 날짜 start~end 사이 일정. 미국 동부 날짜는 하루 앞부터 조회해 경계 일정을 놓치지 않습니다.
@@ -479,6 +526,10 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
                 if backup:
                     econ += parse_econ(backup, econ_query_day(d))
                     errors.append(f"econ calendar {d}: 나스닥 {type(e).__name__} → 보조 캘린더(ForexFactory)로 대체")
+                elif us_holiday(d):          # 12/20: 크리스마스(12/25)를 '일정을 불러오지 못했습니다'로 표시했음
+                    errors.append(f"econ calendar {d}: 나스닥 {type(e).__name__}, 미국 공휴일({us_holiday(d)})이라 지표 없음으로 봄")
+                elif ffcal.covers(ff_rows, d):
+                    errors.append(f"econ calendar {d}: 나스닥 {type(e).__name__}, ForexFactory 에 그날 미국 대상 지표 없음 → 지표 없음으로 봄")
                 else:
                     failed_days += 1
                     errors.append(f"econ calendar {d}: {type(e).__name__}: {e} (보조 캘린더에도 없음)")
@@ -498,6 +549,7 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
     items += econ
     items += kr_option_expiry(start, end, is_trading_day)
     items += us_quad_witching(start, end)
+    items += market_holidays(start, end, is_trading_day)
     return [i for i in items if start <= i["kst_date"] <= end], errors
 
 

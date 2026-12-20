@@ -27,6 +27,14 @@ def _pct(rows: list[dict], key: str, value: str) -> float | None:
 def pick_mood(snap: dict, threshold: float = 0.3) -> str:
     if snap.get("kind") == "weekly":
         pct = _pct(snap.get("last_week", []), "symbol", "^KS11")
+    elif snap.get("kind") in ("us_close", "us_weekly"):      # 미국 채널: S&P500·나스닥 종가(주간은 주간) 등락 평균
+        rows = snap.get("us_indexes" if snap["kind"] == "us_close" else "us_week_indexes", [])
+        vals = [v for v in (_pct(rows, "symbol", "^GSPC"), _pct(rows, "symbol", "^IXIC")) if v is not None]
+        pct = sum(vals) / len(vals) if vals else None
+    elif snap.get("kind") == "us_pre":                       # 미국 프리뷰: 지수 선물 등락 평균
+        rows = snap.get("us_futures", [])
+        vals = [v for v in (_pct(rows, "symbol", "ES=F"), _pct(rows, "symbol", "NQ=F")) if v is not None]
+        pct = sum(vals) / len(vals) if vals else None
     elif snap.get("kind") == "morning":
         rows = snap.get("global_markets", [])
         vals = [v for v in (_pct(rows, "symbol", "^GSPC"), _pct(rows, "symbol", "^IXIC")) if v is not None]

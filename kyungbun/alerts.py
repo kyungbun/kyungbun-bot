@@ -299,3 +299,48 @@ def evaluate(st: dict, indexes: list[dict], fx: dict | None, cfg: dict, time_lab
         out.append(render(ev, hist, ctx, time_label))
         hist.append({**ev, "time": time_label})
     return out
+
+
+# ---------- 미국 정규장 지수 속보 (미국 채널, 2026-12-19) ----------
+# 규칙만으로 문구를 만들고(AI·검수 없음) 사실만: '⚡ 나스닥 🔽-2.04% (00:35 기준, 전일 종가 대비)' + 면책.
+# 국내 속보와 상태·하루 횟수를 따로 셈 (data/us_alerts_state.json, 날짜 = 뉴욕 세션 날짜).
+US_STATE_FILE = DATA_DIR / "us_alerts_state.json"
+US_INDEX = {"^GSPC": "S&P500", "^IXIC": "나스닥", "^VIX": "VIX"}
+
+
+def us_decide(st: dict, rows: list[dict], cfg: dict) -> list[dict]:
+    """rows: [{symbol, price, change_pct}] (그 세션 시세만). S&P500 1.5%·나스닥 2.0%(이후 1%p 씩)를 처음 넘을 때,
+    VIX 는 vix_level 을 처음 넘을 때 1회. 하루 최대 max_per_day."""
+    events: list[dict] = []
+    cap = int(cfg.get("max_per_day", 3))
+    bases = {"^GSPC": float(cfg.get("sp500_move_pct", 1.5)), "^IXIC": float(cfg.get("nasdaq_move_pct", 2.0))}
+    vix_level = float(cfg.get("vix_level", 30))
+    for r in rows:
+        if st["count"] + len(events) >= cap:
+            break
+        sym = r.get("symbol")
+        if sym in bases:
+            line = _crossed(st, sym, r.get("change_pct"), bases[sym], 1.0)
+            if line:
+                events.append({"type": "us_index", "code": sym, "name": US_INDEX[sym], "change_pct": r["change_pct"],
+                               "price": r.get("price"), "level": line})
+        elif sym == "^VIX" and r.get("price") is not None and r["price"] >= vix_level and not st["levels"].get("VIX"):
+            st["levels"]["VIX"] = 1
+            events.append({"type": "us_vix", "code": sym, "name": "VIX", "price": r["price"], "level": vix_level})
+    st["count"] += len(events)
+    return events
+
+
+def us_render(ev: dict, hhmm: str) -> str:
+    """hhmm: 한국 시각."""
+    if ev["type"] == "us_vix":
+        head = f"⚡ VIX {ev['price']:,.2f} ({ev['level']:g} 돌파, {hhmm} 기준)"
+    else:
+        head = f"⚡ {ev['name']} {_pct(ev['change_pct'])} ({hhmm} 기준, 전일 종가 대비)"
+    return f"{head}\n\n{DISCLAIMER}"
+
+
+def us_silent(now_kst, cfg: dict) -> bool:
+    """한국 시간 silent_hours(기본 00~07시)면 무음 발송."""
+    a, b = (cfg.get("silent_hours") or [0, 7])[:2]
+    return int(a) <= now_kst.hour < int(b)
