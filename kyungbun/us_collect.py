@@ -292,6 +292,9 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
             r.setdefault("basis", "실시간")
         snap["us_futures"] = fut
         pre_of = deps.get("premarket") or yahoo.premarket
+        prev_day = uc.previous_us_trading_day(et_day, extra)
+        bars_of = deps.get("bars_of") or yahoo.daily_bars
+        snap["basis"]["premarket"] = f"프리마켓 {hm}, {day_label(prev_day)} 종가 대비"
         rows = []
         for sym, name in watch:
             try:
@@ -301,6 +304,18 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
                 continue
             if not p:
                 continue                       # 프리마켓 값 없음 → 줄 생략 (추측 금지)
+            try:                               # 기준가는 직전 정규장 일봉 종가로 맞춤 (12/21: 목요일 종가를 기준으로 계산했음)
+                bars = bars_of(sym)
+                close = bars[prev_day][0] if prev_day in bars else None
+            except Exception as e:  # noqa: BLE001
+                close = None
+                errors.append(f"야후 일봉 {sym}: {type(e).__name__}: {e} → 프리마켓 기준가 대조 못 함")
+            if close and abs(close - p["prev_close"]) / close > 0.0005:
+                errors.append(f"프리마켓 기준가 보정 {sym}: {p['prev_close']:.2f} → {day_label(prev_day)} 종가 {close:.2f}")
+            if close:
+                p = {**p, "prev_close": close, "change": p["price"] - close, "change_pct": (p["price"] - close) / close * 100}
+            elif p.get("prev_close") is None:
+                continue
             rows.append({"symbol": sym, "name": name, **p, "basis": "프리마켓",
                          "as_of": datetime.fromtimestamp(p["price_ts"], KST).strftime("%H:%M") if p.get("price_ts") else ""})
         snap["us_premarket"] = sorted(rows, key=lambda r: -abs(r.get("change_pct") or 0))

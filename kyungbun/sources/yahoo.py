@@ -362,7 +362,13 @@ def premarket(symbol: str, et_day, get=None) -> dict | None:
         return None
     closes = ((r.get("indicators", {}).get("quote") or [{}])[0].get("close")) or []
     bars = [(t, c) for t, c in zip(r.get("timestamp") or [], closes) if c is not None and start <= t < end]
-    base = to_float(meta.get("chartPreviousClose")) or to_float(meta.get("previousClose"))
+    # 12/21 [실제: 월요일 22:45 us_pre 초안, 테슬라 398.29 🔺+5.92%]: 장 시작 전 1일 차트의 chartPreviousClose 는
+    # '마지막 정규장(금)의 전날(목)' 종가였음 (376.03, 일봉 확인) → 정규장이 그날 전에 끝났으면 regularMarketPrice(금 종가)가 기준
+    rmt = meta.get("regularMarketTime")
+    if rmt and _dt.fromtimestamp(rmt, et).date() < et_day and to_float(meta.get("regularMarketPrice")):
+        base = to_float(meta.get("regularMarketPrice"))
+    else:
+        base = to_float(meta.get("chartPreviousClose")) or to_float(meta.get("previousClose"))
     if not bars or not base:
         return None
     t, price = bars[-1]
