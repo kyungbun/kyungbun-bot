@@ -168,7 +168,7 @@ def test_midday_collect_keeps_only_today_flows(monkeypatch):
     s = collect.build_snapshot("midday", make_settings(), datetime(2026, 12, 7, 12, 30, tzinfo=ZoneInfo("Asia/Seoul")))
     assert list(s["investor_flows_intraday"]) == ["KOSPI"]       # 코스닥은 전일(12/4) 수치라 제외
     text = TemplateWriter().write(s, "up")
-    assert "🕧 12/7(월) 경분이 오전장 브리핑 (12:30 기준)" in text and "오전 수급(억원, 장중 잠정)" in text
+    assert "🕧 12/7(월) 경분이 오전장 브리핑 (12:30 기준)" in text and "💰 코스피 수급 (장중 잠정)" in text   # 12/21 [16]: 시장별 수급 블록
 
 
 def test_four_daily_briefings_schedule():

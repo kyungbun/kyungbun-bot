@@ -8,6 +8,7 @@
   python -m kyungbun replaycheck 2026-12-07    스냅샷 원본 값 vs 재현 값 나란히 (AI·외부 요청 없음)
   python -m kyungbun flashreplay "2026-12-10 04:00"  그 시각 발표 지표의 자동 속보 ①② 를 실제 데이터로 재현 (발송 안 함)
   python -m kyungbun releasecheck "2026-12-18 07:40"  그 시각 브리핑의 '📢 발표 결과'를 실제 데이터로 재현 (AI 없음, 발송 안 함)
+  python -m kyungbun daylog 2026-12-20 --kind weekly  그날 스냅샷·초안 상태·봇 로그 (읽기만)
   python -m kyungbun recheck --days 7             최근 7일 발송본을 지금 검증 규칙으로 재검사, 새로 실패한 것만 (읽기만, AI 없음)
   python -m kyungbun flashlog 2026-12-15          그날 지표 자동 속보 처리 기록 (발송·검수 요청·대상 아님, 게이트 통과 시각; 읽기만)
   python -m kyungbun remarks 2026-12-07 2026-12-13   그 기간 채널 발송본의 '경분이 한마디' 목록 (읽기만, AI·외부 요청 없음)
@@ -190,6 +191,9 @@ def main(argv=None):
     rm.add_argument("start", type=date.fromisoformat)
     rm.add_argument("end", type=date.fromisoformat)
     rm.add_argument("--check", action="store_true", help="한마디 구조 검사(감정 짐작·권유 어미·같은 끝맺음)를 발송본에 적용 (AI 없음)")
+    dl = sub.add_parser("daylog", help="그날 스냅샷·초안 상태·봇 로그로 브리핑이 어디까지 갔는지 (읽기만)")
+    dl.add_argument("day", type=date.fromisoformat, help="예: 2026-12-20")
+    dl.add_argument("--kind", default=None, choices=KINDS)
     cs = sub.add_parser("cost", help="AI 비용 기록: 추정 잔액, 용도별 하루 평균, 판정 모델 바꾸기 전후 비교 (AI 호출 없음)")
     cs.add_argument("--days", type=int, default=7)
     sub.add_parser("usearn", help="미국 빅테크 실적 속보 문구를 최근 실제 발표분으로 재현 (AI 없음, 발송 안 함)")
@@ -232,6 +236,9 @@ def main(argv=None):
     elif args.cmd == "flashreplay":
         from .flash import replay
         print(replay(settings, args.when))
+    elif args.cmd == "daylog":
+        from .daylog import run as daylog_run
+        print(daylog_run(args.day, args.kind))
     elif args.cmd == "recheck":
         from .recheck import run as recheck_run
         print(recheck_run(args.days))

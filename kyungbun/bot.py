@@ -281,6 +281,10 @@ class BriefingBot:
         if snap_notes:
             info.append("• 👀 확인 필요 (발송은 막지 않음):")
             info += [f"   - {n}" for n in snap_notes[:6]]
+        daily = [x for blk in ((self._load_snapshot(d) or {}).get("flow_blocks") or {}).values() for x in blk.get("daily") or []]
+        if daily:                       # 12/21 [16]: 연속 흐름 일별 내역은 채널 본문에서 빼고 검수 메시지에만
+            info.append("• 📒 수급 연속 흐름 일별 내역 (채널 본문엔 안 씀):")
+            info += [f"   - {x}" for x in daily[:8]]
         if errors:
             info.append(f"• 데이터 수집 실패 {len(errors)}건 (해당 정보는 빠짐): " + "; ".join(errors)[:600])
         info.append("• 고치려면 아래 초안에 답장하세요 (! 로 시작하면 AI 수정 · AI 없이: '= 바꿀 → 새', '+ 기준 >> 추가', '- 지울 문구')")
@@ -464,6 +468,7 @@ class BriefingBot:
 
     async def job_briefing(self, context: ContextTypes.DEFAULT_TYPE):
         kind = context.job.data
+        log.info("briefing job start: %s", kind)
         try:
             await self.produce(kind, context.bot, context.job_queue)
         except Exception as e:  # noqa: BLE001
@@ -1091,7 +1096,7 @@ class BriefingBot:
                 "• 시간대 밖: 오늘 그 시간대 스냅샷으로 재현(테스트, 발송 불가)\n"
                 "• 날짜(예: 12/4): 그날 스냅샷 재현 · live: 지금 데이터로 테스트\n"
                 "읽기 전용 점검: /run remarks 2026-12-07 2026-12-13 | preview weekly --no-ai | replaycheck 날짜 [--kind k] | "
-                "flashreplay 2026-12-10 22:30 | cost [--days N] | check")
+                "flashreplay 2026-12-10 22:30 | daylog 날짜 [--kind k] | cost [--days N] | check")
             return
         await update.message.reply_text(f"🐱 {KIND_LABEL[kind]} 만드는 중이다옹… (1~2분)")
         try:

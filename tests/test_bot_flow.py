@@ -350,7 +350,7 @@ def test_replay_old_morning_snapshot_fixes_basis(setup, tmp_path, monkeypatch):
     assert "S&P500" in close_block and "VIX" not in close_block and "10년물" not in close_block
     assert "💱 환율 (12/7 07:45 기준)" in d.text   # 12/14 [D]: 원자재 행 없음 → 제목에서 원자재 뺌
     assert "23:23" not in d.text
-    assert "📊 지난주 코스피 5,241.55 (🔺+6.63%) · 코스닥 711.39 (🔺+0.34%)" in d.text
+    assert "📊 지난주 코스피 5,241.55 🔺+6.63% · 코스닥 711.39 🔺+0.34% (1주 전 대비)" in d.text   # 12/21 [3]
     assert not [c for c in d.checks if "시점 섞임" in c or "스냅샷" in c]
 
 

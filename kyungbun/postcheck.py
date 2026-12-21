@@ -53,6 +53,7 @@ WHITELIST = {
     "flashreplay": ([_when], {}),
     "flashlog": ([_day], {}),
     "releasecheck": ([_when], {}),
+    "daylog": ([_day], {"--kind": lambda v: v in KINDS}),
     "recheck": ([], {"--days": lambda v: v.isdigit() and 0 < int(v) <= 30}),
     "cost": ([], {"--days": lambda v: v.isdigit() and 0 < int(v) <= 60}),
     "check": ([], {}),
