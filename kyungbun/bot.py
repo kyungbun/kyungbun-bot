@@ -224,9 +224,12 @@ class BriefingBot:
         snap0 = self._load_snapshot(d)
         # 근거 없는 종목 수급·순위 주장('외국인 순매수 1위' 등)은 지우고 내역을 남김 (네이버 종목별 투자자 데이터 대조)
         d.text, d.flow_notes = stockflow.fix(d.text, snap0)
-        d.sources = citations.match(d.text, snap0)          # 줄별 기사 출처 (/sources · 📎 출처 보기)
         with usage.metering(meter):    # 새 초안·재작성·수정 때마다 다시 검증
-            d.checks = validate.check(d.text, self._load_snapshot(d), getattr(self.writer, "judge_experts", None),
+            # 12/21 [K6]: 전문가 대조 실패는 초안 전체를 막지 않고 그 사람 줄만 빼고 다시 검증
+            d.text, notes, judge = validate.drop_failed_experts(d.text, snap0, getattr(self.writer, "judge_experts", None))
+            d.expert_notes = notes
+            d.sources = citations.match(d.text, snap0)          # 줄별 기사 출처 (/sources · 📎 출처 보기)
+            d.checks = validate.check(d.text, self._load_snapshot(d), judge,
                                       getattr(self.writer, "judge_attribution", None))
             d.warnings = validate.warnings(d.text, self._load_snapshot(d))
         try:                           # 크레딧 추정 잔액이 $1 아래면 하루 한 번 알림
@@ -263,6 +266,8 @@ class BriefingBot:
             info += [f"   - {c}" for c in d.checks[:12]]
         else:
             info.append("• ✅ 발송 전 검증 통과")
+        if d.expert_notes:
+            info += [f"• ✂️ {n}" for n in d.expert_notes[:6]]
         if d.flow_notes:
             info.append("• ✂️ 근거 없는 수급·순위 주장을 지웠습니다 (네이버 종목별 투자자 데이터 대조):")
             info += [f"   - {n}" for n in d.flow_notes[:6]]

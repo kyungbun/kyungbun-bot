@@ -34,7 +34,7 @@ def test_morning_futures_under_ewy_in_kr_open_block():
             "global_markets": [dict(IXIC, basis="미국 종가"), ewy, dict(NQ, section="kr_open"), dict(ES, section="kr_open"),
                                {"symbol": "GC=F", "name": "금", "price": 4000.0, "change_pct": 0.1, "basis": "실시간"}]}  # [임의]
     text = TemplateWriter().write(snap, "flat")
-    block = ("🇰🇷 국장 출발 신호 (EWY 12/8(화) 미국 종가 · 선물 12/9 07:40)\n• 한국 ETF(EWY) 80.00 🔽-2.65%\n"
+    block = ("🇰🇷 국장 출발 신호 (EWY 12/8(화) 미국 종가 · 선물 12/9 07:40)\n• 한국 ETF(EWY) 80.00달러 🔽-2.65%\n"
              "• 나스닥100 선물 26,533 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% (미국 정규장 마감 06:00 이후)")
     assert block in text
     assert "💱 환율·원자재 (12/9 07:40 기준)\n• 금" in text and text.count("나스닥100 선물") == 1

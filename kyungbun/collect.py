@@ -306,6 +306,23 @@ def kr_open_basis(us_date: str, now: datetime, rows: list[dict] | None = None) -
     return f"EWY {us_date} 미국 종가 · 선물 {t.month}/{t.day} {t:%H:%M}"
 
 
+FUT_TIME_PREFIX = re.compile(r"^휴장 전 마지막 시세 [^,]+, ")
+FUT_TIME_SUFFIX = re.compile(r" · \d{1,2}:\d{2} 시세$")
+
+
+def kr_open_line_vs(rows: list[dict]) -> None:
+    """12/21 regen [K7]③: 국장 출발 신호는 제목(basis.kr_open)에 선물 시세 시각이 이미 있음 → 선물 줄 괄호에서는 시각을 뺌
+    [실제: 12/21 아침 수정 후 제목 '선물 휴장 전 마지막 시세 12/19(토) 06:59'와 줄 괄호에 같은 시각 두 번].
+    원래 문구는 quote_note 에 남김(검수·재현용)."""
+    for r in rows or []:
+        if r.get("section") != "kr_open" or r.get("symbol") not in FUTURES_SYMBOLS or not r.get("vs"):
+            continue
+        vs = FUT_TIME_SUFFIX.sub("", FUT_TIME_PREFIX.sub("", r["vs"]))
+        if vs != r["vs"]:
+            r.setdefault("quote_note", r["vs"])
+            r["vs"] = vs
+
+
 def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors, vs: str | None = None) -> list[dict]:
     """아침 선물: 일간 등락(현물과 같아짐) 대신 미국 정규장 마감(06:00, 서머타임 05:00) 이후 변화.
     계산할 수 없으면 그 선물 줄은 뺌."""
@@ -344,24 +361,36 @@ def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors, vs: s
 BTC = "BTC-USD"
 
 
+def btc_utc0_label(now: datetime) -> str:
+    """야후 1일 시세의 '전일 종가' 시점 = 지금이 속한 UTC 날짜의 0시 → 한국 시각 'M/D 09:00 대비'.
+    12/21 regen [K7]①: '(한국 09:00(UTC 0시) 대비)' 대신 날짜를 붙임 [실제: 12/21 07:45 아침 = UTC 12/20 22:45 → 12/20 09:00]."""
+    from datetime import timezone
+    utc0 = now.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(ZoneInfo("Asia/Seoul"))
+    return f"{utc0.month}/{utc0.day} {utc0:%H:%M} 대비"
+
+
 def apply_btc_24h(rows: list[dict], now: datetime, errors, bars_of=None) -> None:
     """12/21 [4]: 비트코인 등락률 기준을 밝힘. 야후 1일 시세의 '전일 종가'는 UTC 0시(한국 09:00) 값이라
     [실제: 야후 BTC-USD 1d 5분봉 첫 봉 00:00 UTC, chartPreviousClose 12/21] → 24시간 전 5분봉 대비로 다시 계산.
-    못 구하면 값은 그대로 두고 기준만 '한국 09:00(UTC 0시) 대비'."""
+    기준은 실제 기준 봉의 시각으로 '(12/20 07:45 대비)'. 못 구하면 값은 그대로 두고 '(12/20 09:00 대비)'(UTC 0시)."""
     bars_of = bars_of or (lambda sym: yahoo._bars(sym, "5d"))
+    kst = ZoneInfo("Asia/Seoul")
     for r in rows:
         if r.get("symbol") != BTC or r.get("price") is None:
             continue
+        when, base, base_t = now.timestamp() - 86400, None, None
         try:
-            base = yahoo.price_at(bars_of(BTC), now.timestamp() - 86400, max_gap=30 * 60)
+            before = [(t, c) for t, c in bars_of(BTC) if t < when]
+            if before and when - before[-1][0] <= 30 * 60:
+                base_t, base = before[-1][0] + 300, before[-1][1]      # 5분봉 종가 = 봉 시작 + 5분 시점 값
         except Exception as e:  # noqa: BLE001
-            base = None
             errors.append(f"비트코인 24시간 전 시세: {type(e).__name__}: {e}")
         if base:
-            r.update({"prev_close": base, "change": r["price"] - base,
-                      "change_pct": (r["price"] - base) / base * 100, "vs": "24시간 전 대비"})
+            bt = datetime.fromtimestamp(base_t, kst)
+            r.update({"prev_close": base, "change": r["price"] - base, "base_ts": base_t,
+                      "change_pct": (r["price"] - base) / base * 100, "vs": f"{bt.month}/{bt.day} {bt:%H:%M} 대비"})
         else:
-            r["vs"] = "한국 09:00(UTC 0시) 대비"
+            r["vs"] = btc_utc0_label(now)
 
 
 def _rankings(errors, size=15):
@@ -452,6 +481,10 @@ def _calendar_items(settings: Settings, errors, start: date, end: date,
     if status is not None:                     # 12/16 [F]10: 하루만 실패한 날 (본문에 그 날짜 표시)
         status["failed_days"] = [econcal.failed_span(date.fromisoformat(e.split(": ", 1)[1]))
                                  for e in errs if e.startswith(econcal.DAY_FAILED)]
+        status["failed_dates"] = [e.split(": ", 1)[1][:10] for e in errs if e.startswith(econcal.DAY_FAILED)]
+        # 12/21 [U2]: 실적 일정 실패한 미국 동부 날짜 (조용히 빠지면 '일정 없음'처럼 보임)
+        status["earnings_failed_dates"] = [m.group(1) for e in errs
+                                           for m in [re.match(r"earnings calendar (\d{4}-\d{2}-\d{2}):", e)] if m]
     errors += [e for e in errs if not e.startswith(econcal.DAY_FAILED)]
     from . import releases
     from .sources import ffcal
@@ -861,9 +894,12 @@ def hide_unconfirmed_releases(snap: dict) -> None:
 CLOSURE_DAYS = 14
 
 
-def trading_context(today: date, holidays=()) -> dict:
-    """12/21 [12]: 앞으로 2주 국내 증시 평일 휴장(실제 이름·날짜)과 이번 주 남은 거래일.
-    [실제: 12/21 한마디 '연말 휴장'(12/25 는 성탄절), '반영될 거래일은 24일 하루'(이번 주 범위 없이 28일 이후 빠짐)]"""
+def trading_context(today: date, holidays=(), kind: str | None = None) -> dict:
+    """12/21 [12]: 앞으로 2주 국내 증시 평일 휴장(실제 이름·날짜)과 이번 주 거래일.
+    [실제: 12/21 한마디 '연말 휴장'(12/25 는 성탄절), '반영될 거래일은 24일 하루'(이번 주 범위 없이 28일 이후 빠짐)]
+    12/21 regen [K1]: 아침 체크포인트가 '이번 주 국내 거래일은 12/22(화), 12/23(수), 12/24(목) 3일'이라고 씀
+    [실제: 12/21 regen 보고서 아침 수정 후] → 오늘이 개장일이면 아침·10:00 은 오늘 포함(trading_days_this_week),
+    12:30·마감은 오늘을 뺀 '남은 거래일'(trading_days_left_this_week). 글에 쓸 문장은 trading_days_say."""
     closures = []
     for k in range(1, CLOSURE_DAYS + 1):
         d = today + timedelta(days=k)
@@ -874,9 +910,18 @@ def trading_context(today: date, holidays=()) -> dict:
     week_end = today + timedelta(days=4 - today.weekday()) if today.weekday() < 5 else today
     left = [today + timedelta(days=k) for k in range(1, (week_end - today).days + 1)]
     left = [_day_label(d) for d in left if is_trading_day(d, holidays)]
-    return {"kr_market_closures": closures,
-            "trading_days_left_this_week": {"days": left, "text": f"이번 주 남은 거래일 {len(left)}일"
-                                            + (f" ({', '.join(left)})" if left else "")}}
+    open_today = today.weekday() < 5 and is_trading_day(today, holidays)
+    this_week = ([_day_label(today)] if open_today else []) + left
+    head = "이번 주 국내 거래일" if today.weekday() == 0 else "이번 주 오늘 포함 남은 거래일"
+    out = {"kr_market_closures": closures,
+           "trading_days_this_week": {"days": this_week, "includes_today": open_today,
+                                      "text": f"{head} {len(this_week)}일" + (f" ({', '.join(this_week)})" if this_week else "")},
+           "trading_days_left_this_week": {"days": left, "text": f"이번 주 남은 거래일 {len(left)}일"
+                                           + (f" ({', '.join(left)})" if left else "")}}
+    if kind:
+        use = "trading_days_this_week" if kind in ("morning", "early") and open_today else "trading_days_left_this_week"
+        out["trading_days_say"] = {"key": use, "text": out[use]["text"]}
+    return out
 
 
 def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -> dict:
@@ -925,6 +970,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
                 r["section"] = "kr_open"                        # 국장 출발 신호 블록으로 (EWY, 그 아래 선물)
         snap["basis"]["kr_open"] = kr_open_basis(snap["us_session"]["date"], now,
                                                  [r for r in rows if r.get("section") == "kr_open"])
+        kr_open_line_vs(rows)                                   # 제목에 시세 시각 → 선물 줄 괄호엔 한 번 더 쓰지 않음
         if kind == "morning":                                   # 12/17 [G]1: EWY 가격 검사 (전날 발송 가격 × 등락률)
             snap["ewy_price_check"], w = _try(errors, "EWY 가격 검사", lambda: ewy_price_check(rows, today, settings.tz)) or ("EWY 가격 검사: 검사 못 함 (수집 오류)", [])
             snap.setdefault("price_warnings", []).extend(w)
@@ -1055,6 +1101,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
             state.update(now.date(), closing_flows=snap["investor_flows"])     # 다음 날 'N일 연속' 판단용
         snap.update(closingctx.build(now.date(), snap, settings, fetch_range=naver.index_range,
                                      fetch_stock=naver.stock_basic, errors=errors))
+        snap["bigcap"] = closingctx.bigcap_pool(snap)     # 대형주 흐름: 다른 섹션에 나온 종목 빼고 (already_sent 는 아래에서 다시)
         # 내일 체크포인트: 아침과 같은 일정 데이터 (다음 거래일 일정 + 다가오는 주요 일정 D-N)
         nxt = next_trading_day(now.date(), settings.extra_holidays)
         ev = morning_events(settings, errors, now.date(), week_start=False, next_day=nxt, now=now, closing=True)
@@ -1114,7 +1161,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         raise ValueError(f"unknown briefing kind: {kind}")
 
     if kind != "weekly":           # 12/21 [12]: 한마디가 휴장·남은 거래일을 말할 때 쓸 실제 값
-        snap.update(trading_context(now.date(), settings.extra_holidays))
+        snap.update(trading_context(now.date(), settings.extra_holidays, kind))
     if kind != "weekly":           # 12/21 [5]: 월요일·휴장 다음 날 → '간밤'·'전일' 대신 실제 날짜
         prev_td = previous_trading_day(now.date(), settings.extra_holidays)
         if (now.date() - prev_td).days > 1:
@@ -1139,6 +1186,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["already_sent"] = sentlog.load(now.date())
         snap["recent_experts"] = sentlog.recent_experts(now.date())     # 지난 3일 전문가 (같은 요지 반복 금지)
         snap["sent_filter_notes"] = sentlog.filter_snapshot(snap, snap["already_sent"]) + snap.pop("us_news_notes", [])
+        if kind == "closing":
+            from .closingctx import bigcap_pool
+            snap["bigcap"] = bigcap_pool(snap)
     newsclean.clean(snap)          # 같은 언론사·주제 합치기, 데이터와 다른 기사 속 시세 숫자 삭제
     snap["errors"] = errors
     return snap

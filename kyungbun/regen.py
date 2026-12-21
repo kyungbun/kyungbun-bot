@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import json
 import tempfile
 from datetime import date, datetime, timedelta
@@ -166,6 +167,23 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
     return snap
 
 
+def _upgrade_us_1221(snap: dict, now: datetime) -> None:
+    """12/21 [U1][U4] 미국 스냅샷 재현: 일정 자체를 못 받은 '결과 확인 못 함'은 본문에서 빼고 경고로,
+    프리마켓 제목 기준은 '(M/D HH:MM 기준, M/D(요) 종가 대비)'. 예전 스냅샷 행에는 기준 종가 날짜(base_date)가 없음
+    → 날짜를 지어내지 않고 missing_values 에 남김 [실제: 12/21 22:45 초안 값은 목요일 종가 기준으로 계산됨, verification_log]."""
+    from .us_collect import drop_unnamed_unconfirmed, premarket_basis
+    snap["releases"], snap["release_warnings"] = drop_unnamed_unconfirmed(snap.get("releases") or [],
+                                                                          snap.get("release_warnings") or [])
+    if snap.get("kind") == "us_pre" and snap.get("us_premarket"):
+        hm = f"{now.month}/{now.day} {now:%H:%M} 기준"
+        rows = snap["us_premarket"]
+        if all(r.get("base_date") for r in rows):
+            snap.setdefault("basis", {})["premarket"] = premarket_basis(rows, hm)
+        else:
+            snap.setdefault("basis", {})["premarket"] = hm
+            snap.setdefault("missing_values", []).append("프리마켓 기준 종가 날짜 (예전 스냅샷에 기록 없음, 그날 값은 직전 정규장 종가 기준이 아닐 수 있음)")
+
+
 def _upgrade_1221(snap: dict, settings, now: datetime, snap_dir: Path | None) -> None:
     """12/21 검토 반영을 그날 스냅샷 값만으로 다시 적용 (외부 요청 없음).
     다시 만들 수 없는 것(비트코인 24시간 전 시세, 마감 일정의 새벽 발표 옮기기·같은 날 지표)은 값을 지어내지 않고
@@ -174,11 +192,14 @@ def _upgrade_1221(snap: dict, settings, now: datetime, snap_dir: Path | None) ->
 
     from . import closingctx
     from .collect import (FUT_STALE_SEC, FUTURES_SYMBOLS, _day_label, kr_open_basis, previous_trading_day,
-                          session_label, trading_context)
+                          session_label, trading_context, btc_utc0_label, kr_open_line_vs)
     kind, today = snap.get("kind"), now.date()
     if kind == "weekly":
         return
-    for k, v in trading_context(today, settings.extra_holidays).items():
+    if kind in ("us_close", "us_pre"):
+        _upgrade_us_1221(snap, now)
+        return
+    for k, v in trading_context(today, settings.extra_holidays, kind).items():
         snap.setdefault(k, v)
     prev_td = previous_trading_day(today, settings.extra_holidays)
     if (today - prev_td).days > 1 and "after_break" not in snap:
@@ -196,8 +217,8 @@ def _upgrade_1221(snap: dict, settings, now: datetime, snap_dir: Path | None) ->
         rows = snap.get("global_markets") or []
         label = (snap.get("us_session") or {}).get("label") or "간밤"
         for r in rows:
-            if r.get("symbol") == "BTC-USD" and not r.get("vs"):
-                r["vs"] = "한국 09:00(UTC 0시) 대비"        # 그날 값의 실제 기준 (24시간 전 시세는 다시 받지 않음)
+            if r.get("symbol") == "BTC-USD" and (not r.get("vs") or "UTC 0시" in str(r["vs"])):
+                r["vs"] = btc_utc0_label(now)        # 그날 값의 실제 기준 (24시간 전 시세는 다시 받지 않음), '12/20 09:00 대비'
             if r.get("symbol") in FUTURES_SYMBOLS and r.get("vs") and "휴장 전" not in r["vs"]:
                 vs = r["vs"]
                 if label != "간밤":
@@ -210,6 +231,7 @@ def _upgrade_1221(snap: dict, settings, now: datetime, snap_dir: Path | None) ->
         if (snap.get("us_session") or {}).get("date"):
             snap.setdefault("basis", {})["kr_open"] = kr_open_basis(
                 snap["us_session"]["date"], now, [r for r in rows if r.get("section") == "kr_open"])
+        kr_open_line_vs(rows)
     if kind == "early":
         semis = (snap.get("morning_followup") or {}).get("semis")
         if semis and not semis.get("session_label"):
@@ -229,8 +251,76 @@ def _upgrade_1221(snap: dict, settings, now: datetime, snap_dir: Path | None) ->
             for r in snap.get("us_futures") or []:
                 if str(r.get("vs", "")).startswith("전일 "):
                     r["vs"] = r["vs"].replace("전일", snap["after_break"]["prev_day"], 1)
+        snap["bigcap"] = closingctx.bigcap_pool(snap)
+        _restore_closing_events(snap, settings, today, snap_dir)
         if snap.get("checkpoint_title") == "내일 체크포인트" and not snap.get("tomorrow_events"):
             snap["checkpoint_title"] = "이번 주 남은 일정"
+
+
+_EV_CORE = re.compile(r"🇺🇸\s*([^()]+?)\s*(?:\(|$)")
+
+
+def _ev_core(text: str) -> str:
+    m = _EV_CORE.search(text or "")
+    return m.group(1).strip() if m else ""
+
+
+def _restore_closing_events(snap: dict, settings, today: date, snap_dir: Path | None) -> None:
+    """12/21 regen [K7]⑤: 예전 마감 스냅샷(12/21 [11] 반영 전 코드)은 다음 거래일 다음 날 새벽 발표(12/23 00:00 소비자신뢰지수)를
+    다음 거래일 일정으로 옮기지 않았고, 주요 일정(근원 PCE)과 같은 날 미국 지표(GDP)를 넣지 않았음
+    [실제: 12/21 regen 마감 '이번 주 남은 일정'에 아침의 미국 GDP(12/23 22:30) 없음 - 의도 아님, 새 코드 실시간 마감에는 들어감].
+    같은 날 아침 스냅샷의 이번 주 일정(this_week_events, 그날 수집 값)으로만 복구 (외부 요청 없음)."""
+    from .collect import NIGHT_UNTIL_HOUR, next_trading_day
+    sp = find_snapshot(today, "morning", None, snap_dir, settings)
+    if not sp:
+        return
+    try:
+        week = json.loads(sp.read_text(encoding="utf-8")).get("this_week_events") or []
+    except Exception:  # noqa: BLE001
+        return
+    by_day = {d["date"]: d.get("items") or [] for d in week if d.get("date")}
+    if not by_day:
+        return
+    wd = "월화수목금토일"
+    nxt = next_trading_day(today, settings.extra_holidays)
+    after = nxt + timedelta(days=1)
+    notes = snap.setdefault("review_notes", [])
+    tom = list(snap.get("tomorrow_events") or [])
+    for it in by_day.get(after.isoformat(), []):
+        m = re.match(r"(\d{1,2}):(\d{2}) ", it)
+        if m and int(m.group(1)) < NIGHT_UNTIL_HOUR and "🇺🇸" in it and _ev_core(it) and \
+                not any(_ev_core(it) == _ev_core(t) for t in tom + list(snap.get("upcoming_key") or [])):
+            tom.append(f"{after.month}/{after.day}({wd[after.weekday()]}) {it}")
+            notes.append(f"마감 일정 복구(아침 스냅샷 이번 주 일정): 다음 거래일 밤 일정으로 '{tom[-1]}'")
+    if tom != list(snap.get("tomorrow_events") or []):
+        snap["tomorrow_events"] = tom
+        snap.setdefault("tomorrow_label", f"{nxt.month}/{nxt.day}({wd[nxt.weekday()]})")
+        if snap.get("checkpoint_title") == "이번 주 남은 일정":
+            snap["checkpoint_title"] = "내일 체크포인트"
+    up = list(snap.get("upcoming_key") or [])
+    days = {}
+    for u in up:
+        m = re.match(r"(\d{1,2})/(\d{1,2})\(", u)
+        if m:
+            days[(int(m.group(1)), int(m.group(2)))] = True
+    have = {_ev_core(u) for u in up + tom}
+    for iso, items in sorted(by_day.items()):
+        d = date.fromisoformat(iso)
+        if (d.month, d.day) not in days:
+            continue
+        for it in items:
+            core = _ev_core(it)
+            if "🇺🇸" not in it or "실적" in it or "휴장" in it or "폐장" in it or not core or core in have:
+                continue
+            have.add(core)
+            up.append(f"{d.month}/{d.day}({wd[d.weekday()]}) {it} (D-{(d - today).days})")
+            notes.append(f"마감 일정 복구(아침 스냅샷 이번 주 일정): 같은 날 미국 지표 '{up[-1]}'")
+
+    def key(u):
+        m = re.match(r"(\d{1,2})/(\d{1,2})\([^)]*\)\s*(\d{1,2}:\d{2})?", u)
+        return (int(m.group(1)), int(m.group(2)), m.group(3) or "99:99") if m else (99, 99, u)
+    if len(up) != len(snap.get("upcoming_key") or []):
+        snap["upcoming_key"] = sorted(up, key=key)
 
 
 def _upgrade_closing(snap: dict, settings, day: date, snap_dir: Path | None, errors: list[str]) -> None:
@@ -360,10 +450,12 @@ def run(settings, day: date, writer, dm: bool = True, refetch: bool = True, say=
                     snap = upgrade(old, settings, prev if kind != "morning" else None, refetch)
                     mood = pick_mood(snap, settings.mood_threshold_pct)
                     after = writer.write(snap, mood)
+                    # 12/21 [K6]: 전문가 대조 실패 줄만 빼고 다시 검증 (봇 검수 흐름과 같게)
+                    after, expert_notes, judge = validate.drop_failed_experts(after, snap, getattr(writer, "judge_experts", None))
                     before = (d or {}).get("text", "")
-                    res = {"kind": kind, "before": before, "after": after,
+                    res = {"kind": kind, "before": before, "after": after, "expert_notes": expert_notes,
                            "before_checks": validate.check(before, snap, getattr(writer, "judge_experts", None), getattr(writer, "judge_attribution", None)) if before else ["(그날 초안 없음)"],
-                           "after_checks": validate.check(after, snap, getattr(writer, "judge_experts", None), getattr(writer, "judge_attribution", None)),
+                           "after_checks": validate.check(after, snap, judge, getattr(writer, "judge_attribution", None)),
                            "expert_audit": snap.get("expert_audit") or [], "news_audit": snap.get("news_audit") or [],
                            "review_notes": snap.get("review_notes") or []}
                     results.append(res)
@@ -393,6 +485,8 @@ def format_result(r: dict) -> str:
     parts = [f"\n{bar}\n{KIND_LABEL[r['kind']]}\n{bar}",
              f"[수정 전]\n{r['before'] or '(없음)'}", _checks("수정 전", r["before_checks"]),
              f"[수정 후]\n{r['after']}", _checks("수정 후", r["after_checks"])]
+    if r.get("expert_notes"):
+        parts.append("\n".join(f"✂️ {n}" for n in r["expert_notes"]))
     if r.get("review_notes"):
         parts.append("확인 필요(발송은 막지 않음):\n" + "\n".join(f" - {n}" for n in r["review_notes"]))
     if r.get("expert_audit"):

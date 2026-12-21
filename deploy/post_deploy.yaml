@@ -113,3 +113,21 @@ items:
   - id: 2026-12-21-preview-closing
     cmd: preview closing --no-ai
     why: "12/21 검토 [11][16]: 서버 마감 수급 기록으로 연속 흐름 괄호(작업 환경엔 기록 없어 확인 못 함)와 체크포인트 일정(12/23 00:00 소비자신뢰지수·같은 날 GDP) 확인 (AI 없이, 발송 안 함)"
+  - id: 2026-12-22-k-preview-morning
+    cmd: preview morning --no-ai
+    why: "[K1~K7] 아침: 이번 주 거래일 수(DATA trading_days_say, 오늘 포함)·비트코인 '(M/D HH:MM 대비)'·EWY '달러'·선물 시세 시각 제목 한 번만 (AI 없이, 발송 안 함. 미국 장중 시각에 돌면 '미국 장중' 검사 1건은 시각 탓)"
+  - id: 2026-12-22-k-preview-midday
+    cmd: preview midday --no-ai
+    why: "[K1~K7] 12:30: 남은 거래일(오늘 제외)·🔄 아침 값 대조(오탐 없음)·수급 인과 검사·재료 줄 (AI 없이, 발송 안 함)"
+  - id: 2026-12-22-k-preview-closing
+    cmd: preview closing --no-ai
+    why: "[K1~K7] 마감: 남은 거래일·대형주 흐름 후보(DATA bigcap, 다른 섹션 종목 제외)·체크포인트 같은 날 미국 지표(GDP) (AI 없이, 발송 안 함)"
+  - id: 2026-12-22-u-preview-us-pre
+    cmd: preview us_pre --no-ai
+    why: "[U1~U4] 수집 실패 '확인 못 함' 본문 미노출(경고로만)·일정 실패면 '📅 일정 / 일정을 불러오지 못했습니다'·프리마켓 '(M/D HH:MM 기준, M/D(요) 종가 대비)' (AI 없이, 발송 안 함)"
+  - id: 2026-12-22-replaycheck-1221
+    cmd: replaycheck 2026-12-21
+    why: "12/21 스냅샷 원본 vs 재현 값 (새 코드: 비트코인 '12/20 09:00 대비', 선물 줄 시각 빼기, 마감 GDP 복구) - AI·외부 요청 없음"
+  - id: 2026-12-22-replaycheck-1221-us-pre
+    cmd: replaycheck 2026-12-21 --kind us_pre
+    why: "[U1~U4] 12/21 22:45 us_pre 스냅샷 원본 vs 재현 값 (AI·외부 요청 없음)"

@@ -49,6 +49,10 @@ def cmd_preview(settings, kind: str, offline: bool, no_ai: bool):
     rem = remarks.extract(text)
     if rem:                                               # 12/14 [C]: 미리보기에서도 한마디 출처·검사 결과를 보이게
         print(f"\n[한마디] {'템플릿 문장 (--no-ai, AI 없음)' if no_ai else 'AI 작성'}: {rem}")
+    text2, expert_notes, _ = validate.drop_failed_experts(text, snap)     # 12/21 [K6]: 대조 실패 전문가 줄만 빼기
+    if expert_notes:
+        print("\n".join(f"[✂️] {n}" for n in expert_notes))
+        text = text2
     fails = validate.check(text, snap)                    # AI 판정(judge) 없이 규칙 검사만 (비용 없음)
     print("[검증] " + ("통과" if not fails else f"실패 {len(fails)}건"))
     for f in fails:

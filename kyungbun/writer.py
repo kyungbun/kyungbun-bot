@@ -45,7 +45,7 @@ RULES = {
    (차) 이 원칙들의 문구(기간·기준 시점·인과 등)를 한마디 문장이나 괄호에 덧붙이지 않는다. 원칙에 맞지 않는 문장은 고쳐 붙이지 말고 다른 사실로 새로 쓴다.
    (카) 최근 한마디(DATA recent_remarks)에서 쓴 비교 틀(배수 비교, 차이 금액, 연속 거래일 등)을 이어서 쓰지 않는다.
    (자) 기간이 다른 숫자(서로 다른 거래일 수의 연속·누적)를 '같은 기간'으로 묶어 쓰지 않는다. 기간이 다르면 각 숫자에 그 기간을 따로 붙인다.
-   (타) 휴장·연휴를 말할 때는 DATA kr_market_closures 의 이름과 날짜 그대로 쓴다('12/25(금) 성탄절 휴장'). 다른 이름('연말 휴장'을 12/25에)으로 바꾸지 않는다. 남은 거래일을 말할 때는 '이번 주 안에'처럼 범위를 밝히고 DATA trading_days_left_this_week 값만 쓴다(범위 없이 '반영될 거래일은 24일 하루'처럼 쓰면 그 뒤 거래일이 빠진다).
+   (타) 휴장·연휴를 말할 때는 DATA kr_market_closures 의 이름과 날짜 그대로 쓴다('12/25(금) 성탄절 휴장'). 다른 이름('연말 휴장'을 12/25에)으로 바꾸지 않는다. 남은 거래일을 말할 때는 '이번 주 안에'처럼 범위를 밝히고 DATA trading_days_left_this_week 값만 쓴다(범위 없이 '반영될 거래일은 24일 하루'처럼 쓰면 그 뒤 거래일이 빠진다). 이번 주 거래일 수·날짜는 글 어디서든 DATA trading_days_say 의 문장(아침·10:00 은 오늘 포함, 12:30·마감은 오늘을 뺀 남은 거래일) 그대로 쓴다. 휴장일 사이에 개장일이 있으면(12/25 성탄절과 12/31 연말 휴장 사이 12/28~30 개장) '연달아', '연이어', '줄줄이'라고 쓰지 않는다. 한마디에 쓰는 휴장일은 본문이나 DATA kr_market_closures 에 있는 것만 쓴다.
    (파) 두 수치의 단순 차이 계산('기관과 외국인 차이 61억')은 쓰지 않는다. 연속 매매 흐름(DATA flow_blocks 괄호)이나 지수 대비 특이점을 먼저 고른다.
    (하) '시총 상위', '시가총액 상위'는 DATA rankings 의 시가총액 상위 목록에 있는 종목을 말할 때만 쓴다.
    (거) '시가총액 1위답게', '대장주답게' 같은 평가형 표현은 쓰지 않는다.""",
@@ -69,10 +69,12 @@ RULES = {
     23: """금액이 1조(10,000억) 이상이면 '1조 2,983억' 형식으로 쓴다('12,983억' 금지). 헤드라인(첫 인사)·수급 블록·체크포인트·한마디 모두 같다.""",
     24: """원/달러 값에는 모든 섹션에서 '원' 단위를 붙인다: '1,332.58원'. 🔄 아침 이후 달라진 점 줄도 '원/달러 아침 1,312.29원 → 지금 1,309.50원'.""",
     25: """DATA after_break 가 있으면(월요일·휴장 다음 날) '간밤', '전일', '전날', '어젯밤', '전일 미국 정규장'이라는 말을 쓰지 않고 실제 날짜를 쓴다: after_break.prev_day 처럼 '지난 금요일(12/18)'. DATA 의 vs·label 에 이미 날짜가 들어 있으면 그대로 쓴다.""",
+    26: """수급 주체·금액(외국인·기관·개인·기타법인 순매수/순매도, '+9,934억')과 지수·업종·종목의 움직임을 원인과 결과로 묶지 않는다: 한 문장에 수급 주체·금액과 '이끌', '받쳐', '받치', '끌어올', '끌어내', '견인', '주도', '힘입', '덕분', '때문', '여파' 같은 표현을 함께 쓰지 않는다 (첫 인사·본문·체크포인트·한마디 모두). 예: '오전 상승은 기관 순매수 +9,934억이 이끌고 있습니다' 금지 → '코스피는 오전 🔺+1.20%, 기관은 +9,934억 순매수입니다'처럼 사실을 나란히.""",
+    27: """'2~5%대', '4%대', '3% 넘게' 같은 어림 표현은 DATA 등락률과 맞을 때만 쓴다: 'N~M%대'는 해당 종목 중 가장 작은 값이 N%대, 가장 큰 값이 M%대일 때만(+2.77~+5.92%면 '2~5%대', '2~6%대'는 틀림), 'N%대'는 값이 N 이상 N+1 미만일 때만, 'N% 넘게'는 값이 N 이상일 때만. 기사 속 등락 숫자('장중 4%대 강세')는 옮기지 않는다.""",
 }
 
 
-COMMON_RULES = (1, 3, 4, 5, 6, 7, 9, 11, 12, 19, 20)       # 국내·미국 공통 (숫자·권유 금지·말투·표기·분량·한마디·면책·귀속·빈 섹션)
+COMMON_RULES = (1, 3, 4, 5, 6, 7, 9, 11, 12, 19, 20, 27)       # 국내·미국 공통 (숫자·권유 금지·말투·표기·분량·한마디·면책·귀속·빈 섹션)
 
 
 def rule(n: int, max_chars: str = "2,500") -> str:
@@ -106,7 +108,10 @@ US_RULES = [
     "프리마켓 등락은 기사에서 옮기거나 추측하지 않는다.",
     "이 채널은 미국 주식 채널이다: 코스피·코스닥 지수, 국내 수급(외국인·기관·개인 순매수), EWY, 사이드카는 쓰지 않는다.",
     "DATA tonight_events 는 한국 시간으로 정리된 미국 일정 목록이다: 하나도 빼거나 더하지 않고 그대로 쓴다. "
-    "일정 섹션 첫 줄은 DATA us_open.text 그대로('23:30 개장' 또는 '미국 휴장(사유)').",
+    "일정 섹션 첫 줄은 DATA us_open.text 그대로('23:30 개장' 또는 '미국 휴장(사유)'). 단 us_pre 는 제목에 개장 시각이 있으므로 "
+    "DATA tonight_events 가 있을 때만 일정 섹션을 쓰고, 비었으면 섹션을 생략한다. DATA calendar_failed 가 true 면 일정 섹션 자리에 "
+    "'📅 일정' 제목과 '• 일정을 불러오지 못했습니다' 한 줄을 쓴다(개장 줄 한 줄만 남기지 않는다). "
+    "DATA errors·release_warnings 의 수집 실패(나스닥 응답 없음 등)는 본문에 쓰지 않는다.",
 ]
 US_MAX_CHARS = {"us_close": "2,200", "us_pre": "1,500", "us_weekly": "2,500"}
 
@@ -138,10 +143,10 @@ FORMATS = {
 • 원/달러, WTI 유가, 금, 비트코인 (WTI 유가는 DATA 에 있으면 반드시 한 줄. 미국 지수 선물은 여기 쓰지 않고 국장 출발 신호 블록에)
 ※ 원자재(유가·금) 값이 DATA 에 하나도 없으면 제목을 '💱 환율 (DATA basis.live)'로 쓴다. 제목에 '원자재'가 있으면 원자재 줄이 꼭 있어야 한다 (12/14 요청, 검증 실패)
 ※ 금리(미국 10년물 등) 수준은 소수 둘째 자리 그대로(DATA price): '4.88%' (세 자리 '4.883%' 금지)
-※ 값에 vs 가 있으면 줄 끝 괄호에 그대로 쓴다: 원/달러 '(전일 서울 종가 대비)', 비트코인 '(24시간 전 대비)'. 비트코인 등락률은 기준 괄호 없이 쓰지 않는다 (12/21 요청).
+※ 값에 vs 가 있으면 줄 끝 괄호에 그대로 쓴다: 원/달러 '(전일 서울 종가 대비)', 비트코인 '(12/20 07:45 대비)'처럼 DATA vs 그대로(날짜·시각 포함, 바꾸거나 줄이지 않는다). 비트코인 등락률은 기준 괄호 없이 쓰지 않는다 (12/21 요청).
 
-🇰🇷 국장 출발 신호 (DATA basis.kr_open) (DATA global_markets 중 section 이 kr_open 인 것. 첫 줄 한국 ETF(EWY) 가격과 등락률(가격을 빼지 않는다. DATA 에 EWY price 가 없으면 '가격 확인 못 함'과 시세 시각 as_of 를 쓴다. EWY 에 vs(분배금·분할 반영)가 있으면 등락률 뒤 괄호에 그대로), 바로 아래 줄 미국 지수 선물. 미국 블록·환율 블록에는 다시 쓰지 않는다)
-※ 미국 지수 선물은 한 줄에 가격(지수 수준)과 등락률을 함께, 나스닥100 선물 먼저: '• 나스닥100 선물 26,533 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% (미국 정규장 마감 06:00 이후)'. 나스닥 선물은 나스닥100 기준이라 미국장 블록의 나스닥(종합) 지수와 숫자가 다르다: 반드시 DATA 이름 그대로 '나스닥100 선물'로 쓰고 '나스닥 선물'로 줄이지 않는다. 선물 등락률을 미국 현물 지수의 하루 등락처럼 설명하지 않는다. DATA 에 없는 선물은 쓰지 않는다. 선물 vs 에 '휴장 전 마지막 시세'가 있으면(월요일·휴장 다음 날 07:45, 선물 재개 08:00 전) 그 괄호를 그대로 쓰고, 지금 움직이는 값처럼 쓰지 않는다. 제목 괄호는 DATA basis.kr_open 그대로(실행 시각이 아니라 실제 시세 시각).
+🇰🇷 국장 출발 신호 (DATA basis.kr_open) (DATA global_markets 중 section 이 kr_open 인 것. 첫 줄 한국 ETF(EWY) 가격(달러 단위를 붙여 '• EWY 125.38달러 🔺+1.20%')과 등락률(가격을 빼지 않는다. DATA 에 EWY price 가 없으면 '가격 확인 못 함'과 시세 시각 as_of 를 쓴다. EWY 에 vs(분배금·분할 반영)가 있으면 등락률 뒤 괄호에 그대로), 바로 아래 줄 미국 지수 선물. 미국 블록·환율 블록에는 다시 쓰지 않는다)
+※ 미국 지수 선물은 한 줄에 가격(지수 수준)과 등락률을 함께, 나스닥100 선물 먼저: '• 나스닥100 선물 26,533 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% (미국 정규장 마감 06:00 이후)'. 나스닥 선물은 나스닥100 기준이라 미국장 블록의 나스닥(종합) 지수와 숫자가 다르다: 반드시 DATA 이름 그대로 '나스닥100 선물'로 쓰고 '나스닥 선물'로 줄이지 않는다. 선물 등락률을 미국 현물 지수의 하루 등락처럼 설명하지 않는다. DATA 에 없는 선물은 쓰지 않는다. 제목 괄호는 DATA basis.kr_open 그대로(실행 시각이 아니라 실제 시세 시각, 월요일·휴장 다음 날 07:45 은 '선물 휴장 전 마지막 시세 …'). 선물 시세 시각은 제목에만 쓰고 선물 줄 괄호에는 DATA vs 만 쓴다(같은 시각을 두 번 쓰지 않는다). 휴장 전 마지막 시세면 지금 움직이는 값처럼 쓰지 않는다.
 
 📊 지난주 코스피·코스닥 (week_start 가 true 이고 DATA last_week_kr 가 있을 때만, 딱 한 줄, 끝에 기준 '(1주 전 대비)' 필수): '📊 지난주 코스피 5,241.55 🔺+6.63% · 코스닥 711.39 🔺+0.34% (1주 전 대비)' (등락률은 괄호로 감싸지 않는다)
 ※ 월요일 아침에는 지난주 성적표(다른 지수·환율·비트코인 주간 등락)를 쓰지 않는다. 일요일 주간 브리핑에서 다룬다.
@@ -171,7 +176,7 @@ FORMATS = {
 • 원/달러 (DATA fx 의 vs 를 줄 끝 괄호로: '(전일 서울 종가 대비)')
 (장중 수급은 지수 블록에 쓰지 않고 아래 💰 수급 블록에, 규칙 22)
 ※ 수급 해석은 DATA flow_lead 의 순매수 1위 주체(기타법인은 3주체 합의 반대로 추정)를 중심에 둔다: 1위가 기타법인이면 '기관 매수가 지수를 받쳤다'처럼 다른 주체를 주인공으로 쓰지 않는다.
-• 반도체 대형주 (DATA morning_followup.semis.stocks 가 비어 있지 않으면 반드시, 한 줄): semis.stocks 종목만 (semis.failed 는 시세가 없으니 쓰지 않는다), 그 종목의 현재 등락률(DATA watch_stocks)과 미국 필라델피아 반도체 등락률(semis.sox_change_pct). 괄호 앞 시점은 DATA semis.session_label 그대로('간밤' 또는 월요일·휴장 다음 날 '지난 금요일(12/18)'). 예 형식: '• 삼성전자 🔽-1.10% · SK하이닉스 🔽-2.30% (간밤 필라델피아 반도체 🔽-2.65%)'
+• 반도체 대형주 (DATA morning_followup.semis.stocks 가 비어 있지 않으면 반드시, 한 줄): semis.stocks 종목만 (semis.failed 는 시세가 없으니 쓰지 않는다), 그 종목의 현재 등락률(DATA watch_stocks)과 미국 필라델피아 반도체 등락률(semis.sox_change_pct). 괄호 앞 시점은 DATA semis.session_label 그대로('간밤' 또는 월요일·휴장 다음 날 '지난 금요일(12/18)'). 끝의 '(… 필라델피아 반도체 ±x.xx%)' 비교 괄호는 빼지 않는다. 예 형식: '• 삼성전자 🔽-1.10% · SK하이닉스 🔽-2.30% (간밤 필라델피아 반도체 🔽-2.65%)'
 • 아침 체크포인트 결과 (DATA morning_followup.checkpoints 가 있을 때만, 한 줄): 아침에 짚은 업종·종목이 지금 어떻게 움직이는지. 숫자는 DATA watch_stocks·rankings·kr_indexes 값만 쓰고, 결과를 보여줄 근거가 없는 체크포인트는 쓰지 않는다
 
 🔥 특징주 (상승·하락 합쳐 2~3개, 뉴스·공시로 이유가 확인되는 종목만)
@@ -190,12 +195,13 @@ FORMATS = {
 (오전 수급은 지수 블록에 쓰지 않고 아래 💰 수급 블록에, 규칙 22)
 ※ 수급 해석은 DATA flow_lead 의 순매수 1위 주체(기타법인은 3주체 합의 반대로 추정)를 중심에 둔다: 1위가 기타법인이면 '기관 매수가 지수를 받쳤다'처럼 다른 주체를 주인공으로 쓰지 않는다.
 
-🔄 아침 이후 달라진 점 (DATA since_morning 이 있을 때만, 2줄 이내)
+🔄 아침 이후 달라진 점 (DATA since_morning 이 있을 때만, 2줄 이내. '아침' 값은 DATA since_morning 의 아침 값 그대로)
 • 아침 브리핑 시점 대비 바뀐 숫자(DATA since_morning 의 환율 등)와, 아침에 예상한 흐름이 실제로 어떻게 됐는지
   · 아침 신호 비교는 DATA since_morning.signal(아침 브리핑의 국장 출발 신호 EWY·선물 vs 지금 코스피)만 기준으로, signal.text 의 방향 표현('신호대로'/'신호와 달리')을 그대로 따른다. agree 가 false 면 '가리킨 대로·예상대로' 금지. 전문가 코멘트 속 지표(야간선물 등)를 아침 신호로 쓰지 않는다
 
 📰 오전장을 움직인 재료 (2개 이내, 아침 이후 나온 뉴스·공시 근거만, 언론사 표기)
 ※ 아래 강세·약세 종목 섹션에 쓰는 종목·기사는 재료에 다시 쓰지 않는다 (같은 기사는 한 섹션에만). 재료 줄에서 종목을 말하면 DATA(rankings·watch_stocks)의 등락률을 붙이고('HMM 🔽-3.20%'), DATA 에 등락률이 없으면 종목명을 쓰지 않는다 (12/14 요청, 검증 실패).
+※ 재료 줄에는 사건(무엇이 있었나)이 있어야 한다: 'SK 🔺+2.45%, LG이노텍 장중 4%대 강세'처럼 종목 등락만 있는 줄은 이유가 아니라 결과라 쓰지 않는다(규칙 2와 같음). 기사 속 등락 숫자('4%대')는 옮기지 않는다.
 ※ 재료는 지수를 움직인 원인이 되는 사건(정책·지표 발표·기업 뉴스·공시 등)만 쓴다. '코스피, 2%대 하락 딛고 상승 전환'처럼 지수 움직임 자체를 말하는 기사는 재료가 아니라 결과이므로 쓰지 않는다. '삼성전자와 SK하이닉스가 동반 약세를 보이며 코스피를 끌어내렸다'처럼 종목이 지수를 움직였다는 서술도 결과라 쓰지 않는다.
 
 🔥 오전 강세 종목 (3개 이내)
@@ -235,7 +241,7 @@ FORMATS = {
 • 종목명 등락률 - 이유 (언론사)
 
 🏢 대형주 흐름
-• 시가총액 상위 종목 움직임 1~2줄. 테마의 결말에 쓴 종목(DATA theme_outcome.names)은 여기서 빼고, 남은 종목이 없으면 이 섹션을 생략한다 (테마의 결말이 우선)
+• 시가총액 상위 종목 움직임 1~2줄. DATA bigcap.candidates 에서만 고른다(등락률도 그 값). 같은 글의 다른 섹션(🌅 아침 신호 대비의 반도체 대형주, 🧩 테마의 결말, 특징주 등)에 이미 나온 종목(DATA bigcap.exclude)은 다시 쓰지 않고, 후보가 없으면 이 섹션을 생략한다
 
 📌 주요 공시 (DATA disclosures 가 비었으면 이 섹션 생략)
 
@@ -316,7 +322,7 @@ FORMATS = {
 
 📅 오늘 밤 일정 (한국 시간)
 • 첫 줄은 DATA us_open.text 그대로 ('23:30 개장' 또는 '미국 휴장(사유)')
-• 다음 줄부터 DATA tonight_events 를 하나도 빼지 않고 그대로 (지표·연준·실적). DATA calendar_failed 가 true 면 '• 일정을 불러오지 못했습니다'
+• 다음 줄부터 DATA tonight_events 를 하나도 빼지 않고 그대로 (지표·연준·실적). DATA calendar_failed 가 true 면 개장 줄 다음에 '• 일정을 불러오지 못했습니다'
 
 🐱 경분이 한마디: (1~2문장, 규칙 9)""",
     "us_pre": """[미국장 개장 전 프리뷰 형식, 전체 1,500자 이내]
@@ -326,13 +332,14 @@ FORMATS = {
 📈 지수 선물 (DATA basis.live)
 • '나스닥100 선물 26,533 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% (전일 미국 정규장 마감 대비)'처럼 가격과 등락률, vs 를 괄호로. 이름은 DATA 그대로('나스닥100 선물', '나스닥 선물'로 줄이지 않음)
 
-📢 오늘 발표 (DATA releases 가 있을 때만, 규칙 15 그대로. 08:30 지표 결과가 있으면 그대로)
+📢 오늘 발표 (DATA releases 가 있을 때만, 규칙 15 그대로. 08:30 지표 결과가 있으면 그대로. 수집 실패 사실은 쓰지 않는다)
 
 🌅 프리마켓 (DATA basis.premarket)
 • DATA us_premarket_top 3개: '엔비디아 183.10달러 🔺+0.40%' (DATA news 에 이유가 있으면 ' - 이유 (언론사)'). DATA us_premarket 이 비었으면 이 섹션 생략
 
-📅 오늘 밤 일정 (한국 시간, 발표 전인 것만)
-• 첫 줄은 DATA us_open.text 그대로, 다음 줄부터 DATA tonight_events 그대로. DATA calendar_failed 가 true 면 '• 일정을 불러오지 못했습니다'
+📅 오늘 밤 일정 (한국 시간, 발표 전인 것만) (DATA tonight_events 가 있을 때만. 개장 시각은 제목에 있으므로 일정이 없으면 섹션 생략)
+• 첫 줄은 DATA us_open.text 그대로, 다음 줄부터 DATA tonight_events 그대로
+※ DATA calendar_failed 가 true 면 이 섹션 대신 '📅 일정' 제목과 '• 일정을 불러오지 못했습니다' 한 줄 (개장 줄 한 줄만 남기면 일정이 없는 것처럼 보임)
 
 🐱 경분이 한마디: (한 문장, 규칙 9)""",
     "us_weekly": """[미국 주간 브리핑 형식, 전체 2,500자 이내. 숫자는 모두 주간 등락(DATA basis.us_week), 하루 등락과 섞지 않는다]
@@ -510,11 +517,60 @@ def drop_bad_features(text: str) -> str:
     return drop_empty_sections("\n".join(out))
 
 
+CAL_FAILED = "일정을 불러오지 못했습니다"
+DRIVER_HEAD = re.compile(r"재료|움직인")
+ROUGH_PCT = re.compile(r"\d+(?:\.\d+)?\s?(?:~\s?\d+(?:\.\d+)?\s?)?%\s?(?:대|넘게|이상|가까이|안팎|수준)")
+MOVE_ONLY = re.compile(r"^(?:장중|오전|오후|동반|나란히|일제히|각각|모두|\s)*(?:상승세|하락세|강세|약세|상승|하락|급등|급락|반등|오름세|내림세|"
+                       r"상한가|하한가|신고가|신저가)?(?:\s*(?:지속|이어|흐름|중|기록|마감|출발|전환|보임|보이며|보였다|보였습니다|입니다))*\.?$")
+_PCT_TOKEN = re.compile(r"[🔺🔽]?\s?[+-]?\d+(?:\.\d+)?\s?%(?:\s?(?:대|넘게|이상|가까이|안팎|수준))?")
+
+
+def driver_line_problem(line: str, names: list[str] | None = None) -> str:
+    """'📰 오전장을 움직인 재료' 줄 문제: '' (정상) / '사건 없음' (종목 등락만) / '기사 등락 숫자'.
+    12/21 regen [K4] [실제: 12:30 수정 후 'SK 🔺+2.45%, LG이노텍 장중 4%대 강세 (재경일보)']."""
+    body = re.sub(r"\s*\([^()]*\)\s*$", "", line.strip().lstrip("•-· ")).strip()
+    if ROUGH_PCT.search(body):
+        return "기사 등락 숫자"
+    parts = re.split(r"\s[-–—]\s", body, maxsplit=1)
+    reason = parts[1] if len(parts) > 1 else ""
+    if reason and not MOVE_ONLY.match(_PCT_TOKEN.sub("", reason).strip()):
+        return ""
+    segs = [x.strip() for x in re.split(r"[,·]|\s와\s|\s과\s|\s및\s", parts[0]) if x.strip()]
+    if not segs or not _PCT_TOKEN.search(parts[0]):
+        return ""
+    for seg in segs:
+        rest = _PCT_TOKEN.sub("", seg).strip()
+        words = rest.split()
+        # 종목 이름(첫 낱말 또는 알려진 이름)과 등락 표현만 남으면 사건이 없는 줄
+        for n in sorted(names or [], key=len, reverse=True):
+            if rest.startswith(n):
+                rest = rest[len(n):].strip()
+                break
+        else:
+            rest = " ".join(words[1:]) if words else ""
+        if not MOVE_ONLY.match(rest):
+            return ""
+    return "사건 없음"
+
+
+def drop_bad_drivers(text: str) -> str:
+    """재료 섹션에서 사건 없이 종목 등락만 있는 줄·기사 등락 숫자 줄을 지움 (규칙 2 '이유 아님'을 재료에도)."""
+    out, inside = [], False
+    for line in text.split("\n"):
+        st = line.strip()
+        if st and not st.startswith(("•", "-", "·")):
+            inside = bool(DRIVER_HEAD.search(st))
+        elif inside and st.startswith(("•", "-", "·")) and driver_line_problem(st):
+            continue
+        out.append(line)
+    return drop_empty_sections("\n".join(out))
+
+
 EMPTY_LINE = re.compile(r"^\s*[•·-]?\s*\(?\s*(?:등록된|예정된|예정|주요|발표)?\s*(?:일정|이벤트|발표|지표)[^\n]{0,10}?(?:이\s|은\s|는\s)?없(?:음|습니다|어요)\.?\s*\)?\s*$")
 
 
 def finalize(text: str) -> str:
-    text = re.sub(r"\n{3,}", "\n\n", drop_bad_features(clean(text)).strip())
+    text = re.sub(r"\n{3,}", "\n\n", drop_bad_drivers(drop_bad_features(clean(text))).strip())
     if DISCLAIMER not in text:
         text += "\n\n" + DISCLAIMER
     if len(text) > MAX_CHARS:
@@ -737,7 +793,8 @@ def _fmt_row(r: dict) -> str:
         bp = r["change_bp"]
         mark = "🔺" if bp > 0 else "🔽" if bp < 0 else ""
         return f"{_fmt_num(r.get('price'))}% ({mark}{bp:+.1f}bp)"
-    unit = "원" if r.get("symbol") == "KRW=X" else ""        # 12/21 [6]: 원/달러 값엔 모든 섹션에서 '원'
+    # 12/21 [6]: 원/달러 값엔 모든 섹션에서 '원'. 12/21 regen [K7]②: EWY 는 '125.38달러' [실제: 12/21 아침 수정 전 발송본]
+    unit = "원" if r.get("symbol") == "KRW=X" else "달러" if r.get("symbol") == "EWY" else ""
     return f"{_fmt_num(r.get('price'))}{unit} {_fmt_pct(r.get('change_pct'))}" + (f" ({r['vs']})" if r.get("vs") else "")
 
 
@@ -1000,13 +1057,18 @@ class TemplateWriter:
             if top:
                 lines.append("\n🌅 프리마켓" + (f" ({basis['premarket']})" if basis.get("premarket") else ""))
                 lines += [f"• {r['name']} {_fmt_usd(r)}" for r in top]
-        items = ([op["text"]] if op.get("text") else []) + list(snap.get("tonight_events") or [])
+        events = list(snap.get("tonight_events") or [])
+        # 12/21 [U2]: us_pre 는 제목에 개장 시각 → 일정이 있을 때만 섹션(첫 줄 개장). 수집 실패면 '📅 일정 / 일정을 불러오지 못했습니다'
+        show_open = kind == "us_close" or bool(events)
+        items = ([op["text"]] if op.get("text") and show_open else []) + events
         # 시각순: 'HH:MM …' 은 시각대로, 날짜가 붙은 다음 날 일정·'미국 휴장'은 뒤 (원래 순서 유지)
         items.sort(key=lambda t: (0, t[:5]) if re.match(r"\d\d:\d\d", t) else (1, ""))
         cal = [f"• {e}" for e in items]
         if snap.get("calendar_failed"):
-            cal.append("• 일정을 불러오지 못했습니다")
-        if cal:
+            cal.append(f"• {CAL_FAILED}")
+        if cal and kind == "us_pre" and not events:
+            lines += ["\n📅 일정"] + cal
+        elif cal:
             lines += ["\n📅 오늘 밤 일정" + (" (한국 시간)" if kind == "us_close" else " (한국 시간, 발표 전인 것만)")] + cal
         path = remarks.file_for(kind)
         remark = remarks.pick(mood, path=path, market="us")

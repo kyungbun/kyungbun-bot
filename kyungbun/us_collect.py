@@ -178,7 +178,9 @@ def tonight_items(items: list[dict], now: datetime) -> list[str]:
             text = str(i["text"])
             hm = k.strftime("%H:%M")
             if k.date() != now.date():
-                text = f"{k.month}/{k.day}({WEEKDAYS[k.weekday()]}) " + (text[6:] if text.startswith(hm + " ") else text)
+                # 다음 날 일정: 날짜를 붙이고 시각은 남김 (예전엔 '12/23(수) 🇺🇸 …'처럼 시각이 빠졌음
+                # [실제: 작업 환경 preview us_pre 12/22 00:27, 12/23 00:00 소비자신뢰지수])
+                text = f"{k.month}/{k.day}({WEEKDAYS[k.weekday()]}) " + (text if text.startswith(hm + " ") else f"{hm} {text}")
             picked.append((k, text))
         elif i.get("earnings"):
             rel = (i["earnings"] or {}).get("release_kst")
@@ -191,28 +193,81 @@ def tonight_items(items: list[dict], now: datetime) -> list[str]:
     return out
 
 
-def _tonight(settings: Settings, now: datetime, errors: list[str]) -> tuple[list[str], bool, list[str]]:
+def ff_retry(et_day: date, fetch=None) -> list[dict] | None:
+    """12/21 [U2]: 나스닥 지표 일정이 실패한 날 ForexFactory 로 한 번 더 (econcal 안의 대체가 그때 실패했을 수 있음).
+    그날을 다루는 자료가 없으면 None (= 여전히 실패)."""
+    from .sources import econcal, ffcal
+    try:
+        rows = (fetch or ffcal.fetch)()
+    except Exception:  # noqa: BLE001
+        return None
+    if not ffcal.covers(rows, et_day):
+        return None
+    return econcal.parse_econ(ffcal.to_nasdaq_rows(rows, et_day), econcal.econ_query_day(et_day))
+
+
+def _tonight(settings: Settings, now: datetime, errors: list[str], calendar_items=None,
+             retry=None) -> tuple[list[str], bool, list[str]]:
+    """오늘 밤 미국 일정. 12/21 [U2]: 지표 일정이 실패하면 ForexFactory 로 다시 시도, 그래도 실패하거나
+    (지표·실적 중 하나라도 실패해서) 남은 일정이 0건이면 실패(본문 '일정을 불러오지 못했습니다')
+    [실제: 12/21 22:45 us_pre 초안 '📅 오늘 밤 일정'에 '23:30 개장' 한 줄만, 같은 초안 실적 '나스닥 실적 일정 응답 없음']."""
     from . import collect
     st: dict = {}
     today = now.astimezone(KST).date()
     try:
-        items, _manual = collect._calendar_items(settings, errors, today, today + timedelta(days=1), st)
+        items, _manual = (calendar_items or collect._calendar_items)(settings, errors, today, today + timedelta(days=1), st)
     except Exception as e:  # noqa: BLE001
         errors.append(f"미국 일정: {type(e).__name__}: {e}")
-        return [], True, []
-    return tonight_items(items, now), bool(st.get("failed")), collect.calendar_warnings(
-        [i for i in items if _is_us_item(i)])
+        items, st = [], {"failed": True}
+    warns: list[str] = []
+    econ_failed = bool(st.get("failed")) or today.isoformat() in (st.get("failed_dates") or [])
+    if econ_failed:
+        more = (retry or ff_retry)(today)
+        if more is not None:
+            items = list(items) + [i for i in more if i.get("name") not in {x.get("name") for x in items}]
+            econ_failed = False
+            warns.append(f"미국 지표 일정: 나스닥 실패 → ForexFactory 로 다시 받음 ({len(more)}건)")
+        else:
+            warns.append("미국 지표 일정: 나스닥·ForexFactory 모두 실패")
+    earn_failed = today.isoformat() in (st.get("earnings_failed_dates") or [])
+    if earn_failed:
+        warns.append(f"미국 실적 일정 {today.month}/{today.day}(현지): 나스닥 응답 없음 (예비 출처 없음)")
+    tonight = tonight_items(items, now)
+    failed = econ_failed or (earn_failed and not tonight)
+    if failed:
+        warns.append("오늘 밤 미국 일정을 다 못 받아 본문엔 '일정을 불러오지 못했습니다'")
+    return tonight, failed, warns + collect.calendar_warnings([i for i in items if _is_us_item(i)])
+
+
+GENERIC_RELEASE_NAMES = {"실적", "일정", "발표 결과"}
 
 
 def _releases(settings: Settings, now: datetime, start: datetime, errors: list[str]) -> tuple[list[dict], list[str]]:
     from . import releases
     try:
         rels, warns = releases.collect(settings, now, errors, start=start)
-        return [r for r in rels if is_us_release(r)], warns
+        rels = [r for r in rels if is_us_release(r)]
     except Exception as e:  # noqa: BLE001
         errors.append(f"발표 결과: {type(e).__name__}: {e}")
-        return ([releases.unconfirmed("발표 결과", "미국 주요 발표", "", "발표 결과 수집 오류")],
-                [f"발표 결과 수집 오류: {type(e).__name__}: {e}"])
+        rels = [releases.unconfirmed("발표 결과", "미국 주요 발표", "", "발표 결과 수집 오류")]
+        warns = [f"발표 결과 수집 오류: {type(e).__name__}: {e}"]
+    return drop_unnamed_unconfirmed(rels, warns)
+
+
+def drop_unnamed_unconfirmed(rels: list[dict], warns: list[str]) -> tuple[list[dict], list[str]]:
+    """12/21 [U1]: 발표가 예정된 회사·지표를 모르는 '결과 확인 못 함'(일정 자체를 못 받음)은 채널 본문에 쓰지 않고 검수 DM 경고로만
+    [실제: 12/21 22:45 us_pre 초안 '미국 12/21(현지) 대형주 실적: 결과 확인 못 함 (나스닥 실적 일정 응답 없음)']."""
+    keep, warns = [], list(warns or [])
+    dropped = False
+    for r in rels or []:
+        if r.get("unconfirmed") and r.get("name") in GENERIC_RELEASE_NAMES:
+            warns.append(f"수집 실패(본문엔 안 씀): {(r.get('lines') or [''])[0]}")
+            dropped = True
+            continue
+        keep.append(r)
+    if dropped:                      # 국내용 경고 문구('본문엔 결과 확인 못 함')를 미국 채널 사실대로
+        warns = [w.replace("→ 본문엔 '결과 확인 못 함'", "→ 미국 채널 본문엔 안 씀") if "응답 없음" in w else w for w in warns]
+    return keep, warns
 
 
 def is_us_release(r: dict) -> bool:
@@ -236,6 +291,17 @@ def _movers(rows: list[dict], watch: list[tuple[str, str]]) -> list[tuple[str, s
     have = {n for _, n in watch} | {s for s, _ in watch}
     names = usnews.us_names()
     return [(names[n], n) for n in usnews.mentioned(rows) if n not in have and names[n] not in have][:MOVERS_MAX]
+
+
+def premarket_basis(rows: list[dict], hm: str, notes: list[str] | None = None) -> str:
+    """12/21 [U4]: '(프리마켓 12/21 22:45 기준)' → '(12/21 22:45 기준, 12/18(금) 종가 대비)'.
+    비교 기준 날짜는 실제로 기준가로 쓴 일봉 종가 날짜(base_date). 종목마다 다르거나 모르면 날짜를 지어내지 않음."""
+    dates = {r.get("base_date") for r in rows or []}
+    if len(dates) == 1 and None not in dates:
+        return f"{hm}, {day_label(date.fromisoformat(dates.pop()))} 종가 대비"
+    if rows and notes is not None:
+        notes.append("프리마켓 기준 종가 날짜를 일봉으로 확인 못 한 종목이 있음 → 제목엔 '직전 종가 대비'")
+    return f"{hm}, 직전 종가 대비"
 
 
 def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict | None = None) -> dict:
@@ -294,7 +360,6 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
         pre_of = deps.get("premarket") or yahoo.premarket
         prev_day = uc.previous_us_trading_day(et_day, extra)
         bars_of = deps.get("bars_of") or yahoo.daily_bars
-        snap["basis"]["premarket"] = f"프리마켓 {hm}, {day_label(prev_day)} 종가 대비"
         rows = []
         for sym, name in watch:
             try:
@@ -313,12 +378,14 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
             if close and abs(close - p["prev_close"]) / close > 0.0005:
                 errors.append(f"프리마켓 기준가 보정 {sym}: {p['prev_close']:.2f} → {day_label(prev_day)} 종가 {close:.2f}")
             if close:
-                p = {**p, "prev_close": close, "change": p["price"] - close, "change_pct": (p["price"] - close) / close * 100}
+                p = {**p, "prev_close": close, "change": p["price"] - close, "change_pct": (p["price"] - close) / close * 100,
+                     "base_date": prev_day.isoformat()}
             elif p.get("prev_close") is None:
                 continue
             rows.append({"symbol": sym, "name": name, **p, "basis": "프리마켓",
                          "as_of": datetime.fromtimestamp(p["price_ts"], KST).strftime("%H:%M") if p.get("price_ts") else ""})
         snap["us_premarket"] = sorted(rows, key=lambda r: -abs(r.get("change_pct") or 0))
+        snap["basis"]["premarket"] = premarket_basis(rows, hm, snap.setdefault("review_notes", []))
         snap["us_premarket_top"] = [r["name"] for r in snap["us_premarket"][:3]]
         snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, 12, errors)))()
         start = datetime.combine(et_day, time(0), ET).astimezone(KST)       # 오늘(뉴욕) 0시 이후: 08:30 지표 결과 포함

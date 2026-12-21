@@ -93,7 +93,7 @@ def test_ewy_in_kr_open_block():
     print("\n" + text)
     us = text.split("🇺🇸")[1].split("\n\n")[0]
     assert "EWY" not in us
-    assert "🇰🇷 국장 출발 신호 (12/7(월) 미국 종가 기준)\n• 한국 ETF(EWY) 80.10 🔽-1.30%" in text
+    assert "🇰🇷 국장 출발 신호 (12/7(월) 미국 종가 기준)\n• 한국 ETF(EWY) 80.10달러 🔽-1.30%" in text
 
 
 def test_replay_old_snapshot_drops_daily_futures():

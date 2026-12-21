@@ -505,6 +505,32 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
     return out
 
 
+BIGCAP_MAX = 6
+
+
+def bigcap_pool(snap: dict) -> dict:
+    """12/21 regen [K5]: 🏢 대형주 흐름은 같은 글의 다른 섹션(🌅 아침 신호 대비의 반도체 대형주, 🧩 테마의 결말,
+    10:00·12:30 발송 종목)에 이미 나온 종목을 빼고 고름 [실제: 12/21 마감 수정 후 삼성전자·SK하이닉스를 같은 숫자로 반복].
+    candidates: 시가총액 상위 목록에서 뺄 종목을 제외한 순서 그대로."""
+    exclude: list[str] = []
+    for n in ((snap.get("morning_vs_close") or {}).get("semis") or {}):
+        exclude.append(n)
+    exclude += list((snap.get("theme_outcome") or {}).get("names") or [])
+    sent = (snap.get("already_sent") or {}).get("stocks") or {}
+    exclude += [n for n, v in sent.items() if (v or {}).get("kind") in ("early", "midday")]
+    exclude = list(dict.fromkeys(x for x in exclude if x))
+    cands, seen = [], set()
+    for key, rows in (snap.get("rankings") or {}).items():
+        if "시가총액" not in key:
+            continue
+        for r in rows or []:
+            n = r.get("name")
+            if n and n not in exclude and n not in seen and r.get("change_pct") is not None:
+                seen.add(n)
+                cands.append({"name": n, "change_pct": r["change_pct"], "market": key.split()[0]})
+    return {"exclude": exclude, "candidates": cands[:BIGCAP_MAX]}
+
+
 # ---- 12/21 [16]: 수급 블록 (시장별, 주체마다 한 줄, 연속 흐름은 그 줄 끝 괄호) ----
 BLOCK_STREAK_MIN = 3          # 연속 흐름 괄호는 3거래일 이상일 때만 (전환은 TURN_MIN 그대로)
 

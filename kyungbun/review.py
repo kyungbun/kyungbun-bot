@@ -34,6 +34,7 @@ class Draft:
     preview_message_id: int | None = None   # 최신 미리보기(버튼 달린 본문) 메시지
     sources: list[dict] = field(default_factory=list)   # 줄별 기사 출처 (언론사·제목·발행·수집 시각·링크) → /sources
     flow_notes: list[str] = field(default_factory=list)  # 근거 없어 지운 수급·순위 주장 (검수 메시지 표시)
+    expert_notes: list[str] = field(default_factory=list)  # 대조 실패로 자동으로 뺀 전문가 줄 (12/21 [K6], 검수 메시지 표시)
 
 
 class DraftStore:

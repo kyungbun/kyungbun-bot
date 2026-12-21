@@ -77,10 +77,11 @@ def test_bitcoin_24h_basis():
     bars = [(day_ago - 300, 46410.25), (now.timestamp() - 300, 45370.42)]   # [실제: 야후 BTC-USD 5분봉 12/21 18:19 조회]
     rows = [{"symbol": "BTC-USD", "name": "비트코인(달러)", "price": 45370.42, "change_pct": -2.23}]
     collect.apply_btc_24h(rows, now, [], bars_of=lambda s: bars)
-    assert rows[0]["vs"] == "24시간 전 대비" and round(rows[0]["change_pct"], 2) == -2.24
+    # 12/21 regen [K7]①: 기준 봉 시각을 날짜와 함께 (24시간 전 봉 = 12/20 18:19)
+    assert rows[0]["vs"] == "12/20 18:19 대비" and round(rows[0]["change_pct"], 2) == -2.24
     rows2 = [{"symbol": "BTC-USD", "name": "비트코인(달러)", "price": 1.0}]
     collect.apply_btc_24h(rows2, now, [], bars_of=lambda s: [])
-    assert rows2[0]["vs"] == "한국 09:00(UTC 0시) 대비"
+    assert rows2[0]["vs"] == "12/21 09:00 대비"           # 18:19 KST = UTC 12/21 09:19 → UTC 0시 = 12/21 09:00 KST
     snap = {"kind": "morning", "global_markets": rows}
     assert validate.check_morning_basis("• 비트코인 45,370.42 🔽-2.24%", snap)
 

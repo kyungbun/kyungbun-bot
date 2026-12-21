@@ -55,5 +55,5 @@ def test_us_pre_rebases_on_daily_close():
                             {**DEPS, "premarket": pre, "bars_of": lambda sym: bars.get(sym, {})})
     row = snap["us_premarket"][0]
     assert row["prev_close"] == 393.33 and round(row["change_pct"], 2) == 1.26
-    assert snap["basis"]["premarket"] == "프리마켓 12/21 22:45 기준, 12/18(금) 종가 대비"
+    assert snap["basis"]["premarket"] == "12/21 22:45 기준, 12/18(금) 종가 대비"      # 12/21 [U4] 제목 형식
     assert any("프리마켓 기준가 보정 TSLA: 376.03 → 12/18(금) 종가 393.33" in e for e in snap["errors"])
