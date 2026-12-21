@@ -335,6 +335,6 @@ def test_flow_runs_intraday():
     runs = closingctx.flow_runs(date(2026, 12, 11), {"KOSPI": {"외국인(억원)": -2345, "기관(억원)": 50, "개인(억원)": 2300}},
                                 load=load)
     fr = [r for r in runs if r["actor"] == "외국인"]
-    assert fr and fr[0]["text"] == "코스피 외국인 5거래일 연속 순매도 흐름 (오늘 장중 -2,345억 잠정, 확정은 마감 기준)"
+    assert fr and fr[0]["text"] == "코스피 외국인 5거래일 연속 순매도 흐름 (오늘 장중 -2,345억)"   # 12/21 [8]
     flip = closingctx.flow_runs(date(2026, 12, 11), {"KOSPI": {"외국인(억원)": 661, "기관(억원)": 0, "개인(억원)": 0}}, load=load)
     assert not [r for r in flip if r["actor"] == "외국인"]          # 방향이 바뀌면 flow_turns 몫

@@ -227,7 +227,8 @@ def context_lines(ev: dict, ctx: dict, kind: str = "") -> list[str]:
             out.append(f"• 하루 변동폭: 저점 {rg['low']:,.2f}({lo:+.2f}%) ↔ 고점 {rg['high']:,.2f}({hi:+.2f}%), {hi - lo:.2f}%p")
     fl = ctx.get("flows")
     if fl and fl.get("외국인(억원)") is not None and fl.get("기관(억원)") is not None:
-        out.append(f"• 장중 수급(잠정): 외국인 {fl['외국인(억원)']:+,.0f}억 · 기관 {fl['기관(억원)']:+,.0f}억")
+        from .closingctx import fmt_eok
+        out.append(f"• 장중 수급(잠정): 외국인 {fmt_eok(fl['외국인(억원)'])} · 기관 {fmt_eok(fl['기관(억원)'])}")
     leaders = [x for x in ctx.get("leaders") or [] if x.get("change_pct") is not None][:2]
     if leaders:
         word = "상승" if ev["dir"] > 0 else "하락"

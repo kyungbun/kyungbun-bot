@@ -162,7 +162,75 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
         snap["flow_lead"] = closingctx.flow_lead(flows)
     if snap["kind"] == "closing":
         _upgrade_closing(snap, settings, now.date(), snap_dir, errors)
+    _upgrade_1221(snap, settings, now, snap_dir)
     return snap
+
+
+def _upgrade_1221(snap: dict, settings, now: datetime, snap_dir: Path | None) -> None:
+    """12/21 검토 반영을 그날 스냅샷 값만으로 다시 적용 (외부 요청 없음).
+    다시 만들 수 없는 것(비트코인 24시간 전 시세, 마감 일정의 새벽 발표 옮기기·같은 날 지표)은 값을 지어내지 않고
+    기준만 사실대로 밝히거나 그대로 둠."""
+    import re as _re
+
+    from . import closingctx
+    from .collect import (FUT_STALE_SEC, FUTURES_SYMBOLS, _day_label, kr_open_basis, previous_trading_day,
+                          session_label, trading_context)
+    kind, today = snap.get("kind"), now.date()
+    if kind == "weekly":
+        return
+    for k, v in trading_context(today, settings.extra_holidays).items():
+        snap.setdefault(k, v)
+    prev_td = previous_trading_day(today, settings.extra_holidays)
+    if (today - prev_td).days > 1 and "after_break" not in snap:
+        word = session_label(prev_td, today, "전일")
+        snap["after_break"] = {"prev_day": word, "text": f"오늘은 휴장 뒤 첫 거래일: '{word}'처럼 실제 날짜"}
+    from .collect import hide_unconfirmed_releases
+    hide_unconfirmed_releases(snap)
+    for r in snap.get("fx") or []:
+        if str(r.get("vs", "")).startswith("오늘 서울 종가, "):
+            r["vs"] = r["vs"].removeprefix("오늘 서울 종가, ")
+    fx = (snap.get("since_morning") or {}).get("fx")
+    if fx and fx.get("morning") is not None and fx.get("now") is not None:
+        fx["text"] = f"원/달러 아침 {fx['morning']:,.2f}원 → 지금 {fx['now']:,.2f}원 ({fx['now'] - fx['morning']:+,.2f}원)"
+    if kind == "morning":
+        rows = snap.get("global_markets") or []
+        label = (snap.get("us_session") or {}).get("label") or "간밤"
+        for r in rows:
+            if r.get("symbol") == "BTC-USD" and not r.get("vs"):
+                r["vs"] = "한국 09:00(UTC 0시) 대비"        # 그날 값의 실제 기준 (24시간 전 시세는 다시 받지 않음)
+            if r.get("symbol") in FUTURES_SYMBOLS and r.get("vs") and "휴장 전" not in r["vs"]:
+                vs = r["vs"]
+                if label != "간밤":
+                    vs = _re.sub(r"미국 정규장 마감 \d{1,2}:\d{2} 이후", f"{label} 미국 정규장 마감 이후", vs)
+                pts = r.get("price_ts")
+                if pts and now.timestamp() - pts > FUT_STALE_SEC:
+                    pt = datetime.fromtimestamp(pts, now.tzinfo)
+                    vs = f"휴장 전 마지막 시세 {_day_label(pt.date())} {pt:%H:%M}, " + _re.sub(r" · \d{1,2}:\d{2} 시세$", "", vs)
+                r["vs"] = vs
+        if (snap.get("us_session") or {}).get("date"):
+            snap.setdefault("basis", {})["kr_open"] = kr_open_basis(
+                snap["us_session"]["date"], now, [r for r in rows if r.get("section") == "kr_open"])
+    if kind == "early":
+        semis = (snap.get("morning_followup") or {}).get("semis")
+        if semis and not semis.get("session_label"):
+            mp = find_snapshot(today, "morning", None, snap_dir, settings)
+            m = json.loads(mp.read_text(encoding="utf-8")) if mp else {}
+            semis["session_label"] = (m.get("us_session") or {}).get("label") or "간밤"
+    if kind in ("early", "midday") and snap.get("investor_flows_intraday") and "flow_blocks" not in snap:
+        snap["flow_blocks"] = closingctx.flow_blocks(snap["investor_flows_intraday"], live=True,
+                                                     turns=snap.get("flow_turns") or [], runs=snap.get("flow_runs") or [])
+    if kind == "closing":
+        if snap.get("investor_flows") and "flow_blocks" not in snap:
+            snap["flow_blocks"] = closingctx.flow_blocks(snap["investor_flows"], live=False,
+                                                         streaks=snap.get("flow_streaks") or [],
+                                                         other=snap.get("other_streak") or {},
+                                                         turns=snap.get("flow_turns") or [])
+        if snap.get("after_break"):
+            for r in snap.get("us_futures") or []:
+                if str(r.get("vs", "")).startswith("전일 "):
+                    r["vs"] = r["vs"].replace("전일", snap["after_break"]["prev_day"], 1)
+        if snap.get("checkpoint_title") == "내일 체크포인트" and not snap.get("tomorrow_events"):
+            snap["checkpoint_title"] = "이번 주 남은 일정"
 
 
 def _upgrade_closing(snap: dict, settings, day: date, snap_dir: Path | None, errors: list[str]) -> None:

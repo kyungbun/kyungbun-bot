@@ -840,14 +840,17 @@ def check_rule_leak(text: str, snap: dict) -> list[str]:
 
 def check_upcoming_kept(text: str, snap: dict) -> list[str]:
     """12/18 [H3]3: 마감 '다음 주 체크포인트'에는 DATA upcoming_key(다음 주 주요 일정 D-N)를 빠짐없이."""
-    if snap.get("kind") != "closing" or "다음 주" not in str(snap.get("checkpoint_title") or ""):
+    # 12/21 [11]: 마감 체크포인트 전체로 넓힘 (내일·이번 주 남은 일정도 DATA tomorrow_events·upcoming_key 를 빠짐없이)
+    if snap.get("kind") != "closing":
         return []
+    title = str(snap.get("checkpoint_title") or "체크포인트")
     out = []
     flat = re.sub(r"\s", "", text)
-    for u in snap.get("upcoming_key") or []:
-        name = re.sub(r"^\d{1,2}/\d{1,2}\([월화수목금토일]\)\s*(?:\d{1,2}:\d{2}\s*)?(?:\S+\s)?", "", u).split(" (")[0]
+    for u in list(snap.get("tomorrow_events") or []) + list(snap.get("upcoming_key") or []):
+        u = u if isinstance(u, str) else str(u.get("text") or "")
+        name = re.sub(r"^(?:\d{1,2}/\d{1,2}\([월화수목금토일]\)\s*)?(?:\d{1,2}:\d{2}\s*)?(?:\S+\s)?", "", u).split(" (")[0]
         if name and re.sub(r"\s", "", name) not in flat:
-            out.append(f"다음 주 체크포인트에 다음 주 주요 일정 빠짐: '{u[:40]}' (D-N 그대로)")
+            out.append(f"{title}에 주요 일정 빠짐: '{u[:40]}' (DATA 그대로)")
     return out
 
 
@@ -1109,6 +1112,119 @@ US_BANNED = (("코스피", "국내 지수"), ("코스닥", "국내 지수"), ("E
              ("외국인 순매", "국내 수급"), ("기관 순매", "국내 수급"), ("개인 순매", "국내 수급"))
 
 
+# ---- 12/21 검토 반영 ----
+DAILY_LIST = re.compile(r"\d{1,2}/\d{1,2}\s?[+-][\d,]+(?:조(?:\s[\d,]+억)?|억)\s?·\s?\d{1,2}/\d{1,2}")
+INTRADAY_DUP = re.compile(r"오늘 장중[^)\n]*잠정,?\s?확정은 마감 기준")
+BIG_EOK = re.compile(r"(?<!조 )(?<![\d,조])([+-]?)(\d{1,3}(?:,\d{3})+|\d{5,})\s?억")
+FX_PRICE = re.compile(r"(?<![\d,.])(1,\d{3}\.\d{2}|9\d{2}\.\d{2})(?!\d)(?!\s?원)")
+BREAK_WORDS = re.compile(r"간밤|전일|전날|어젯밤")
+
+
+def check_flow_blocks(text: str, snap: dict) -> list[str]:
+    """12/21 [16]: DATA flow_blocks(시장별 💰 수급 블록)의 제목·주체 줄(금액·연속 일수·누적)이 본문에 그대로 있어야 함.
+    연속 흐름 일별 내역 나열·장중 '(오늘 장중 …잠정, 확정은 마감 기준)' 중복 문구는 실패."""
+    out = []
+    blocks = (snap or {}).get("flow_blocks") or {}
+    for b in blocks.values():
+        if b["title"] not in text:
+            out.append(f"수급 블록 제목 없음: '{b['title']}' (DATA flow_blocks 그대로)")
+            continue
+        for ln in b["lines"]:
+            if ln.lstrip("• ").strip() not in text:
+                out.append(f"수급 블록 줄이 DATA 와 다름/빠짐: '{ln}' (금액·연속 일수·누적은 DATA flow_blocks 그대로)")
+    for ln in text.splitlines():
+        if DAILY_LIST.search(ln):
+            out.append(f"수급 일별 내역 나열은 채널 본문에 쓰지 않음 (관리자 메시지에만): '{ln.strip()[:50]}'")
+        if INTRADAY_DUP.search(ln):
+            out.append(f"장중 잠정 중복 문구: '{INTRADAY_DUP.search(ln).group(0)}' → 블록 제목 '(장중 잠정)'으로 충분")
+    return out
+
+
+def check_jo_format(text: str) -> list[str]:
+    """12/21 [7]: 1조(10,000억) 이상은 '1조 2,983억' 형식 ('12,983억' 금지)."""
+    out = []
+    for m in BIG_EOK.finditer(text):
+        if int(m.group(2).replace(",", "")) >= 10000:
+            out.append(f"1조 이상 금액 형식: '{m.group(0)}' → '1조 …억'")
+    return out
+
+
+def check_fx_unit(text: str) -> list[str]:
+    """12/21 [6]: 원/달러 값에는 '원' 단위 (🔄 아침 이후 달라진 점 줄 포함)."""
+    out = []
+    for ln in text.splitlines():
+        if "원/달러" in ln or "환율" in ln:
+            for m in FX_PRICE.finditer(ln):
+                out.append(f"원/달러 값에 '원' 단위 없음: '{m.group(1)}' → '{m.group(1)}원'")
+    return out
+
+
+def check_break_words(text: str, snap: dict) -> list[str]:
+    """12/21 [5]: 월요일·휴장 다음 날(DATA after_break)에는 '간밤'·'전일'·'전날'·'어젯밤' 대신 실제 날짜."""
+    ab = (snap or {}).get("after_break")
+    if not ab:
+        return []
+    found = sorted(set(BREAK_WORDS.findall(text)))
+    return [f"휴장 다음 날인데 '{w}' 사용 → '{ab.get('prev_day', '실제 날짜')}'처럼 날짜로" for w in found]
+
+
+def check_morning_basis(text: str, snap: dict) -> list[str]:
+    """12/21 [1][3][4]: 아침 선물 휴장 전 시세 표기, 지난주 코스피·코스닥 '(1주 전 대비)', 비트코인 등락 기준."""
+    if (snap or {}).get("kind") != "morning":
+        return []
+    out = []
+    rows = snap.get("global_markets") or []
+    btc_vs = any(r.get("symbol") == "BTC-USD" and r.get("vs") for r in rows)     # 12/21 전 스냅샷엔 기준 없음
+    if any("휴장 전 마지막 시세" in str(r.get("vs", "")) for r in rows) and "휴장 전 마지막 시세" not in text:
+        out.append("선물이 휴장 중(재개 08:00 전)인데 '휴장 전 마지막 시세' 표기 없음 (DATA vs·basis.kr_open 그대로)")
+    for ln in text.splitlines():
+        if ln.startswith("📊 지난주") and "%" in ln and "1주 전 대비" not in ln:
+            out.append("지난주 코스피·코스닥 줄에 기준 '(1주 전 대비)' 없음")
+        if btc_vs and "비트코인" in ln and "%" in ln and "대비" not in ln:
+            out.append(f"비트코인 등락률 기준 없음: '{ln.strip()[:40]}' → DATA vs('24시간 전 대비')")
+    return out
+
+
+HOLIDAY_WORD = re.compile(r"(연말|연초|성탄절|크리스마스|신정|연휴|설|추석)\s?(?:연휴\s?)?휴장")
+DAY_REF = re.compile(r"(\d{1,2})/(\d{1,2})|(\d{1,2})일")
+SIMPLE_DIFF = re.compile(r"차이(?:는|가)?\s?[+-]?\d[\d,]*\s?억|[+-]?\d[\d,]*\s?억\s?(?:가량\s?)?차이")
+CAP_RANK = re.compile(r"시총\s?상위|시가총액\s?상위")
+EVAL_WORDS = re.compile(r"(?:시가총액|시총)\s?(?:\d+위|상위)\s?(?:종목)?\s?답게|대장주\s?답게|1위\s?답게")
+
+
+def check_remark_facts(text: str, snap: dict) -> list[str]:
+    """12/21 [12]~[15] [실제: 12/21 발송본 한마디]:
+    휴장 이름·날짜는 DATA kr_market_closures 그대로, 두 수치 단순 차이 금지, '시총 상위'는 시가총액 순위 데이터 있을 때만,
+    '시가총액 1위답게' 같은 평가형 표현 금지."""
+    out = []
+    closures = (snap or {}).get("kr_market_closures")
+    by_day = {(int(c["date"][5:7]), int(c["date"][8:10])): c["name"] for c in closures or []}
+    names = set(by_day.values())
+    for ln in text.splitlines():
+        for m in HOLIDAY_WORD.finditer(ln):
+            word = m.group(1)
+            if closures is None:
+                continue
+            before = DAY_REF.findall(ln[max(0, m.start() - 20): m.start()])
+            refs = before[-1:] or DAY_REF.findall(ln[m.end(): m.end() + 8])[:1]       # 가장 가까운 날짜 하나
+            days = [(int(a), int(b)) if a else (None, int(c)) for a, b, c in refs]
+            named = [by_day.get(d) or next((n for (mm, dd), n in by_day.items() if dd == d[1]), None) for d in days]
+            if any(n and word not in n for n in named):
+                out.append(f"휴장 이름이 실제와 다름: '{m.group(0)}' → {', '.join(c['text'] for c in closures)}")
+            elif not days and not any(word in n for n in names):
+                out.append(f"휴장 이름이 DATA 에 없음: '{m.group(0)}' → {', '.join(c['text'] for c in closures) or '앞으로 2주 휴장 없음'}")
+    from . import remarks
+    rm = remarks.extract(text) or ""
+    if SIMPLE_DIFF.search(rm):
+        out.append(f"한마디에 두 수치 단순 차이: '{SIMPLE_DIFF.search(rm).group(0)}' → 연속 흐름·지수 대비 특이점으로")
+    has_cap = any("시가총액" in k or "시총" in k for k in ((snap or {}).get("rankings") or {}))
+    if CAP_RANK.search(text) and not has_cap:
+        out.append(f"'{CAP_RANK.search(text).group(0)}': 시가총액 순위 데이터 없음 → 쓰지 않음")
+    if EVAL_WORDS.search(text):
+        out.append(f"평가형 표현: '{EVAL_WORDS.search(text).group(0)}'")
+    return out
+
+
 def check_us(text: str, snap: dict) -> list[str]:
     """미국 채널 전용 (2026-12-19): '간밤'은 직전 세션이 바로 전날 밤일 때만, 국내 전용 항목(코스피·수급·EWY·사이드카) 금지."""
     out = []
@@ -1161,6 +1277,12 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_rate_decimals(text, snap)
     fails += check_weekly_kr_point(text, snap)
     fails += check_week_review(text, snap)
+    fails += check_flow_blocks(text, snap)          # 12/21 검토 반영
+    fails += check_jo_format(text)
+    fails += check_fx_unit(text)
+    fails += check_break_words(text, snap)
+    fails += check_morning_basis(text, snap)
+    fails += check_remark_facts(text, snap)
     from . import releases, usnews
     fails += releases.check(text, snap)
     fails += usnews.check_moves(text, snap)[0]

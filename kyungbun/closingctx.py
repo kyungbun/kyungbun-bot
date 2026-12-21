@@ -71,9 +71,9 @@ def flow_lead(flows: dict) -> dict:
         if not buyers:
             continue
         lead, amt = buyers[0]
-        text = f"{INDEX_NAME.get(code, code)} 순매수 1위 {lead} {amt:+,.0f}억"
+        text = f"{INDEX_NAME.get(code, code)} 순매수 1위 {lead} {fmt_eok(amt)}"
         if len(buyers) > 1:
-            text += f" (2위 {buyers[1][0]} {buyers[1][1]:+,.0f}억, {amt / buyers[1][1]:.1f}배)"
+            text += f" (2위 {buyers[1][0]} {fmt_eok(buyers[1][1])}, {amt / buyers[1][1]:.1f}배)"
         out[code] = {"lead": lead.replace("(추정)", ""), "amount": amt, "buyers": buyers, "text": text}
     return out
 
@@ -137,7 +137,7 @@ def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holiday
         if len(amounts) >= 2:
             side = "순매수" if sign > 0 else "순매도"
             total = round(sum(a for _, a in amounts), 1)
-            days = " · ".join(f"{d[5:].replace('-', '/')} {a:+,.0f}억" for d, a in reversed(amounts))
+            days = " · ".join(f"{d[5:].replace('-', '/')} {fmt_eok(a)}" for d, a in reversed(amounts))
             est = any(_other_est(x) for x in used)
             # 12/14 [D]: '큰' 삭제 (기준 없는 수식어), 추정 값이 섞이면 '기타법인(추정)'
             out[code] = {"days": len(amounts), "side": side, "amounts": amounts, "total": total, "estimated": est,
@@ -172,7 +172,7 @@ def flow_streaks(today: date, flows: dict, holidays=(), load=None, snap_dir: Pat
                 continue
             side = "순매수" if sign > 0 else "순매도"
             total = round(sum(a for _, a in amounts), 1)
-            days = " · ".join(f"{d[5:].replace('-', '/')} {a:+,.0f}억" for d, a in reversed(amounts))
+            days = " · ".join(f"{d[5:].replace('-', '/')} {fmt_eok(a)}" for d, a in reversed(amounts))
             out.append({"code": code, "actor": actor, "days": len(amounts), "side": side, "amounts": amounts,
                         "total": total,
                         "text": f"{INDEX_NAME.get(code, code)} {actor} {len(amounts)}거래일 연속 {side}, "
@@ -213,7 +213,7 @@ def flow_turns(today: date, flows: dict, holidays=(), load=None, snap_dir: Path 
             out.append({"code": code, "actor": actor, "days": days, "prev_side": prev_side, "side": side,
                         "amount": now_v,
                         "text": f"{INDEX_NAME.get(code, code)} {name}: {days}거래일 연속 "
-                                f"{prev_side} 뒤 {when} {now_v:+,.0f}억 {side}로 전환"})
+                                f"{prev_side} 뒤 {when} {fmt_eok(now_v)} {side}로 전환"})
     return out
 
 
@@ -245,7 +245,7 @@ def flow_runs(today: date, flows: dict, holidays=(), load=None, snap_dir: Path |
             side = "순매수" if sign > 0 else "순매도"
             out.append({"code": code, "actor": actor, "days": days + 1, "side": side, "amount": now_v,
                         "text": f"{INDEX_NAME.get(code, code)} {name} {days + 1}거래일 연속 {side} 흐름 "
-                                f"(오늘 장중 {now_v:+,.0f}억 잠정, 확정은 마감 기준)"})
+                                f"(오늘 장중 {fmt_eok(now_v)})"})    # 12/21 [8]: '잠정, 확정은 마감 기준' 중복 삭제
     return out
 
 
@@ -449,6 +449,8 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
         out["flow_turns"] = flow_turns(day, flows, getattr(settings, "extra_holidays", ()), snap_dir=snap_dir, live=False)
     except Exception as e:  # noqa: BLE001
         errors.append(f"수급 연속 기록 전환: {type(e).__name__}: {e}")
+    out["flow_blocks"] = flow_blocks(flows, live=False, streaks=out.get("flow_streaks") or [],
+                                     other=out.get("other_streak") or {}, turns=out.get("flow_turns") or [])
     ranges = {}
     for code in INDEX_NAME:
         try:
@@ -500,4 +502,61 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
         except Exception:  # noqa: BLE001
             morning_rows = []
     out["morning_vs_close"] = morning_vs_close(morning_rows, snap.get("kr_indexes"), {n: close_of(n) for n in SEMIS})
+    return out
+
+
+# ---- 12/21 [16]: 수급 블록 (시장별, 주체마다 한 줄, 연속 흐름은 그 줄 끝 괄호) ----
+BLOCK_STREAK_MIN = 3          # 연속 흐름 괄호는 3거래일 이상일 때만 (전환은 TURN_MIN 그대로)
+
+
+def _amounts_text(amounts) -> str:
+    return " · ".join(f"{d[5:].replace('-', '/')} {fmt_eok(a)}" for d, a in reversed(amounts))
+
+
+def flow_blocks(flows: dict, live: bool = False, streaks=(), other=None, turns=(), runs=()) -> dict:
+    """{code: {"title": '💰 코스피 수급', "lines": ['• 기관 +1조 2,983억 (6일 연속 순매수 · 누적 +3조 4,923억)', ...],
+    "daily": ['코스피 기관 일별: 12/14 +… · …']}}  (daily 는 관리자 검수 메시지에만, 채널 본문엔 안 씀)
+    - 주체 순서: 순매수 금액이 큰 순(매수 → 매도)
+    - 마감: 연속 기록(flow_streaks·other_streak)이 3거래일 이상이면 '(N일 연속 순매수 · 누적 …)',
+      전환(flow_turns)이면 '(N일 연속 순매수 뒤 매도 전환)'
+    - 장중(live): 제목 '(장중 잠정)', 연속 흐름(flow_runs)은 '(N일 연속 순매도 흐름)', 전환은 마감과 같은 형식"""
+    out = {}
+    for code, f in (flows or {}).items():
+        name = INDEX_NAME.get(code, code)
+        actors = [(a, a, f.get(k)) for a, k in FLOW_ACTORS if f.get(k) is not None]
+        ov = _other(f)
+        if ov is not None:
+            est = _other_est(f) or bool(((other or {}).get(code) or {}).get("estimated"))
+            actors.append(("기타법인", "기타법인" + ("(추정)" if est else ""), ov))
+        if not actors:
+            continue
+        tail, daily = {}, []
+        for t in turns or ():
+            if t.get("code") == code:
+                tail[t["actor"]] = f"({t['days']}일 연속 {t['prev_side']} 뒤 {t['side'][-2:]} 전환)"
+        if live:
+            for r in runs or ():
+                if r.get("code") == code and r["days"] >= BLOCK_STREAK_MIN and r["actor"] not in tail:
+                    tail[r["actor"]] = f"({r['days']}일 연속 {r['side']} 흐름)"
+        else:
+            recs = [s for s in streaks or () if s.get("code") == code]
+            if (other or {}).get(code):
+                recs.append({**other[code], "actor": "기타법인"})
+            for s in recs:
+                if s["days"] >= BLOCK_STREAK_MIN and s["actor"] not in tail:
+                    tail[s["actor"]] = f"({s['days']}일 연속 {s['side']} · 누적 {fmt_eok(s['total'])})"
+                    if s.get("amounts"):
+                        daily.append(f"{name} {s['actor']} {s['days']}거래일 일별: {_amounts_text(s['amounts'])}")
+        lines = []
+        lines = [f"• {label} {fmt_eok(v)}" + (f" {tail[actor]}" if actor in tail else "")
+                 for actor, label, v in sorted(actors, key=lambda a: -a[2])]
+        out[code] = {"title": f"💰 {name} 수급" + (" (장중 잠정)" if live else ""), "lines": lines, "daily": daily}
+    return out
+
+
+def flow_block_text(blocks: dict) -> list[str]:
+    """채널 본문 줄 (블록 사이 빈 줄)."""
+    out = []
+    for b in (blocks or {}).values():
+        out += [b["title"]] + b["lines"] + [""]
     return out

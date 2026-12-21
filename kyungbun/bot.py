@@ -281,6 +281,10 @@ class BriefingBot:
         if snap_notes:
             info.append("• 👀 확인 필요 (발송은 막지 않음):")
             info += [f"   - {n}" for n in snap_notes[:6]]
+        daily = [x for blk in ((self._load_snapshot(d) or {}).get("flow_blocks") or {}).values() for x in blk.get("daily") or []]
+        if daily:                       # 12/21 [16]: 연속 흐름 일별 내역은 채널 본문에서 빼고 검수 메시지에만
+            info.append("• 📒 수급 연속 흐름 일별 내역 (채널 본문엔 안 씀):")
+            info += [f"   - {x}" for x in daily[:8]]
         if errors:
             info.append(f"• 데이터 수집 실패 {len(errors)}건 (해당 정보는 빠짐): " + "; ".join(errors)[:600])
         info.append("• 고치려면 아래 초안에 답장하세요 (! 로 시작하면 AI 수정 · AI 없이: '= 바꿀 → 새', '+ 기준 >> 추가', '- 지울 문구')")

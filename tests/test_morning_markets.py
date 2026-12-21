@@ -43,7 +43,7 @@ def test_fx_vs_previous_seoul_close(monkeypatch):
     r = rows[0]
     assert r["prev_close"] == 1314.28 and round(r["change_pct"], 2) == -0.15 and r["vs"] == "전일 서울 종가 대비"
     assert errors == []
-    assert "1,312.29 🔽-0.15% (전일 서울 종가 대비)" in TemplateWriter().write(
+    assert "1,312.29원 🔽-0.15% (전일 서울 종가 대비)" in TemplateWriter().write(
         {"kind": "early", "as_of": "2026-12-08 10:00 KST", "fx": rows}, "flat")
 
 
@@ -56,7 +56,7 @@ def test_fx_monday_names_friday_and_closing_uses_1530(monkeypatch):
     rows = [{"symbol": "KRW=X", "name": "원/달러 환율", "price": 1315.5}]                       # [임의] 16:00 값
     collect.apply_seoul_fx(rows, date(2026, 12, 7), "closing", datetime(2026, 12, 7, 16, 0, tzinfo=KST),
                            make_settings(), [])
-    assert rows[0]["price"] == 1314.28 and rows[0]["vs"] == "오늘 서울 종가, 12/4(금) 서울 종가 대비"
+    assert rows[0]["price"] == 1314.28 and rows[0]["vs"] == "12/4(금) 서울 종가 대비"   # 12/21 [16]: '오늘 서울 종가,' 삭제
 
 
 def test_fx_without_seoul_close_says_so(monkeypatch):

@@ -69,9 +69,9 @@ def test_midday_since_morning(monkeypatch, tmp_path):
     snap = collect.build_snapshot("midday", make_settings(), datetime(2026, 12, 8, 12, 30, tzinfo=KST))
     sm = snap["since_morning"]
     assert called == ["midday"]
-    assert sm["fx"]["text"] == "원/달러 아침 1,312.29 → 지금 1,309.50 (-2.79원)"
+    assert sm["fx"]["text"] == "원/달러 아침 1,312.29원 → 지금 1,309.50원 (-2.79원)"
     assert sm["morning_topics"] == ["미국장: S&P500 -1.02%", "테슬라, 스페이스X 합병 논의 종료"]
     text = TemplateWriter().write(snap, "flat")
     print("\n" + text)
-    assert "🔄 아침 이후 달라진 점\n• 원/달러 아침 1,312.29 → 지금 1,309.50 (-2.79원)" in text
+    assert "🔄 아침 이후 달라진 점\n• 원/달러 아침 1,312.29원 → 지금 1,309.50원 (-2.79원)" in text
     assert validate.check_role(text, "midday") == []

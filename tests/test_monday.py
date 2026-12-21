@@ -59,7 +59,7 @@ def test_monday_morning_snapshot_and_template(monkeypatch, tmp_path):
     assert "(12/4)) " not in text and "(12/4(금))" not in text
     assert "🇺🇸 지난 금요일(12/4) 미국장 (12/4(금) 미국 종가 기준)" in text
     assert "🇰🇷 지난 금요일(12/4) 국내 지수 (12/4(금) 종가 기준)" in text
-    assert "📊 지난주 코스피 100.00 (🔺+2.00%) · 코스닥 100.00 (🔺+2.00%)" in text and "지난주 성적표" not in text and "주간 환율" not in text
+    assert "📊 지난주 코스피 100.00 🔺+2.00% · 코스닥 100.00 🔺+2.00% (1주 전 대비)" in text and "지난주 성적표" not in text and "주간 환율" not in text
     assert "12/10(목) 04:00 FOMC" in text and "다음 주 일정" not in text
     from kyungbun import validate
     assert validate.check_numbers(text, snap) == []                  # 지난주 한 줄은 주간 값과 비교
