@@ -40,7 +40,8 @@ def test_tuesday_today_tomorrow_and_dday(monkeypatch):
     assert ev["tomorrow_events"] == ["🇰🇷 직접 등록: 금통위 의사록", "10:30 🇨🇳 중국 소비자물가지수(CPI)",
                                      "🇺🇸 오라클(ORCL) 실적 발표"]
     assert ev["upcoming_key"] == ["12/10(목) 04:00 🇺🇸 미국 FOMC 금리 결정 (D-2)",
-                                  "12/10(목) 22:30 🇺🇸 미국 소비자물가지수(CPI) (D-2)"]   # PPI(중요도 2)는 제외
+                                  "12/10(목) 22:30 🇺🇸 미국 소비자물가지수(CPI) (D-2)",
+                                  "12/11(금) 22:30 🇺🇸 미국 생산자물가지수(PPI) (D-3)"]   # 12/22 [4]: 이번 주 남은 지표(중요도 2)도 포함
     snap = {"kind": "morning", "as_of": "2026-12-08 07:45 KST", **ev}
     text = TemplateWriter().write(snap, "flat")
     print("\n" + text)

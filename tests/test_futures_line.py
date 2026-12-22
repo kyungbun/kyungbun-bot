@@ -11,7 +11,7 @@ IXIC = {"symbol": "^IXIC", "name": "나스닥", "price": 23826.04, "change_pct":
 
 
 def test_line_format_and_order():
-    assert futures_line([ES, NQ]) == ("나스닥100 선물 26,533 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% "
+    assert futures_line([ES, NQ]) == ("나스닥100 선물 26,533.00 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% "
                                       "(미국 정규장 마감 06:00 이후)")
     assert futures_line([]) == ""
 
@@ -35,7 +35,7 @@ def test_morning_futures_under_ewy_in_kr_open_block():
                                {"symbol": "GC=F", "name": "금", "price": 4000.0, "change_pct": 0.1, "basis": "실시간"}]}  # [임의]
     text = TemplateWriter().write(snap, "flat")
     block = ("🇰🇷 국장 출발 신호 (EWY 12/8(화) 미국 종가 · 선물 12/9 07:40)\n• 한국 ETF(EWY) 80.00달러 🔽-2.65%\n"
-             "• 나스닥100 선물 26,533 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% (미국 정규장 마감 06:00 이후)")
+             "• 나스닥100 선물 26,533.00 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% (미국 정규장 마감 06:00 이후)")
     assert block in text
     assert "💱 환율·원자재 (12/9 07:40 기준)\n• 금" in text and text.count("나스닥100 선물") == 1
     assert validate.check_block_basis(text, snap) == []
@@ -62,7 +62,7 @@ def test_closing_tonight_preview_section():
             "us_futures": [dict(NQ, vs=vs), dict(ES, vs=vs)], "tonight_us": tonight}
     text = TemplateWriter().write(snap, "up")
     assert ("🌙 오늘 밤 미국장 미리보기 (16:00 기준)\n"
-            "• 나스닥100 선물 26,533 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% (전일 미국 정규장 마감 대비)\n"
+            "• 나스닥100 선물 26,533.00 🔺+0.16% · S&P500 선물 7,234.75 🔺+0.04% (전일 미국 정규장 마감 대비)\n"
             "• FOMC 금리 결정 12/10(목) 04:00 · 연준 의장 기자회견 04:30") in text
     assert validate.check_tonight_preview(text) == []
 

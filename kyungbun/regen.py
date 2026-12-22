@@ -164,6 +164,7 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
     if snap["kind"] == "closing":
         _upgrade_closing(snap, settings, now.date(), snap_dir, errors)
     _upgrade_1221(snap, settings, now, snap_dir)
+    _upgrade_1222(snap, settings, now, snap_dir)
     return snap
 
 
@@ -255,6 +256,108 @@ def _upgrade_1221(snap: dict, settings, now: datetime, snap_dir: Path | None) ->
         _restore_closing_events(snap, settings, today, snap_dir)
         if snap.get("checkpoint_title") == "내일 체크포인트" and not snap.get("tomorrow_events"):
             snap["checkpoint_title"] = "이번 주 남은 일정"
+
+
+def _us_last_close_day(now: datetime) -> date:
+    """지금 기준 직전 미국 정규장 마감 날짜(뉴욕 날짜). 주말·미국 휴장일은 건너뜀."""
+    from zoneinfo import ZoneInfo
+
+    from .sources.econcal import us_holiday
+    et = now.astimezone(ZoneInfo("America/New_York"))
+    d = et.date() if et.hour >= 16 else et.date() - timedelta(days=1)
+    while d.weekday() >= 5 or us_holiday(d):
+        d -= timedelta(days=1)
+    return d
+
+
+def _upgrade_1222(snap: dict, settings, now: datetime, snap_dir: Path | None) -> None:
+    """12/22 검토 반영을 그날 스냅샷 값만으로 다시 적용 (외부 요청 없음).
+    [1] 장중 연속 흐름: 전 거래일 마감 수급(상태 파일·마감 스냅샷)으로 20거래일까지 다시 셈
+    [2] 원/달러·미국 선물 기준 '전일' → 실제 날짜
+    [4] 이번 주 남은 경제지표: 그 주 첫 거래일 아침 스냅샷의 이번 주 일정(그날 수집 값)으로 복구
+    [8] 매체명을 모르는 전문가 출처(도메인) → 그 코멘트 뺌"""
+    from . import closingctx
+    from .collect import _day_label, previous_trading_day
+    from .sources import experts as _ex
+    kind, today = snap.get("kind"), now.date()
+    if kind not in ("morning", "early", "midday", "closing"):
+        return
+    notes = snap.setdefault("review_notes", [])
+    for r in snap.get("fx") or []:
+        if str(r.get("vs", "")).startswith("전일 서울 종가"):
+            base = date.fromisoformat(r["base_date"]) if r.get("base_date") else previous_trading_day(today, settings.extra_holidays)
+            r["vs"] = f"{_day_label(base)} 서울 종가 대비"
+    for r in list(snap.get("us_futures") or []) + list(snap.get("global_markets") or []):
+        if str(r.get("vs", "")).startswith("전일 미국 정규장"):
+            r["vs"] = r["vs"].replace("전일", _day_label(_us_last_close_day(now)), 1)
+    if snap.get("expert_views"):
+        keep, dropped = _ex.drop_unknown_press(snap["expert_views"])
+        if dropped:
+            snap["expert_views"] = keep
+            notes += [f"전문가 출처 매체명 없음 → 뺌: {d}" for d in dropped]
+        for v in keep:
+            val = _ex.valuation_problems(f"{v.get('headline', '')} {v.get('summary', '')}")
+            if val:
+                v["valuation_warnings"] = val
+    flows = snap.get("investor_flows_intraday")
+    if kind in ("early", "midday") and flows and not closingctx._closing_flows(
+            previous_trading_day(today, settings.extra_holidays), snap_dir):
+        snap.setdefault("missing_values", []).append("전 거래일 마감 수급 (장중 연속 흐름을 다시 셀 수 없어 그날 값 그대로)")
+    elif kind in ("early", "midday") and flows:
+        try:
+            snap["flow_turns"] = closingctx.flow_turns(today, flows, settings.extra_holidays, snap_dir=snap_dir)
+            snap["flow_runs"] = closingctx.flow_runs(today, flows, settings.extra_holidays, snap_dir=snap_dir)
+            snap["flow_blocks"] = closingctx.flow_blocks(flows, live=True, turns=snap["flow_turns"], runs=snap["flow_runs"])
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"장중 연속 흐름 다시 세기 실패: {type(e).__name__}: {e}")
+    if kind in ("morning", "closing") and not snap.get("week_start"):
+        _restore_week_econ(snap, settings, today, snap_dir, kind)
+
+
+def _restore_week_econ(snap: dict, settings, today: date, snap_dir: Path | None, kind: str) -> None:
+    """12/22 [4]: 이번 주 남은 경제지표(실적·휴장 제외)를 upcoming_key 에. 그 주 첫 거래일 아침 스냅샷의
+    this_week_events(그날 수집 값)만 씀 [실제: 사용자 전달 12/22 아침·마감에 12/24(목) 22:30 신규 실업수당 청구건수 없음]."""
+    from .collect import NIGHT_UNTIL_HOUR, next_trading_day
+    monday = today - timedelta(days=today.weekday())
+    week = None
+    for i in range(5):
+        sp = find_snapshot(monday + timedelta(days=i), "morning", None, snap_dir, settings)
+        if sp and monday + timedelta(days=i) <= today:
+            try:
+                week = json.loads(sp.read_text(encoding="utf-8")).get("this_week_events")
+            except Exception:  # noqa: BLE001
+                week = None
+            if week:
+                break
+    if not week:
+        snap.setdefault("missing_values", []).append("이번 주 남은 경제지표 (그 주 아침 스냅샷에 이번 주 일정 없음)")
+        return
+    tomorrow = next_trading_day(today, settings.extra_holidays) if kind == "closing" else today + timedelta(days=1)
+    friday = monday + timedelta(days=4)
+    wd = "월화수목금토일"
+    up = list(snap.get("upcoming_key") or [])
+    have = {_ev_core(u) for u in up + list(snap.get("tomorrow_events") or []) + list(snap.get("today_events") or [])}
+    added = []
+    for day in week:
+        d = date.fromisoformat(day["date"])
+        for it in day.get("items") or []:
+            m = re.match(r"(\d{1,2}):(\d{2}) ", it)
+            night = d == friday + timedelta(days=1) and m and int(m.group(1)) < NIGHT_UNTIL_HOUR
+            if not (tomorrow < d <= friday or night):
+                continue
+            core = _ev_core(it)
+            if "🇺🇸" not in it or "실적" in it or "휴장" in it or "폐장" in it or not core or core in have:
+                continue
+            have.add(core)
+            up.append(f"{d.month}/{d.day}({wd[d.weekday()]}) {it} (D-{(d - today).days})")
+            added.append(up[-1])
+
+    def key(u):
+        m = re.match(r"(\d{1,2})/(\d{1,2})\([^)]*\)\s*(\d{1,2}:\d{2})?", u)
+        return (int(m.group(1)), int(m.group(2)), m.group(3) or "99:99") if m else (99, 99, u)
+    if added:
+        snap["upcoming_key"] = sorted(up, key=key)
+        snap.setdefault("review_notes", []).extend(f"이번 주 남은 경제지표 복구(그 주 아침 스냅샷): '{a}'" for a in added)
 
 
 _EV_CORE = re.compile(r"🇺🇸\s*([^()]+?)\s*(?:\(|$)")

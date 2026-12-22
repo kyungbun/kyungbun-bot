@@ -76,7 +76,7 @@ def test_article_without_date_is_dropped(monkeypatch):
 
 def test_republished_old_article_dropped_by_page_date(monkeypatch):
     """검색 날짜는 오늘이지만 원문은 지난주(재송고) + '다음 주' 표현 → 제외."""
-    item = {"title": "증시 전망", "originallink": "https://x.kr/9", "link": "https://n.news.naver.com/9",
+    item = {"title": "증시 전망", "originallink": "https://www.hankyung.com/9", "link": "https://n.news.naver.com/9",
             "description": "한지영 키움증권 연구원은 다음 주 FOMC에서 25bp 인상이 유력하다고 말했다.",
             "pubDate": "Mon, 07 Dec 2026 07:00:00 +0900"}
     PAGES["https://n.news.naver.com/9"] = ('<x data-date-time="2026-12-03 08:00:00"></x><article id="dic_area">'

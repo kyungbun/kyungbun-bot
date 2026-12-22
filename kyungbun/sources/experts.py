@@ -64,6 +64,41 @@ def press_name(url: str) -> str:
     return host
 
 
+# 12/22 [10]: 밸류에이션 숫자 상식 범위 [실제: 사용자 전달 12/22 전문가 시각 '코스피 12개월 선행 PER 3.5배']
+# 지수·대형주 기준 대략: PER 5~40배, PBR 0.3~5배 (벗어나면 기사 오기·단위 착오 가능성 → 쓰지 않거나 검수 경고)
+VALUATION_RANGE = {"PER": (5.0, 40.0), "PBR": (0.3, 5.0)}
+VALUATION = re.compile(r"(?P<kind>P/?E(?:R)?|P/?B(?:R)?|주가수익비율|주가순자산비율)[^.\n%]{0,20}?(?P<v>\d+(?:\.\d+)?)\s?배")
+
+
+def valuation_problems(text: str) -> list[str]:
+    out = []
+    for m in VALUATION.finditer(text or ""):
+        k = m["kind"].replace("/", "").upper()
+        kind = "PER" if k.startswith("PE") or k == "주가수익비율" else "PBR"
+        lo, hi = VALUATION_RANGE[kind]
+        v = float(m["v"])
+        if not lo <= v <= hi:
+            out.append(f"{kind} {m['v']}배 (상식 범위 {lo:g}~{hi:g}배 밖)")
+    return out
+
+
+def known_press(source: str) -> bool:
+    """12/22 [8]: 출처가 매체명(PRESS 에 있는 이름)인가. 도메인('ziksir.com')이면 False → 그 전문가 코멘트는 뺌
+    [실제: 사용자 전달 12/22 전문가 출처 'ziksir.com']."""
+    return bool(source) and source in set(PRESS.values())
+
+
+def drop_unknown_press(views: list[dict]) -> tuple[list[dict], list[str]]:
+    """(매체명을 아는 전문가 코멘트, 뺀 출처 목록)."""
+    keep, dropped = [], []
+    for v in views or []:
+        if known_press(v.get("source", "")):
+            keep.append(v)
+        else:
+            dropped.append(f"{v.get('firm', '')} {v.get('name', '')} ({v.get('source') or '출처 없음'})".strip())
+    return keep, dropped
+
+
 def find_expert(text: str) -> dict | None:
     for p in PATTERNS:
         for m in p.finditer(text):
@@ -92,7 +127,11 @@ def parse_items(data: dict) -> list[dict]:
             continue
         ts = _parse_ts(it.get("pubDate", ""))
         link = it.get("link", "")
+        if not known_press(press_name(it.get("originallink") or link)):
+            continue                     # 12/22 [8]: 매체명을 모르는 출처(도메인)는 전문가 코멘트로 쓰지 않음
+        val = valuation_problems(f"{title} {desc}")
         rows.append({**expert, "headline": title, "summary": desc,
+                     **({"valuation_warnings": val} if val else {}),
                      "source": press_name(it.get("originallink") or link),
                      "link": it.get("originallink") or link,
                      "naver_link": link if NAVER_ARTICLE.match(link or "") else "",

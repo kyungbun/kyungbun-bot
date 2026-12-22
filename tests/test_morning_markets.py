@@ -41,9 +41,9 @@ def test_fx_vs_previous_seoul_close(monkeypatch):
     collect.apply_seoul_fx(rows, date(2026, 12, 8), "morning", datetime(2026, 12, 8, 7, 45, tzinfo=KST),
                            make_settings(), errors)
     r = rows[0]
-    assert r["prev_close"] == 1314.28 and round(r["change_pct"], 2) == -0.15 and r["vs"] == "전일 서울 종가 대비"
+    assert r["prev_close"] == 1314.28 and round(r["change_pct"], 2) == -0.15 and r["vs"] == "12/7(월) 서울 종가 대비"   # 12/22 [2]
     assert errors == []
-    assert "1,312.29원 🔽-0.15% (전일 서울 종가 대비)" in TemplateWriter().write(
+    assert "1,312.29원 🔽-0.15% (12/7(월) 서울 종가 대비)" in TemplateWriter().write(
         {"kind": "early", "as_of": "2026-12-08 10:00 KST", "fx": rows}, "flat")
 
 

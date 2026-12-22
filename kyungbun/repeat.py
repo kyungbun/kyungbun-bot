@@ -76,6 +76,24 @@ def previous_sent_today(kind: str, now: datetime, path: Path | None = None) -> d
     return _ref(max(sent, key=lambda d: d.get("created_at", "")), "오늘 직전 발송본")
 
 
+TRADING_DAYS = re.compile(r"(?:남은|이번\s?주)[^.\n]{0,12}?거래일[^.\n]{0,6}?\d+\s?일|거래일(?:은|이)?\s?\d+\s?일")
+
+
+def sent_today_points(kind: str, now: datetime, path: Path | None = None) -> list[dict]:
+    """12/22 [9]: 오늘 앞서 나간 발송본(같은 채널)의 체크포인트·한마디 문장 → 되풀이 검사용 (스냅샷에 저장)."""
+    from .config import market_of
+    day, cut = now.date().isoformat(), now.isoformat()
+    out = []
+    for d in sorted(_published(path), key=lambda d: d.get("created_at", "")):
+        c = str(d.get("created_at", ""))
+        if c[:10] != day or c >= cut or market_of(d.get("kind", "")) != market_of(kind):
+            continue
+        out.append({"kind": d.get("kind"), "time": c[11:16],
+                    "lines": checkpoint_lines(d["text"]) + split_sentences(remarks.extract(d["text"])),
+                    "trading_days": bool(TRADING_DAYS.search(d["text"]))})
+    return out
+
+
 def split_sentences(text: str) -> list[str]:
     return [s.strip() for s in re.split(r"(?<=[.!?。])\s+|\n+", text or "") if s.strip()]
 
@@ -173,3 +191,45 @@ def self_check(text: str, snap: dict) -> list[str]:
                 out.append(f"체크포인트가 첫 문장 내용을 반복: {', '.join(same[:2])}")
                 break
     return out
+
+
+def _section_lines(text: str, words: tuple[str, ...]) -> list[str]:
+    """제목에 words 중 하나가 든 섹션의 줄 (전문가 시각·일정 섹션)."""
+    out, inside = [], False
+    for line in text.splitlines():
+        t = line.strip()
+        if not t:
+            inside = False
+            continue
+        if not t.startswith(("•", "·", "-")):
+            inside = any(w in t for w in words)
+            continue
+        if inside:
+            out.append(t.lstrip("•·- "))
+    return out
+
+
+def cross_repeat(text: str, snap: dict) -> tuple[list[str], list[str]]:
+    """12/22 [9]: 체크포인트·한마디가 같은 글의 전문가 시각·일정 섹션, 오늘 앞선 발송본의 체크포인트·한마디를 되풀이하는가.
+    (실패, 경고). 실패: 오늘 앞선 발송본이 이미 말한 '이번 주 (남은) 거래일 N일'을 또 씀
+    [실제: 사용자 전달 12/22 '이번 주 남은 거래일 2일'이 아침·12:30·마감에 반복]. 경고: 8글자 이상 같은 구절."""
+    mine = checkpoint_lines(text) + split_sentences(remarks.extract(text))
+    if not mine:
+        return [], []
+    fails, warns = [], []
+    earlier = snap.get("sent_today_points") or []
+    said = [p for p in earlier if p.get("trading_days")]
+    if said:
+        hit = next((m for m in mine if TRADING_DAYS.search(m)), None)
+        if hit:
+            fails.append(f"오늘 앞선 발송본({said[0].get('time', '?')})이 이미 말한 거래일 수를 또 씀: "
+                         f"'{TRADING_DAYS.search(hit).group(0)}' → 빼기")
+    others = [("전문가·일정 섹션", l) for l in _section_lines(text, ("전문가", "일정"))]
+    others += [(f"오늘 {p.get('time', '?')} 발송본", l) for p in earlier for l in p.get("lines") or []]
+    for m in mine:
+        for where, o in others:
+            same = [f for f in common_phrases(m, o) if len(f) >= 8]
+            if same:
+                warns.append(f"체크포인트·한마디가 {where} 문장을 되풀이: {', '.join(same[:2])}")
+                break
+    return fails, sorted(set(warns))[:3]

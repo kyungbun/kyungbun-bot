@@ -272,6 +272,58 @@ def check_flow_turn(text: str, snap: dict) -> list[str]:
     return [f"첫 문장에 수급 전환이 없음: {t['text']}" for t in missing[:1]]
 
 
+# 12/22 [7]: 지시문 항목 이름이 본문 줄 머리에 새어 나옴 [실제: 사용자 전달 12/22 '• 아침 체크포인트 반도체: 삼성전자 …']
+LABEL_LEAK = re.compile(r"^\s*[•·-]\s*(?P<label>(?:아침|오전|10시|10:00)\s?체크포인트(?:\s?결과)?|체크포인트\s?결과|"
+                        r"DATA\s?\w+)\s*[:：]?\s*(?=\S)", re.M)
+
+
+def check_label_leak(text: str) -> list[str]:
+    out = [f"내부 라벨이 본문에 나옴: '{m.group('label')}' → '• 반도체: …'처럼 업종·종목 이름으로 시작"
+           for m in LABEL_LEAK.finditer(text)][:3]
+    # 12/22 [8]: 출처가 도메인 [실제: 사용자 전달 12/22 전문가 출처 'ziksir.com'] → 매체명으로, 모르면 그 코멘트 빼기
+    out += [f"출처가 도메인: '{m.group(1)}' → 매체명으로 쓰거나(모르면) 그 코멘트 빼기"
+            for m in DOMAIN_SOURCE.finditer(text)][:3]
+    return out
+
+
+DOMAIN_SOURCE = re.compile(r"[(（]\s*((?:[a-z0-9-]+\.)+(?:com|co\.kr|kr|net|org|io|news))\s*[)）]", re.I)
+
+
+def valuation_warnings(text: str, snap: dict) -> list[str]:
+    """12/22 [10]: 본문에 상식 범위를 벗어난 밸류에이션 숫자(PER 3.5배 등) → 검수 경고. 수집 단계 경고(expert_views)도 함께."""
+    from .sources import experts as _ex
+    out = [f"밸류에이션 숫자 확인 필요: {p} → 빼거나 원문 확인" for p in _ex.valuation_problems(text)]
+    for v in snap.get("expert_views") or []:
+        for p in v.get("valuation_warnings") or []:
+            out.append(f"전문가 기사 밸류에이션 숫자 확인 필요({v.get('firm', '')} {v.get('name', '')}): {p}")
+    return list(dict.fromkeys(out))
+
+
+FIRST_ACTOR = re.compile(r"외국인|기관|개인|기타법인|연기금|금융투자")
+
+
+def check_headline_index(text: str, snap: dict) -> list[str]:
+    """12/22 [6]: 장중·마감 첫 인사는 지수 등락을 먼저, 수급 전환은 그 뒤
+    [실제: 사용자 전달 12/22 10:00 헤드라인이 기관 전환만 말하고 코스피 -1.53% 빠뜨림]."""
+    if snap.get("kind") not in ("early", "midday", "closing"):
+        return []
+    kospi = next((r for r in snap.get("kr_indexes") or [] if r.get("name") == "코스피"
+                  and r.get("change_pct") is not None), None)
+    if not kospi:
+        return []
+    body = [l.strip() for l in text.splitlines() if l.strip() and not l.startswith("🧪 스냅샷 재현")]
+    first = body[1] if len(body) > 1 else ""
+    m = re.search(r"코스피[^.\n]{0,25}?\d+\.\d+%", first)
+    a = FIRST_ACTOR.search(first)
+    if not a and not snap.get("flow_turns"):          # 수급을 말하지 않는 인사(비상용 초안 등)는 그대로
+        return []
+    if not m:
+        return [f"첫 인사에 코스피 등락률 없음: '{first[:40]}' → 지수 등락(코스피 {kospi['change_pct']:+.2f}%)을 먼저"]
+    if a and a.start() < m.start():
+        return [f"첫 인사가 수급을 지수 등락보다 먼저 씀: '{first[:40]}' → 지수 등락 먼저, 수급 전환은 그 뒤"]
+    return []
+
+
 TURN_WORDS = re.compile(r"(?P<a1>외국인|기관|개인|기타법인)[^.\n]{0,20}?(?P<s1>순매수|순매도|매수|매도)\s?(?:우위)?로\s?(?:돌아|전환)|"
                         r"(?P<s2>순매수|순매도|매수|매도)\s?(?:우위)?로\s?(?:돌아선|돌아섰던|전환한|전환된)\s?(?P<a2>외국인|기관|개인|기타법인)")
 
@@ -366,7 +418,8 @@ def check_remark_events(text: str, snap: dict) -> list[str]:
     from .sources.halts import EVENT_TERMS
     import json as _json
     rem, body = remark_of(text)
-    data = _json.dumps({k: v for k, v in snap.items() if k not in ("recent_remarks", "previous_sent", "previous_sent_today")},
+    data = _json.dumps({k: v for k, v in snap.items() if k not in ("recent_remarks", "previous_sent", "previous_sent_today",
+                                                              "sent_today_points")},
                        ensure_ascii=False, default=str)
     fails = []
     for t in sorted(set(m.group() for m in EVENT_TERMS.finditer(rem))):
@@ -653,6 +706,29 @@ def check_mover_pcts(text: str) -> list[str]:
     return fails
 
 
+GAINER_MIN_PCT = 3.0       # 12/22 [11]: 🔥 오전 강세 종목 최소 등락률 [실제: 사용자 전달 12/22 12:30 현대차 +0.48% 포함]
+
+
+def check_mover_threshold(text: str) -> list[str]:
+    """'🔥 오전 강세 종목' 섹션 종목은 +3% 이상."""
+    fails, side = [], None
+    for line in text.splitlines():
+        st = line.strip()
+        if not st:
+            continue
+        if not st.startswith(("•", "-", "·")):
+            side = "up" if re.search(r"오전\s?강세\s?종목", st) else None
+            continue
+        if not side:
+            continue
+        head = REASON_SPLIT.split(SOURCE_TAIL.sub("", st.lstrip("•-· ")), maxsplit=1)[0]
+        for m in re.finditer(r"(?P<name>[^\s,·]+)\s*(?:🔺|🔽)?\s*(?P<pct>[+-]?\d+(?:\.\d+)?)\s*%", head):
+            v = float(m["pct"])
+            if v < GAINER_MIN_PCT:
+                fails.append(f"강세 종목 기준 미달: '{m['name']} {m['pct']}%' (+{GAINER_MIN_PCT:.0f}% 이상만)")
+    return fails
+
+
 def _feature_lines(text: str) -> list[str]:
     out, inside = [], False
     for line in text.splitlines():
@@ -914,12 +990,17 @@ def check_rule_leak(text: str, snap: dict) -> list[str]:
 def check_upcoming_kept(text: str, snap: dict) -> list[str]:
     """12/18 [H3]3: 마감 '다음 주 체크포인트'에는 DATA upcoming_key(다음 주 주요 일정 D-N)를 빠짐없이."""
     # 12/21 [11]: 마감 체크포인트 전체로 넓힘 (내일·이번 주 남은 일정도 DATA tomorrow_events·upcoming_key 를 빠짐없이)
-    if snap.get("kind") != "closing":
+    # 12/22 [4]: 아침 '⏳ 다가오는 주요 일정'도 DATA upcoming_key(이번 주 남은 경제지표 포함)를 빠짐없이
+    if snap.get("kind") == "morning":
+        title, todo = "다가오는 주요 일정", list(snap.get("upcoming_key") or [])
+    elif snap.get("kind") == "closing":
+        title = str(snap.get("checkpoint_title") or "체크포인트")
+        todo = list(snap.get("tomorrow_events") or []) + list(snap.get("upcoming_key") or [])
+    else:
         return []
-    title = str(snap.get("checkpoint_title") or "체크포인트")
     out = []
     flat = re.sub(r"\s", "", text)
-    for u in list(snap.get("tomorrow_events") or []) + list(snap.get("upcoming_key") or []):
+    for u in todo:
         u = u if isinstance(u, str) else str(u.get("text") or "")
         name = re.sub(r"^(?:\d{1,2}/\d{1,2}\([월화수목금토일]\)\s*)?(?:\d{1,2}:\d{2}\s*)?(?:\S+\s)?", "", u).split(" (")[0]
         if name and re.sub(r"\s", "", name) not in flat:
@@ -1164,6 +1245,9 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     out += core_theme_warnings(snap)
     out += person_warnings(text, snap)
     out += check_flow_turn(text, snap)
+    out += check_headline_index(text, snap)
+    out += repeat.cross_repeat(text, snap)[1]
+    out += valuation_warnings(text, snap)
     from . import usnews
     out += usnews.check_moves(text, snap)[1]
     out += snap.get("release_warnings") or []
@@ -1533,6 +1617,30 @@ def check_us_failures(text: str, snap: dict) -> list[str]:
     return out
 
 
+BASIS_YESTERDAY = re.compile(r"전일\s?서울\s?종가|전일\s?미국\s?정규장")
+
+
+def check_basis_dates(text: str) -> list[str]:
+    """12/22 [2]: 원/달러·미국 선물 기준은 요일과 상관없이 실제 날짜 ('12/21(월) 서울 종가 대비')."""
+    return [f"기준에 '전일' 사용: '{m.group(0)}' → DATA vs 의 날짜 그대로" for m in BASIS_YESTERDAY.finditer(text)]
+
+
+def check_price_decimals(text: str, snap: dict) -> list[str]:
+    """12/22 [5]: 시세 가격(지수·선물·원자재·환율·비트코인)은 소수 둘째 자리 [실제: 사용자 전달 12/22 '금 3,634.6',
+    '나스닥100 선물 28,003' vs 'S&P500 선물 7,406.75']. 금리(bp 항목)는 제외."""
+    rows = [r for k in ("global_markets", "us_futures", "kr_indexes", "fx", "kr_previous_close")
+            for r in (snap or {}).get(k) or [] if isinstance(r, dict)]
+    names = sorted({_short(r["name"]) for r in rows if r.get("name") and r.get("price") is not None
+                    and r.get("change_bp") is None}, key=len, reverse=True)
+    out = []
+    for ln in text.splitlines():
+        for n in names:
+            for m in re.finditer(_name_pattern(n) + r"(?:\([^)]*\))?\s+(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?![\d%.,])(?=\s*(?:🔺|🔽|원|달러|0\.00%|$))", ln):
+                if len(m.group(2) or "") != 3:
+                    out.append(f"가격 소수 자리: '{n} {m.group(1)}{m.group(2) or ''}' → 소수 둘째 자리")
+    return sorted(set(out))
+
+
 def check_us(text: str, snap: dict) -> list[str]:
     """미국 채널 전용 (2026-12-19): '간밤'은 직전 세션이 바로 전날 밤일 때만, 국내 전용 항목(코스피·수급·EWY·사이드카) 금지."""
     out = []
@@ -1591,6 +1699,12 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_break_words(text, snap)
     fails += check_morning_basis(text, snap)
     fails += check_remark_facts(text, snap)
+    fails += check_basis_dates(text)                 # 12/22 검토 반영
+    fails += check_label_leak(text)
+    fails += check_mover_threshold(text)
+    from . import repeat as _repeat
+    fails += _repeat.cross_repeat(text, snap)[0]
+    fails += check_price_decimals(text, snap)
     fails += check_trading_days(text, snap)          # 12/21 regen 보고서 반영 (K1~K5, U3)
     fails += check_holiday_claims(text, snap)
     fails += check_flow_causal(text, snap)

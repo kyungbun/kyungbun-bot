@@ -184,7 +184,7 @@ def test_k7_ewy_dollar_and_futures_time_once():
             "basis": {"kr_open": "EWY 12/18(금) 미국 종가 · 선물 휴장 전 마지막 시세 12/19(토) 06:59"}}
     text = TemplateWriter().write(snap, "flat")
     assert "• 한국 ETF(EWY) 125.38달러 🔺+1.20%" in text
-    assert "• 나스닥100 선물 26,500 🔺+0.38% (지난 금요일(12/18) 미국 정규장 마감 이후)" in text
+    assert "• 나스닥100 선물 26,500.00 🔺+0.38% (지난 금요일(12/18) 미국 정규장 마감 이후)" in text
     assert validate.check_morning_basis(text, snap) == []
     head = "🇰🇷 국장 출발 신호 (EWY 12/18(금) 미국 종가 · 선물 휴장 전 마지막 시세 12/19(토) 06:59)\n"
     no_usd = head + "• 한국 ETF(EWY) 125.38 🔺+1.20%"

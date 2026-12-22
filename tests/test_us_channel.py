@@ -209,9 +209,10 @@ def test_premarket_parser_real_fixture():
 
 # ---------- 프롬프트 ----------
 def test_domestic_prompt_unchanged_and_us_prompt():
-    # 국내 프롬프트는 미국 작업이 건드리지 않음: 마지막 국내 프롬프트 변경(12/21 regen 보고서 반영 K1·K3·U3) 원문과 글자 하나까지 같아야 함
-    # (12/19·12/21 원문은 system_prompt_kr_20261219.txt·20261221.txt 에 그대로 보관) [실제: 12/22 커밋의 SYSTEM_PROMPT]
-    before = (FIX / "system_prompt_kr_20261222.txt").read_text(encoding="utf-8")
+    # 국내 프롬프트는 미국 작업이 건드리지 않음: 마지막 국내 프롬프트 변경(12/22 브리핑 검토 반영 규칙 28·29 등) 원문과 글자 하나까지 같아야 함
+    # (12/19·12/21·12/22 regen 원문은 system_prompt_kr_20261219.txt·20261221.txt·20261222.txt 에 그대로 보관)
+    # [실제: 12/22 검토 반영 커밋의 SYSTEM_PROMPT]
+    before = (FIX / "system_prompt_kr_20261222b.txt").read_text(encoding="utf-8")
     assert writer.SYSTEM_PROMPT == before
     us = writer.system_for("us_close")
     assert "경분이네 미국주식 브리핑" in us and "서학개미" in us and "2,200" in us

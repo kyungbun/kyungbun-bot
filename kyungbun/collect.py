@@ -249,7 +249,6 @@ def _same_prev_close(day: date, rows: list[dict]) -> list[str]:
     return state.apply_prev_close([r for r in rows if r not in missing], prev)
 
 
-FX_VS = "전일 서울 종가 대비"
 FUTURES_SYMBOLS = {"ES=F", "NQ=F"}
 KR_OPEN_SYMBOLS = {"EWY"}        # 국장 출발 신호 블록 (미국 종가 기준)
 
@@ -273,8 +272,9 @@ def apply_seoul_fx(rows: list[dict], today: date, kind: str, now: datetime, sett
         errors.append(f"원/달러: {prev_day.month}/{prev_day.day} 서울 종가(15:30)를 못 받아 야후 직전 종가 대비로 표시")
         fx["vs"] = "야후 직전 종가 대비"
         return
-    # 직전 개장일이 어제면 '전일 서울 종가 대비', 주말·휴일을 건너뛰었으면 '12/4(금) 서울 종가 대비'
-    vs = FX_VS if (today - prev_day).days == 1 else f"{_day_label(prev_day)} 서울 종가 대비"
+    # 12/22 [2]: 요일과 상관없이 항상 실제 날짜 '12/21(월) 서울 종가 대비' (전엔 직전 개장일이 어제면 '전일')
+    # [실제: 사용자 전달 12/22 아침·10:00·12:30·마감 모두 '전일 서울 종가 대비']
+    vs = f"{_day_label(prev_day)} 서울 종가 대비"
     if close_today:
         fx["price"] = close_today
     change = fx["price"] - base
@@ -344,8 +344,11 @@ def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors, vs: s
         today = now.astimezone(tz).date() if now.tzinfo else now.date()
         # 12/21 [5]: 월요일·휴장 다음 날에는 '전일' 대신 실제 날짜 ('지난 금요일(12/18) 미국 정규장 마감 대비')
         word = session_label(base_day, today, "전일")
+        adjacent = word == "전일"
+        if adjacent:                                   # 12/22 [2]: 바로 전날이어도 '전일' 대신 '12/21(월)' (vs 가 있을 때)
+            word = _day_label(base_day)
         label = (vs.replace("전일", word, 1) if vs else
-                 f"미국 정규장 마감 {hm} 이후" if word == "전일" else f"{word} 미국 정규장 마감 이후")
+                 f"미국 정규장 마감 {hm} 이후" if adjacent else f"{word} 미국 정규장 마감 이후")
         pts = s.get("price_ts")
         if pts and now.timestamp() - pts > FUT_STALE_SEC:  # 12/21 [1]: 선물 휴장 중(재개 08:00 전) → 마지막 시세 시각
             pt = datetime.fromtimestamp(pts, tz)
@@ -637,14 +640,20 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool, ne
     by_day = {d["date"]: d["items"] for d in grouped}
     far = sorted([i for i in items if i["kst_date"] > tomorrow and i.get("priority", 2) <= 1],
                  key=lambda i: (i["kst_date"], i["kst"] is None, i["kst"] or datetime.min.replace(tzinfo=settings.tz)))
-    if closing:
-        # 12/21 [11]: 주요 일정(1순위)이 있는 날의 다른 미국 지표(GDP 등 2순위, 실적 제외)도 같이 [실제: 12/23 PCE 와 같은 날 GDP 빠짐]
-        days_ = {i["kst_date"] for i in far[:up_max]}
-        extra = [i for i in items if i["kst_date"] in days_ and i.get("priority", 2) == 2 and "🇺🇸" in i.get("text", "")
-                 and not i.get("earnings") and i not in far]
-        far = sorted(far[:up_max] + extra, key=lambda i: (i["kst_date"], i["kst"] is None,
-                                                          i["kst"] or datetime.min.replace(tzinfo=settings.tz)))
-        up_max = len(far)
+    # 12/21 [11]: 주요 일정(1순위)이 있는 날의 다른 미국 지표(GDP 등 2순위, 실적 제외)도 같이 [실제: 12/23 PCE 와 같은 날 GDP 빠짐]
+    # 12/22 [4]: 아침·마감 모두 이번 주(다음 거래일이 다음 주면 그 주) 남은 경제지표(2순위, 실적 제외)를 전부
+    # [실제: 사용자 전달 12/22 아침·마감에 12/24(목) 22:30 신규 실업수당 청구건수 없음]
+    days_ = {i["kst_date"] for i in far[:up_max]}
+    week_end = tomorrow + timedelta(days=4 - tomorrow.weekday()) if next_week else today + timedelta(days=4 - today.weekday())
+
+    def _this_week(i):
+        d = i["kst_date"]       # 금요일 밤 → 토요일 새벽(06시 전) 발표까지 이번 주
+        return d <= week_end or (d == week_end + timedelta(days=1) and i.get("kst") and i["kst"].hour < NIGHT_UNTIL_HOUR)
+    extra = [i for i in items if i["kst_date"] > tomorrow and i.get("priority", 2) == 2 and not i.get("earnings")
+             and i not in far and (i["kst_date"] in days_ or _this_week(i))]
+    far = sorted(far[:up_max] + extra, key=lambda i: (i["kst_date"], i["kst"] is None,
+                                                      i["kst"] or datetime.min.replace(tzinfo=settings.tz)))
+    up_max = len(far)
     upcoming = []
     for i in far[:up_max]:
         d = i["kst_date"]
