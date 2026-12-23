@@ -429,7 +429,7 @@ def session_reaction(release: datetime, now: datetime, daily_of=None) -> str:
     if et >= close or now < close + timedelta(minutes=20):
         return ""
     daily_of = daily_of or _daily_closes
-    parts = []
+    parts, prev_day = [], None
     for sym, label, unit in SESSION:
         try:
             rows = [(d, c) for d, c in daily_of(sym) if d <= sess]
@@ -438,8 +438,11 @@ def session_reaction(release: datetime, now: datetime, daily_of=None) -> str:
         if len(rows) < 2 or rows[-1][0] != sess:
             continue
         prev, last = rows[-2][1], rows[-1][1]
+        prev_day = prev_day or rows[-2][0]
         parts.append(f"{label} {(last - prev) * 100:+.1f}bp" if unit == "bp" else f"{label} {(last - prev) / prev * 100:+.2f}%")
-    return f"미국장 하루 반응({sess:%m/%d} 종가, 전일 종가 대비): " + " · ".join(parts) if parts else ""
+    # 12/23 [11]: '전일 종가 대비' 대신 실제 날짜
+    base = f"{prev_day:%m/%d} 종가 대비" if prev_day else "직전 종가 대비"
+    return f"미국장 하루 반응({sess:%m/%d} 종가, {base}): " + " · ".join(parts) if parts else ""
 
 
 # ---------- 미국 대형주 실적 결과 (12/10 요청: 일정에 있던 실적은 발표 뒤 첫 브리핑에 EPS 결과) ----------

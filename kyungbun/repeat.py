@@ -76,7 +76,9 @@ def previous_sent_today(kind: str, now: datetime, path: Path | None = None) -> d
     return _ref(max(sent, key=lambda d: d.get("created_at", "")), "오늘 직전 발송본")
 
 
-TRADING_DAYS = re.compile(r"(?:남은|이번\s?주)[^.\n]{0,12}?거래일[^.\n]{0,6}?\d+\s?일|거래일(?:은|이)?\s?\d+\s?일")
+# 12/23 [14]: '남은 거래일은 이틀'·'거래일 하루' 같은 고유어, 괄호 날짜도 [실제: 사용자 전달 12/23 아침·12:30·마감 모두 '이번 주 남은 거래일 N일']
+_DAYS = r"(?:\d+\s?(?:거래)?일|하루|이틀|사흘|나흘|닷새)"
+TRADING_DAYS = re.compile(rf"(?:남은|이번\s?주)[^.\n]{{0,15}}?거래일[^.\n]{{0,15}}?{_DAYS}|거래일(?:은|이|도)?\s?(?:\([^)]*\)\s?)?{_DAYS}")
 
 
 def sent_today_points(kind: str, now: datetime, path: Path | None = None) -> list[dict]:
@@ -214,16 +216,17 @@ def cross_repeat(text: str, snap: dict) -> tuple[list[str], list[str]]:
     (실패, 경고). 실패: 오늘 앞선 발송본이 이미 말한 '이번 주 (남은) 거래일 N일'을 또 씀
     [실제: 사용자 전달 12/22 '이번 주 남은 거래일 2일'이 아침·12:30·마감에 반복]. 경고: 8글자 이상 같은 구절."""
     mine = checkpoint_lines(text) + split_sentences(remarks.extract(text))
-    if not mine:
-        return [], []
     fails, warns = [], []
     earlier = snap.get("sent_today_points") or []
     said = [p for p in earlier if p.get("trading_days")]
-    if said:
-        hit = next((m for m in mine if TRADING_DAYS.search(m)), None)
+    if said:                                   # 12/23 [14]: 체크포인트·한마디뿐 아니라 본문 전체 (제목 줄 제외)
+        body = [l for l in text.splitlines()[1:] if l.strip()]
+        hit = next((m for m in body if TRADING_DAYS.search(m)), None)
         if hit:
             fails.append(f"오늘 앞선 발송본({said[0].get('time', '?')})이 이미 말한 거래일 수를 또 씀: "
                          f"'{TRADING_DAYS.search(hit).group(0)}' → 빼기")
+    if not mine:
+        return fails, warns
     others = [("전문가·일정 섹션", l) for l in _section_lines(text, ("전문가", "일정"))]
     others += [(f"오늘 {p.get('time', '?')} 발송본", l) for p in earlier for l in p.get("lines") or []]
     for m in mine:
@@ -233,3 +236,43 @@ def cross_repeat(text: str, snap: dict) -> tuple[list[str], list[str]]:
                 warns.append(f"체크포인트·한마디가 {where} 문장을 되풀이: {', '.join(same[:2])}")
                 break
     return fails, sorted(set(warns))[:3]
+
+
+def drop_sent_today_repeats(text: str, snap: dict) -> tuple[str, list[str]]:
+    """12/23 [14]: 같은 날 이미 보낸 브리핑에 있던 문장이면 발송 전에 뺌 → (고친 글, 뺀 것 목록).
+    ① 오늘 앞선 발송본이 이미 말한 이번 주 (남은) 거래일 수 문장 ② 앞선 발송본 체크포인트·한마디와 글자 그대로 같은 문장."""
+    earlier = (snap or {}).get("sent_today_points") or []
+    if not earlier or not text:
+        return text, []
+    said = any(p.get("trading_days") for p in earlier)
+    before = {_norm(l) for p in earlier for l in p.get("lines") or [] if _norm(l)}
+    lines, dropped = text.splitlines(), []
+    out = lines[:1]
+    for line in lines[1:]:
+        st = line.strip()
+        if not st or st.startswith("⚠️"):
+            out.append(line)
+            continue
+        bullet = re.match(r"^(\s*[•·-]\s*)", line)
+        head = bullet.group(1) if bullet else ""
+        mark = remarks.MARK if remarks.MARK in line else ""
+        body = line[len(head):]
+        prefix = ""
+        if mark:
+            prefix, body = body.split(mark, 1)
+            prefix += mark + " "
+            body = body.strip()
+        kept = []
+        for sent in split_sentences(body) or [body]:
+            if (said and TRADING_DAYS.search(sent)) or (_norm(sent) and _norm(sent) in before):
+                dropped.append(sent)
+                continue
+            kept.append(sent)
+        if not kept and (head or not mark):
+            if body.strip():
+                continue                       # 문장이 전부 빠진 줄은 통째로 뺌
+        out.append(head + prefix + " ".join(kept) if (kept or mark) else line)
+    if not dropped:
+        return text, []
+    from .writer import drop_empty_sections
+    return drop_empty_sections("\n".join(out)), dropped

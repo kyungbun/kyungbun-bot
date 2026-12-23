@@ -458,6 +458,10 @@ class BriefingBot:
             log.exception("writer failed")
             text = TemplateWriter().write(snap, mood)
             note = f"AI 작성 실패로 숫자만 넣은 비상 초안입니다 ({type(e).__name__}: {str(e)[:150]})"
+        # 12/23 [14]: 같은 날 이미 보낸 브리핑에 있던 문장(이번 주 남은 거래일 수 등)은 발송 전에 뺌
+        text, dropped = repeat.drop_sent_today_repeats(text, snap)
+        if dropped:
+            note = (note + "\n" if note else "") + "✂️ 오늘 앞선 발송본과 같은 문장 자동 제외: " + " / ".join(d[:30] for d in dropped[:3])
 
         sc = self.s.briefings[kind]
         dtz = sc.tz or self.s.tz                 # 미국 프리뷰는 뉴욕 시간 마감 (국내는 지금과 같음)

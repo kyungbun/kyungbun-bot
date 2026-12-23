@@ -191,7 +191,7 @@ def test_us_pre_snapshot_and_template():
     assert [r["symbol"] for r in snap["us_premarket"]] == ["NVDA", "AAPL"]      # 값 없는 TSLA 는 줄 없음
     text = TemplateWriter().write(snap, mood.pick_mood(snap))
     assert "프리마켓" in text and "엔비디아 176.40달러 🔽-2.00%" in text and "테슬라" not in text
-    assert text.endswith(DISCLAIMER) and len(text) <= 1500
+    assert text.endswith(DISCLAIMER) and len(text) <= 2000
     assert validate.check(text, snap) == []
 
 
@@ -209,14 +209,14 @@ def test_premarket_parser_real_fixture():
 
 # ---------- 프롬프트 ----------
 def test_domestic_prompt_unchanged_and_us_prompt():
-    # 국내 프롬프트는 미국 작업이 건드리지 않음: 마지막 국내 프롬프트 변경(12/22 브리핑 검토 반영 규칙 28·29 등) 원문과 글자 하나까지 같아야 함
-    # (12/19·12/21·12/22 regen 원문은 system_prompt_kr_20261219.txt·20261221.txt·20261222.txt 에 그대로 보관)
-    # [실제: 12/22 검토 반영 커밋의 SYSTEM_PROMPT]
-    before = (FIX / "system_prompt_kr_20261222b.txt").read_text(encoding="utf-8")
+    # 국내 프롬프트는 미국 작업이 건드리지 않음: 마지막 국내 프롬프트 변경(12/23 브리핑 검토 반영 규칙 30~32 등) 원문과 글자 하나까지 같아야 함
+    # (12/19·12/21·12/22 원문은 system_prompt_kr_20261219.txt·20261221.txt·20261222.txt·20261222b.txt 에 그대로 보관)
+    # [실제: 12/23 검토 반영 커밋의 SYSTEM_PROMPT]
+    before = (FIX / "system_prompt_kr_20261223.txt").read_text(encoding="utf-8")
     assert writer.SYSTEM_PROMPT == before
     us = writer.system_for("us_close")
     assert "경분이네 미국주식 브리핑" in us and "서학개미" in us and "2,200" in us
-    assert "1,500" in writer.system_for("us_pre")
+    assert "2,000" in writer.system_for("us_pre")          # 12/23: 프리뷰 보강으로 1,500 → 2,000
 
 
 # ---------- 4. 미국 지수 속보 ----------

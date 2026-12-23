@@ -72,7 +72,7 @@ def _name_pattern(n: str) -> str:
 
 
 # 마감시황 P1-4 섹션 제목 (시세로 확인되는 사실, 여러 시점 값을 잇는 줄)
-PATH_HEAD = re.compile(r"장중 흐름|테마의 결말|아침 신호|속보 결말|^🚨|발표 결과")   # 발표 결과는 releases.check 로 따로 대조
+PATH_HEAD = re.compile(r"장중 흐름|테마의 결말|아침 신호|속보 결말|^🚨|발표 결과|마감 때 대비|국내 장과 연결")   # 12/23: 프리뷰 두 섹션은 check_us_pre_paths   # 발표 결과는 releases.check 로 따로 대조
 
 
 def check_numbers(text: str, snap: dict) -> list[str]:
@@ -302,6 +302,35 @@ def valuation_warnings(text: str, snap: dict) -> list[str]:
 FIRST_ACTOR = re.compile(r"외국인|기관|개인|기타법인|연기금|금융투자")
 
 
+HEADLINE_MAX_SENTENCES = 2
+HEADLINE_MIN_EOK = 200          # 12/23 [13]: ±200억 미만 수급은 헤드라인에 안 씀 [실제: 사용자 전달 12/23 마감 '코스닥 기타법인 +104억']
+LONG_TURN_DAYS = 10             # 12/23 [12]: 10거래일 이상 연속 기록이 끊기면 헤드라인 우선 [실제: 12/23 10:00 외국인 12일 만의 순매수 전환 빠짐]
+_EOK = re.compile(r"(?<!조\s)(?<![\d,조])([+-]?)(\d{1,3}(?:,\d{3})*|\d+)\s?억")
+
+
+def check_headline_rules(text: str, snap: dict) -> list[str]:
+    from . import repeat
+    if (snap or {}).get("kind") not in ("morning", "early", "midday", "closing"):
+        return []
+    first = repeat.opening(text)
+    if not first:
+        return []
+    out = []
+    sents = [x for x in re.split(r"(?<=[.!?])\s+", first.strip()) if x.strip()]
+    if len(sents) > HEADLINE_MAX_SENTENCES:
+        out.append(f"헤드라인이 {len(sents)}문장 → {HEADLINE_MAX_SENTENCES}문장 이내")
+    for m in _EOK.finditer(first):
+        v = int(m.group(2).replace(",", ""))
+        if v < HEADLINE_MIN_EOK:
+            out.append(f"헤드라인에 작은 수급 금액: '{m.group(0)}' (±{HEADLINE_MIN_EOK}억 미만은 헤드라인에 쓰지 않음)")
+    if snap.get("kind") in ("early", "midday", "closing"):
+        for t in snap.get("flow_turns") or []:
+            if (t.get("days") or 0) >= LONG_TURN_DAYS and not (t.get("actor", "") in first
+                                                             and re.search(r"전환|돌아|만에|끊", first)):
+                out.append(f"헤드라인에 긴 연속 기록 전환 없음: {t.get('text', '')[:50]} ({LONG_TURN_DAYS}거래일 이상은 헤드라인 우선)")
+    return out
+
+
 def check_headline_index(text: str, snap: dict) -> list[str]:
     """12/22 [6]: 장중·마감 첫 인사는 지수 등락을 먼저, 수급 전환은 그 뒤
     [실제: 사용자 전달 12/22 10:00 헤드라인이 기관 전환만 말하고 코스피 -1.53% 빠뜨림]."""
@@ -390,12 +419,19 @@ def remark_of(text: str) -> tuple[str, str]:
 
 
 def check_remark_tone(text: str, snap: dict) -> list[str]:
-    """한마디 구조 검사 (12/13 P1-3): 감정 짐작·권유 어미면 실패. 같은 끝맺음은 remark_ending_warnings(경고)."""
-    from . import remarks
+    """한마디 구조 검사 (12/13 P1-3): 감정 짐작·권유 어미면 실패. 같은 끝맺음은 remark_ending_warnings(경고).
+    12/23 [9]: 헤드라인(첫 인사)과 체크포인트에도 감정 짐작·권유 어미 검사 [실제: 사용자 전달 12/23 아침 헤드라인·체크포인트 통과]."""
+    from . import remarks, repeat
     rem = remarks.extract(text)
-    if not rem:
-        return []
-    return [f"한마디 톤: {p}" for p in remarks.tone_problems(rem, [])]
+    out = [f"한마디 톤: {p}" for p in remarks.tone_problems(rem, [])] if rem else []
+    for label, parts in (("헤드라인", [repeat.opening(text)]), ("체크포인트", repeat.checkpoint_lines(text))):
+        for part in parts:
+            for s in remarks._sentences(part or ""):
+                m = remarks.ADVICE.search(s) or remarks.EMOTION_GUESS.search(s)
+                if m:
+                    out.append(f"{label} 톤: '{m.group(0).strip()}' (권유·감정 짐작으로 쓰지 않음)")
+                    break
+    return out
 
 
 def remark_ending_warnings(text: str, snap: dict | None) -> list[str]:
@@ -643,7 +679,7 @@ def check_stock_reasons(text: str) -> list[str]:
     return fails
 
 
-DRIVER_HEAD = re.compile(r"재료|움직인")
+DRIVER_HEAD = re.compile(r"^(?!.*프리마켓 재료).*(?:재료|움직인)")   # 12/23 [1]: 미국 프리뷰 '📰 프리마켓 재료'는 이유 없으면 숫자만 (사건 없음 삭제 제외)
 INDEX_SUBJECT = re.compile(r"^(?:코스피|코스닥|국내\s*증시|국내증시|증시|지수|양대\s*지수|코스피·코스닥|코스피\s*·\s*코스닥)(?:[\s,·]|$)")
 INDEX_MOVE = re.compile(r"상승|하락|반등|전환|급락|급등|약세|강세|보합|오름|내림|출발|마감|만회|낙폭|상승폭|하락폭|돌파|회복|\d+%대")
 
@@ -759,6 +795,8 @@ def check_since_morning(text: str, snap: dict) -> list[str]:
             continue
         if "야간선물" in st:
             fails.append("아침 이후 달라진 점: 아침 신호는 국장 출발 신호(EWY·선물) 기준 - 야간선물(전문가 코멘트 속 지표) 쓰지 않기")
+        if re.search(r"신호\)\s?→[^\n]{0,15}신호(?:와\s?달리|대로)", st):     # 12/23 [15]
+            fails.append(f"아침 신호 줄에 같은 말 겹침: '{st[:40]}' → 'EWY -2.20% → 코스피는 오히려 +0.21%' 형식")
         if sig and not sig.get("agree") and SIGNAL_AGREE.search(st):
             fails.append(f"아침 신호 해석 오류: {sig['text']} 인데 '{SIGNAL_AGREE.search(st).group()}'라고 씀")
     return sorted(set(fails))
@@ -1617,7 +1655,8 @@ def check_us_failures(text: str, snap: dict) -> list[str]:
     return out
 
 
-BASIS_YESTERDAY = re.compile(r"전일\s?서울\s?종가|전일\s?미국\s?정규장")
+BASIS_YESTERDAY = re.compile(r"전일\s?서울\s?종가|전일\s?미국\s?정규장|전일\s?종가\s?대비")   # 12/23 [11]: 장중 헤드라인 '전일 종가 대비'
+
 
 
 def check_basis_dates(text: str) -> list[str]:
@@ -1652,6 +1691,117 @@ def check_us(text: str, snap: dict) -> list[str]:
     for w, what in US_BANNED:
         if w in text:
             out.append(f"미국 채널에 국내 전용 항목({what}): '{w}'")
+    return out
+
+
+# 12/23 [8]: 기사의 'S&P'가 신용평가사면 'S&P글로벌(신용평가사)' (S&P500 지수와 구분)
+SP_AGENCY = re.compile(r"S&P(?!\s?500|\s?글로벌|\s?\d)(?=[^.\n]{0,30}?(?:신용\s?등급|신용\s?평가|등급\s?(?:전망|강등|상향|하향)|국가\s?신용|강등|"
+                       r"\bAA|\bBBB|\bA[+-]))|(?:신용\s?등급|신용\s?평가|국가\s?신용)[^.\n]{0,30}?S&P(?!\s?500|\s?글로벌|\s?\d)")
+
+
+# 12/23 [10]: 체크포인트 이벤트는 일정 DATA 로 날짜가 확인될 때만 [실제: 사용자 전달 12/23 아침 '배당락 이후 자금 흐름' - 배당락은 이번 주 아님]
+CP_EVENTS = {"배당락": ("배당락",), "옵션만기": ("옵션만기", "옵션 만기", "동시만기", "만기일"),
+             "동시만기": ("동시만기", "옵션만기", "만기일"), "쿼드러플 위칭": ("쿼드러플", "위칭", "동시만기"),
+             "FOMC": ("FOMC",), "금통위": ("금통위", "금융통화위원회", "한국은행 기준금리"),
+             "CPI": ("CPI", "소비자물가"), "PCE": ("PCE",), "고용보고서": ("비농업", "고용"),
+             "MSCI": ("MSCI",), "리밸런싱": ("리밸런싱", "정기변경"), "잭슨홀": ("잭슨홀",)}
+SCHEDULE_KEYS = ("today_events", "tomorrow_events", "upcoming_key", "this_week_events", "kr_market_closures",
+                 "tonight_events", "next_night_events", "tonight_us", "next_week_events", "releases")
+
+
+def check_checkpoint_events(text: str, snap: dict) -> list[str]:
+    from . import repeat
+    import json as _json
+    cps = repeat.checkpoint_lines(text)
+    if not cps:
+        return []
+    data = _json.dumps({k: (snap or {}).get(k) for k in SCHEDULE_KEYS}, ensure_ascii=False, default=str)
+    out = []
+    for cp in cps:
+        for word, alts in CP_EVENTS.items():
+            if word in cp and not any(a in data for a in alts):
+                out.append(f"체크포인트 일정 근거 없음: '{word}' ('{cp[:30]}') → 일정 DATA 로 날짜가 확인될 때만")
+    return out
+
+
+def check_released_in_today(text: str, snap: dict) -> list[str]:
+    """12/23 [6]: 아침 '📅 오늘 일정'에 브리핑 시각 전(00:00~지금)에 이미 발표된 지표가 남으면 실패."""
+    if (snap or {}).get("kind") != "morning":
+        return []
+    now_hm = str(snap.get("as_of", ""))[11:16]
+    if not now_hm:
+        return []
+    return [f"오늘 일정에 이미 발표된 지표: '{ln.lstrip('•-· ')[:40]}' → 📢 발표 결과로"
+            for head, ls in _sections(text).items() if "오늘 일정" in head for ln in ls
+            if (m := re.match(r"^[•·-]\s*(\d{2}:\d{2}) ", ln)) and m.group(1) <= now_hm
+            and not re.search(r"실적|휴장|폐장", ln)]
+
+
+def check_bond_drivers(text: str, snap: dict) -> list[str]:
+    """12/23 [17]: 장중 '📰 재료'에 주식과 무관한 채권·금리 기사 → 실패 (남는 재료가 없으면 섹션째 생략)."""
+    if (snap or {}).get("kind") not in ("early", "midday"):
+        return []
+    from .newsclean import is_bond_only
+    return [f"재료에 채권·금리 기사: '{ln.lstrip('•-· ')[:40]}' → 빼기 (남는 재료가 없으면 섹션 생략)"
+            for head, ls in _sections(text).items() if "재료" in head for ln in ls if is_bond_only(ln)]
+
+
+def check_sp_agency(text: str) -> list[str]:
+    return [f"신용평가사 S&P 표기: '{m.group(0)[:30]}' → 'S&P글로벌(신용평가사)' (S&P500 지수와 구분)"
+            for m in SP_AGENCY.finditer(text)][:2]
+
+
+def check_commodity_unit(text: str, snap: dict) -> list[str]:
+    """12/23 [7]: 원자재 가격에 '달러' 단위 [실제: 사용자 전달 12/23 아침 'WTI 유가 84.52', '금 3,615.80' - 12/22 소수 자리 통일 뒤 회귀]."""
+    rows = [r for k in ("global_markets", "us_macro") for r in (snap or {}).get(k) or []
+            if isinstance(r, dict) and r.get("symbol") in writer.COMMODITY_SYMBOLS and r.get("name")]
+    out = []
+    for r in rows:
+        for m in re.finditer(_name_pattern(_short(r["name"])) + r"\s+(\d{1,3}(?:,\d{3})*\.\d{2})(?!\d)(?!\s?달러)", text):
+            out.append(f"원자재 단위 빠짐: '{m.group(0).strip()}' → '{m.group(1)}달러'")
+    return out
+
+
+def check_us_pre_paths(text: str, snap: dict) -> list[str]:
+    """12/23 [3][4]: '🔄 국내 마감 때 대비'·'🇰🇷 오늘 국내 장과 연결' 줄의 등락률은 DATA futures_since_closing·kr_link 값만."""
+    if snap.get("kind") != "us_pre":
+        return []
+    allowed = {}
+    for x in snap.get("futures_since_closing") or []:
+        allowed.setdefault("마감 때 대비", set()).update({round(x["then_pct"], 2), round(x["now_pct"], 2)})
+    link = snap.get("kr_link") or {}
+    vals = {round(k["change_pct"], 2) for k in link.get("kr") or []}
+    vals |= {round(r["change_pct"], 2) for r in snap.get("us_premarket") or [] if r.get("change_pct") is not None}
+    allowed["국내 장과 연결"] = vals
+    out = []
+    for head, ls in _sections(text).items():
+        for key, ok in allowed.items():
+            if key not in head:
+                continue
+            for ln in ls:
+                for m in re.finditer(r"([+-]?\d+\.\d+)\s?%", ln):
+                    if round(float(m.group(1)), 2) not in ok and round(-abs(float(m.group(1))), 2) not in ok \
+                            and round(abs(float(m.group(1))), 2) not in ok:
+                        out.append(f"{key} 숫자가 DATA 와 다름: '{m.group(0)}'")
+    return out
+
+
+def check_us_pre_movers(text: str, snap: dict) -> list[str]:
+    """12/23 [1]: 📰 프리마켓 재료는 DATA us_premarket_movers(±3% 이상)를 빠짐없이, 이유 기사가 없는 종목은 숫자만
+    [실제: 사용자 전달 12/22 us_pre 엔비디아 -5.13% 이유 없음]."""
+    if snap.get("kind") != "us_pre" or not snap.get("us_premarket_movers"):
+        return []
+    lines = []
+    for head, ls in _sections(text).items():
+        if "재료" in head:
+            lines += ls
+    out = []
+    for m in snap["us_premarket_movers"]:
+        hit = next((l for l in lines if m.get("name") and m["name"] in l), None)
+        if not hit:
+            out.append(f"프리마켓 재료 빠짐: {m.get('name')} {m['change_pct']:+.2f}% (±3% 이상 종목은 모두)")
+        elif not m.get("reason") and re.search(r"\s[-–—]\s|때문|영향|덕분|여파", hit):
+            out.append(f"프리마켓 재료 이유를 지어냄: '{hit[:40]}' (DATA 에 이유 기사 없음 → 숫자만)")
     return out
 
 
@@ -1701,6 +1851,12 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_remark_facts(text, snap)
     fails += check_basis_dates(text)                 # 12/22 검토 반영
     fails += check_label_leak(text)
+    fails += check_commodity_unit(text, snap)        # 12/23 [7]
+    fails += check_sp_agency(text)                    # 12/23 [8]
+    fails += check_checkpoint_events(text, snap)      # 12/23 [10]
+    fails += check_headline_rules(text, snap)         # 12/23 [12][13]
+    fails += check_bond_drivers(text, snap)           # 12/23 [17]
+    fails += check_released_in_today(text, snap)      # 12/23 [6]
     fails += check_mover_threshold(text)
     from . import repeat as _repeat
     fails += _repeat.cross_repeat(text, snap)[0]
@@ -1774,4 +1930,8 @@ def check_us_kind(text: str, snap: dict, judge=None, attribution_judge=None) -> 
     fails += check_us(text, snap)
     fails += check_range_claims(text, snap)           # 12/21 [U3]
     fails += check_us_failures(text, snap)            # 12/21 [U1][U2][U4]
+    fails += check_us_pre_movers(text, snap)          # 12/23 [1]
+    fails += check_us_pre_paths(text, snap)           # 12/23 [3][4]
+    fails += check_commodity_unit(text, snap)
+    fails += check_sp_agency(text)
     return fails

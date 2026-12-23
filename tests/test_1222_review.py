@@ -90,7 +90,7 @@ def test_morning_previous_kr_block_right_after_us():
     i_us, i_kr = text.index("미국장"), text.index("12/21(월) 국내 지수")
     assert i_us < i_kr < text.index("💱") < text.index("국장 출발 신호")
     assert text.count("국내 지수") == 1
-    assert "• 금 3,634.60 " in text                                          # [5] 소수 둘째 자리
+    assert "• 금 3,634.60달러 " in text                                      # [5] 소수 둘째 자리, 12/23 [7] 달러
 
 
 # ---------- [4] 이번 주 남은 경제지표 ----------

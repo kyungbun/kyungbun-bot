@@ -165,6 +165,7 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
         _upgrade_closing(snap, settings, now.date(), snap_dir, errors)
     _upgrade_1221(snap, settings, now, snap_dir)
     _upgrade_1222(snap, settings, now, snap_dir)
+    _upgrade_1223(snap, settings, now, snap_dir)
     return snap
 
 
@@ -256,6 +257,88 @@ def _upgrade_1221(snap: dict, settings, now: datetime, snap_dir: Path | None) ->
         _restore_closing_events(snap, settings, today, snap_dir)
         if snap.get("checkpoint_title") == "내일 체크포인트" and not snap.get("tomorrow_events"):
             snap["checkpoint_title"] = "이번 주 남은 일정"
+
+
+def _load_snap(day: date, kind: str, settings, snap_dir: Path | None) -> dict | None:
+    sp = find_snapshot(day, kind, None, snap_dir, settings)
+    if not sp:
+        return None
+    try:
+        return json.loads(sp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _upgrade_1223(snap: dict, settings, now: datetime, snap_dir: Path | None) -> None:
+    """12/22 밤~12/23 검토 반영을 그날 스냅샷 값만으로 다시 적용 (외부 요청 없음).
+    못 만드는 값(프리마켓 재료 기사 재검색, 금리·달러 실시간, 국내 대형주 종가, 내일 밤 일정, 아침 발표 결과 실제치)은
+    지어내지 않고 missing_values 에 남김."""
+    kind, today = snap.get("kind"), now.date()
+    missing = snap.setdefault("missing_values", [])
+    if kind == "us_pre":
+        from . import uspre_extra as ux
+        if "us_premarket_movers" not in snap:
+            snap["us_premarket_movers"] = ux.premarket_movers(snap.get("us_premarket") or [], snap.get("news") or [], now)
+        if "futures_since_closing" not in snap:
+            snap["futures_since_closing"] = ux.since_closing(snap.get("us_futures") or [],
+                                                             _load_snap(today, "closing", settings, snap_dir), now)
+        for key, what in (("us_macro", "미국 10년물·달러인덱스 실시간 값"), ("kr_link", "국내 대형주 종가(같은 업종)"),
+                          ("next_night_events", "내일 밤 미국 일정")):
+            if key not in snap:
+                missing.append(f"{what} (예전 스냅샷에 없음, 재현은 외부 요청 없음)")
+        return
+    if kind == "morning" and not snap.get("released_before_brief"):
+        from .collect import split_released_today
+        moved = split_released_today(snap, now)
+        if moved:
+            missing.append("아침 전에 발표된 지표 실제치 ("
+                           + ", ".join(m["name"] for m in moved) + ": 재현은 외부 요청 없음 → 일정에서만 뺌)")
+    if kind in ("early", "midday") and snap.get("news"):
+        from .newsclean import drop_bond_news
+        snap["news"], notes = drop_bond_news(snap["news"])
+        if notes:
+            snap.setdefault("news_audit", []).extend(notes)
+    sm = snap.get("since_morning") or {}
+    sig = sm.get("signal")
+    if sig and sig.get("ewy") is not None and sig.get("kospi") is not None:
+        kword = "코스피" if sig.get("agree") is None else "코스피도" if sig.get("agree") else "코스피는 오히려"
+        sig["text"] = f"아침 EWY {sig['ewy']:+.2f}% → {kword} {sig['kospi']:+.2f}%"
+    if kind == "midday" and sm and "flow_changes" not in sm:
+        from .collect import flow_changes_since
+        early = _load_snap(today, "early", settings, snap_dir)
+        if early:
+            sm["flow_changes"] = flow_changes_since(early, snap)
+        else:
+            missing.append("10:00 스냅샷 (수급 방향 전환 비교 못 함)")
+    if kind == "closing" and snap.get("tonight_us"):
+        _enrich_tonight_us(snap)
+
+
+def _enrich_tonight_us(snap: dict) -> None:
+    """12/23 [18]: 예전 마감 스냅샷의 tonight_us('근원 PCE 물가 12/23(수) 22:30')에 같은 시각 미국 지표와 예상·이전치를
+    그날 일정 목록(today_events·tomorrow_events 문자열)에서만 붙임."""
+    pool = [t for t in list(snap.get("today_events") or []) + list(snap.get("tomorrow_events") or []) if isinstance(t, str)]
+    out: list[str] = []
+    for entry in snap["tonight_us"]:
+        m = re.search(r"(\d{2}:\d{2})$", entry)
+        if not m:
+            out.append(entry)
+            continue
+        hm, base = m.group(1), entry[: m.start()].strip()
+        rows = []
+        for t in pool:
+            em = re.search(rf"(?:^|\) ){hm} 🇺🇸 (?:미국 )?(.+?)(?: \(((?:예상|이전)[^()]*)\))?(?: \(시각 변동 가능\))?$", t)
+            if em and "실적" not in t:
+                rows.append((em.group(1).strip(), em.group(2)))
+        own = next((x for x in rows if x[0] and x[0] in base), None)
+        out.append(entry + (f" ({own[1]})" if own and own[1] else ""))
+        for name, extra in rows:
+            if own and name == own[0]:
+                continue
+            line = f"{name} {hm}" + (f" ({extra})" if extra else "")
+            if line not in out:
+                out.append(line)
+    snap["tonight_us"] = list(dict.fromkeys(out))
 
 
 def _us_last_close_day(now: datetime) -> date:

@@ -128,6 +128,37 @@ def since_morning(day: date, snap: dict, settings: Settings) -> dict | None:
     sig = morning_signal(m, snap)
     if sig:
         out["signal"] = sig
+    ep = regen.find_snapshot(day, "early", None, settings=settings)     # 12/23 [16]: 10:00 이후 주체별 수급 방향 전환
+    if ep:
+        try:
+            early = json.loads(ep.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            early = {}
+        turns = flow_changes_since(early, snap)
+        if turns:
+            out["flow_changes"] = turns
+    return out
+
+
+def flow_changes_since(early: dict, snap: dict) -> list[dict]:
+    """10:00 스냅샷 장중 수급과 지금(12:30) 장중 수급: 방향(순매수↔순매도)이 바뀐 주체.
+    [{code, actor, then, now, text}]  예: '코스피 외국인 10:00 +1,649억 → 12:30 -104억'
+    [실제: 사용자 전달 12/23 외국인 10:00 +1,649억 → 12:30 -104억]."""
+    from .closingctx import FLOW_ACTORS, INDEX_NAME, _other, fmt_eok
+    then_f, now_f = early.get("investor_flows_intraday") or {}, snap.get("investor_flows_intraday") or {}
+    then_hm, now_hm = str(early.get("as_of", ""))[11:16], str(snap.get("as_of", ""))[11:16]
+    out = []
+    for code, nf in now_f.items():
+        tf = then_f.get(code)
+        if not tf:
+            continue
+        for actor, key in FLOW_ACTORS + (("기타법인(추정)", None),):
+            a = _other(tf) if key is None else tf.get(key)
+            b = _other(nf) if key is None else nf.get(key)
+            if not a or not b or (a > 0) == (b > 0):
+                continue
+            out.append({"code": code, "actor": actor, "then": a, "now": b,
+                        "text": f"{INDEX_NAME.get(code, code)} {actor} {then_hm} {fmt_eok(a)} → {now_hm} {fmt_eok(b)}"})
     return out
 
 
@@ -146,14 +177,15 @@ def morning_signal(morning: dict, snap: dict) -> dict | None:
     e, k = ewy["change_pct"], kospi["change_pct"]
     direction = "상승" if e >= SIGNAL_FLAT else "하락" if e <= -SIGNAL_FLAT else "보합"
     futs = [f"{r.get('name') or r['symbol']} {r['change_pct']:+.2f}%" for r in rows if r.get("symbol") in FUTURES_SYMBOLS]
+    # 12/23 [15]: '(하락 신호) → 하락 신호와 달리'처럼 같은 말이 겹침 [실제: 사용자 전달 12/21·12/23 12:30]
+    # → 'EWY -2.20% → 코스피는 오히려 +0.21%' / 'EWY -2.20% → 코스피도 -0.50%'
     if direction == "보합":
-        agree, word = None, "뚜렷한 방향 없던 신호 뒤"
+        agree, kword = None, "코스피"
     else:
         agree = (k > 0) == (direction == "상승") and k != 0
-        word = f"{direction} 신호대로" if agree else f"{direction} 신호와 달리"
-    sig_txt = f"EWY {e:+.2f}%({direction} 신호)" if direction != "보합" else f"EWY {e:+.2f}%"
+        kword = "코스피도" if agree else "코스피는 오히려"
     return {"ewy": round(e, 2), "futures": futs, "direction": direction, "kospi": round(k, 2), "agree": agree,
-            "text": f"아침 국장 출발 신호 {sig_txt} → {word} 코스피 {k:+.2f}%"}
+            "text": f"아침 EWY {e:+.2f}% → {kword} {k:+.2f}%"}
 
 
 SEMI_MOVE = 2.0                                     # 간밤 필라델피아 반도체가 ±2% 넘게 움직이면 10:00에 반도체 대형주 한 줄
@@ -496,6 +528,32 @@ def _calendar_items(settings: Settings, errors, start: date, end: date,
     return items, manual
 
 
+_EV_TIME = re.compile(r"^(\d{2}):(\d{2}) (\S+) (.+?)(?: \(|$)")
+
+
+def split_released_today(snap: dict, now: datetime) -> list[dict]:
+    """12/23 [6]: 아침 '📅 오늘 일정'에서 브리핑 시각 전(00:00~지금)에 이미 발표된 지표를 빼고 snap['released_before_brief']에.
+    이 이름들은 발표 결과 수집 대상에 더해져 실제치와 함께 📢 발표 결과로 감
+    [실제: 사용자 전달 12/23 아침 '00:00 소비자신뢰지수'가 앞으로 나올 일정처럼 나옴]."""
+    hm = now.strftime("%H:%M")
+    moved = []
+
+    def keep(t: str) -> bool:
+        m = _EV_TIME.match(t if isinstance(t, str) else "")
+        if m and f"{m.group(1)}:{m.group(2)}" <= hm and "실적" not in t and "휴장" not in t and "폐장" not in t:
+            if not any(x["text"] == t for x in moved):
+                moved.append({"time": f"{m.group(1)}:{m.group(2)}", "flag": m.group(3), "name": m.group(4).strip(), "text": t})
+            return False
+        return True
+    snap["today_events"] = [t for t in snap.get("today_events") or [] if keep(t)]
+    for d in snap.get("this_week_events") or []:
+        if d.get("date") == now.date().isoformat():
+            d["items"] = [t for t in d.get("items") or [] if keep(t)]
+    if moved:
+        snap["released_before_brief"] = moved
+    return moved
+
+
 def drop_released(items: list[dict], now: datetime | None) -> list[dict]:
     """이미 발표된 실적(발표 시각 지남)은 일정에서 뺌 → 📢 발표 결과에서 다룸 (12/10 요청)."""
     if now is None:
@@ -541,15 +599,21 @@ def tonight_us(items: list[dict], now: datetime) -> list[str]:
     """그날 밤~다음 날 새벽 주요 미국 이벤트 → ['FOMC 금리 결정 12/10(목) 04:00', '연준 의장 기자회견 04:30']
     (날짜가 앞 항목과 같으면 시각만)."""
     until = datetime.combine(now.date() + timedelta(days=1), time(*TONIGHT_UNTIL), tzinfo=now.tzinfo)
-    picked = sorted([i for i in items if i.get("kst") and now <= i["kst"] < until and (i.get("flag") == "🇺🇸" or "🇺🇸" in i.get("text", ""))
-                     and i.get("priority", 2) <= 1], key=lambda i: i["kst"])
+    us = [i for i in items if i.get("kst") and now <= i["kst"] < until and not i.get("earnings")
+          and (i.get("flag") == "🇺🇸" or "🇺🇸" in i.get("text", ""))]
+    # 12/23 [18]: 주요 일정과 같은 시각의 다른 미국 지표도 함께, 예상치·이전치 포함
+    # [실제: 사용자 전달 12/23 마감 '근원 PCE 물가 12/23(수) 22:30'만 있고 같은 시각 GDP 빠짐]
+    top_times = {i["kst"] for i in us if i.get("priority", 2) <= 1}
+    picked = sorted([i for i in us if i["kst"] in top_times], key=lambda i: (i["kst"], i.get("priority", 2)))
     out, last = [], None
     for i in picked:
         d = i["kst"].date()
         when = i["kst"].strftime("%H:%M") if d == last else f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]}) {i['kst']:%H:%M}"
-        name = i["name"].removeprefix("미국 ")
-        if f"{name} {when}" not in out:
-            out.append(f"{name} {when}")
+        name = str(i.get("name") or "").removeprefix("미국 ")
+        m = re.search(r"\(((?:예상|이전)[^()]*)\)", str(i.get("text", "")))
+        line = f"{name} {when}" + (f" ({m.group(1)})" if m else "")
+        if line not in out:
+            out.append(line)
         last = d
     return out
 
@@ -997,6 +1061,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
             snap["last_week_kr"] = _last_week_kr(errors, today)
         nxt = next_trading_day(today, settings.extra_holidays)       # 금요일 아침 → 월요일 일정
         snap.update(morning_events(settings, errors, today, snap["week_start"], next_day=nxt, now=now))   # 12/11: 이미 발표된 실적(코스트코) 제외
+        split_released_today(snap, now)          # 12/23 [6]: 00:00~07:45 에 이미 발표된 지표 → 📢 발표 결과로
         snap["tonight_us"] = []                    # 아침은 '오늘 밤 미국장' 없음 (now 를 넘겨도 전과 같게)
         snap["tomorrow_title"] = (f"내일 일정 ({snap['tomorrow_label']})" if nxt == today + timedelta(days=1)
                                   else f"다음 거래일({snap['tomorrow_label']}) 일정") if snap.get("tomorrow_label") else ""
@@ -1180,7 +1245,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
     if kind != "weekly":           # 📢 발표 결과: 직전 브리핑 이후 발표된 주요 지표
         from . import releases
         try:
-            snap["releases"], snap["release_warnings"] = releases.collect(settings, now, errors)
+            extra = {x["name"]: x["name"] for x in snap.get("released_before_brief") or []}   # 12/23 [6]
+            snap["releases"], snap["release_warnings"] = releases.collect(settings, now, errors,
+                                                                          extra_targets=extra or None)
         except Exception as e:  # noqa: BLE001
             # 12/18 [H1]: 수집 전체가 실패해도 조용히 비우지 않음
             snap["releases"] = [releases.unconfirmed("발표 결과", "직전 브리핑 이후 주요 발표", "", "발표 결과 수집 오류")]

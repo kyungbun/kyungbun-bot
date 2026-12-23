@@ -15,7 +15,8 @@ NOW = {"kr_indexes": [{"code": "KOSPI", "change_pct": -1.02}]}                  
 def test_signal_disagree_real_case():
     s = morning_signal(MORNING, NOW)
     assert s["agree"] is False and s["direction"] == "상승"
-    assert "상승 신호와 달리" in s["text"] and "EWY +1.65%" in s["text"] and "코스피 -1.02%" in s["text"]
+    # 12/23 [15]: '(상승 신호) → 상승 신호와 달리' 겹침 대신 'EWY +1.65% → 코스피는 오히려 -1.02%'
+    assert s["text"] == "아침 EWY +1.65% → 코스피는 오히려 -1.02%"
     assert "나스닥100 선물 +0.20%" in s["futures"]
 
 

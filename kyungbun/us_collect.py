@@ -193,6 +193,34 @@ def tonight_items(items: list[dict], now: datetime) -> list[str]:
     return out
 
 
+def next_night_items(items: list[dict], now: datetime) -> list[str]:
+    """12/23 [5]: 다음 날 밤(다음 날 한국 08:00 ~ 그다음 날 08:00) 미국 지표와 실적 발표(꼭 챙길 종목, 2순위 이내).
+    [실제: 사용자 전달 12/22 23:30 프리뷰 일정 1줄뿐]. 시각은 한국 시간, 날짜를 붙임."""
+    now = now.astimezone(KST)
+    start = datetime.combine(now.date() + timedelta(days=1), time(TONIGHT_UNTIL_HOUR), KST)
+    end = datetime.combine(now.date() + timedelta(days=2), time(TONIGHT_UNTIL_HOUR), KST)
+    picked = []
+    for i in items:
+        if not _is_us_item(i) or i.get("market_holiday"):
+            continue
+        if i.get("kst") and not i.get("earnings"):
+            k = i["kst"].astimezone(KST)
+            if start <= k < end:                       # 지표는 모두 (12/24 실업수당은 2순위라 빠졌음 [실제: 작업 환경 preview us_pre 12/23 16:33])
+                text, hm = str(i["text"]), k.strftime("%H:%M")
+                picked.append((k, f"{k.month}/{k.day}({WEEKDAYS[k.weekday()]}) "
+                                  + (text if text.startswith(hm + " ") else f"{hm} {text}")))
+        elif i.get("earnings") and i.get("priority", 3) <= 2:
+            rel = (i["earnings"] or {}).get("release_kst")
+            if rel and start <= rel.astimezone(KST) < end:
+                d = i.get("kst_date") or rel.astimezone(KST).date()
+                picked.append((rel.astimezone(KST), f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]}) {i['text']}"))
+    out = []
+    for _, t in sorted(picked, key=lambda x: x[0]):
+        if t not in out:
+            out.append(t)
+    return out
+
+
 def ff_retry(et_day: date, fetch=None) -> list[dict] | None:
     """12/21 [U2]: 나스닥 지표 일정이 실패한 날 ForexFactory 로 한 번 더 (econcal 안의 대체가 그때 실패했을 수 있음).
     그날을 다루는 자료가 없으면 None (= 여전히 실패)."""
@@ -207,7 +235,7 @@ def ff_retry(et_day: date, fetch=None) -> list[dict] | None:
 
 
 def _tonight(settings: Settings, now: datetime, errors: list[str], calendar_items=None,
-             retry=None) -> tuple[list[str], bool, list[str]]:
+             retry=None, extra: dict | None = None) -> tuple[list[str], bool, list[str]]:
     """오늘 밤 미국 일정. 12/21 [U2]: 지표 일정이 실패하면 ForexFactory 로 다시 시도, 그래도 실패하거나
     (지표·실적 중 하나라도 실패해서) 남은 일정이 0건이면 실패(본문 '일정을 불러오지 못했습니다')
     [실제: 12/21 22:45 us_pre 초안 '📅 오늘 밤 일정'에 '23:30 개장' 한 줄만, 같은 초안 실적 '나스닥 실적 일정 응답 없음']."""
@@ -215,7 +243,9 @@ def _tonight(settings: Settings, now: datetime, errors: list[str], calendar_item
     st: dict = {}
     today = now.astimezone(KST).date()
     try:
-        items, _manual = (calendar_items or collect._calendar_items)(settings, errors, today, today + timedelta(days=1), st)
+        # 12/23 [5]: 다음 날 밤 일정까지 (extra 를 넘기면 extra['next_night'])
+        end = today + timedelta(days=2 if extra is not None else 1)
+        items, _manual = (calendar_items or collect._calendar_items)(settings, errors, today, end, st)
     except Exception as e:  # noqa: BLE001
         errors.append(f"미국 일정: {type(e).__name__}: {e}")
         items, st = [], {"failed": True}
@@ -233,6 +263,8 @@ def _tonight(settings: Settings, now: datetime, errors: list[str], calendar_item
     if earn_failed:
         warns.append(f"미국 실적 일정 {today.month}/{today.day}(현지): 나스닥 응답 없음 (예비 출처 없음)")
     tonight = tonight_items(items, now)
+    if extra is not None:
+        extra["next_night"] = next_night_items(items, now)
     failed = econ_failed or (earn_failed and not tonight)
     if failed:
         warns.append("오늘 밤 미국 일정을 다 못 받아 본문엔 '일정을 불러오지 못했습니다'")
@@ -304,6 +336,34 @@ def premarket_basis(rows: list[dict], hm: str, notes: list[str] | None = None) -
     return f"{hm}, 직전 종가 대비"
 
 
+PRE_MACRO = [("^TNX", "미국 10년물 금리"), ("DX-Y.NYB", "달러인덱스")]
+
+
+def _pre_extra(snap: dict, settings: Settings, now: datetime, errors: list[str], deps: dict) -> None:
+    """12/23 [1]~[4] 프리뷰 보강: 프리마켓 재료, 금리·달러(실시간), 16:00 대비 선물 변화, 오늘 국내 장과 연결."""
+    from . import uspre_extra as ux
+    search = deps.get("mover_search")
+    if search is None and not deps:
+        def search(name):
+            rows, errs = news.collect([f"{name} 주가", f"{name} 프리마켓"], 6, max_age_hours=ux.NEWS_MAX_AGE_HOURS)
+            return rows
+    snap["us_premarket_movers"] = ux.premarket_movers(snap.get("us_premarket") or [], snap.get("news") or [], now, search)
+    test = bool(deps)                     # 테스트(deps)에서는 넘긴 대체 함수만 씀 (실제 출처 호출 없음)
+    snap["us_macro"] = ([] if test and "quotes_macro" not in deps
+                        else live_rows(PRE_MACRO, now, errors, deps.get("quotes_macro")))
+    today = now.date()
+    closing = deps.get("closing_snapshot") if test else ux.closing_snapshot(today, settings)
+    snap["futures_since_closing"] = ux.since_closing(snap.get("us_futures") or [], closing, now)
+    from .market_calendar import is_trading_day
+    kr_open = is_trading_day(today, getattr(settings, "extra_holidays", []))
+    try:
+        snap["kr_link"] = (None if test and "stock_of" not in deps
+                           else ux.kr_link(snap.get("us_premarket") or [], today, deps.get("stock_of"), kr_open))
+    except Exception as e:  # noqa: BLE001
+        errors.append(f"국내 장 연결: {type(e).__name__}: {e}")
+        snap["kr_link"] = None
+
+
 def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict | None = None) -> dict:
     """deps: 테스트용 대체 함수 {bars_of, quotes, premarket, tonight, releases, news} (없으면 실제 출처)."""
     deps = deps or {}
@@ -316,7 +376,9 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
                   "people": dict((getattr(settings, "raw", {}) or {}).get("people") or {})}
     hm = f"{now.month}/{now.day} {now:%H:%M} 기준"
     watch = watch_symbols(settings)
-    tonight = deps.get("tonight") or (lambda: _tonight(settings, now, errors))
+    extra_cal: dict = {}
+    tonight = deps.get("tonight") or (lambda: _tonight(settings, now, errors,
+                                                       extra=extra_cal if kind == "us_pre" else None))
     if kind == "us_close":
         session = uc.last_closed_session(now, extra, early)
         snap["us_session"] = {"date": day_label(session), "et_date": session.isoformat(),
@@ -388,6 +450,7 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
         snap["basis"]["premarket"] = premarket_basis(rows, hm, snap.setdefault("review_notes", []))
         snap["us_premarket_top"] = [r["name"] for r in snap["us_premarket"][:3]]
         snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, 12, errors)))()
+        _pre_extra(snap, settings, now, errors, deps)
         start = datetime.combine(et_day, time(0), ET).astimezone(KST)       # 오늘(뉴욕) 0시 이후: 08:30 지표 결과 포함
         snap["releases"], snap["release_warnings"] = (deps.get("releases") or (lambda: _releases(settings, now, start, errors)))()
     elif kind == "us_weekly":
@@ -416,6 +479,8 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
     else:
         raise ValueError(f"unknown US briefing kind: {kind}")
     snap["tonight_events"], snap["calendar_failed"], snap["calendar_warnings"] = tonight()
+    if kind == "us_pre":
+        snap["next_night_events"] = list(extra_cal.get("next_night") or deps.get("next_night") or [])
     newsclean.clean(snap)
     snap["errors"] = errors
     return snap

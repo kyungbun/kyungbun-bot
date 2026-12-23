@@ -235,7 +235,7 @@ def test_session_reaction_close_based():
     daily = {"^GSPC": [(datetime(2026, 12, 8).date(), 6000.0), (datetime(2026, 12, 9).date(), 6024.0)],
              "^TNX": [(datetime(2026, 12, 8).date(), 4.150), (datetime(2026, 12, 9).date(), 4.101)]}
     got = releases.session_reaction(FOMC_K, datetime(2026, 12, 10, 7, 40, tzinfo=KST), lambda s: daily[s])
-    assert got == "미국장 하루 반응(12/09 종가, 전일 종가 대비): S&P500 +0.40% · 미국 10년물 -4.9bp"
+    assert got == "미국장 하루 반응(12/09 종가, 12/08 종가 대비): S&P500 +0.40% · 미국 10년물 -4.9bp"   # 12/23 [11]: 전일 → 실제 날짜
     # 장 마감(06:00 KST) 전이면 없음
     assert releases.session_reaction(FOMC_K, datetime(2026, 12, 10, 5, 0, tzinfo=KST), lambda s: daily[s]) == ""
     # 그날 일봉이 아직 없으면 없음

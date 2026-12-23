@@ -119,12 +119,34 @@ def scrub_prices(rows: list[dict], snap: dict) -> tuple[list[dict], list[str]]:
     return rows, notes
 
 
+# 12/23 [17]: 주식과 무관한 채권·금리 기사는 장중 재료에서 뺌 [실제: 사용자 전달 12/23 12:30 '국고 3년 금리' 기사]
+BOND = re.compile(r"국고채?|국채|채권|회사채|크레딧|CD\s?금리|단기\s?금리|채금리|금리\s?(?:상승|하락|급등|급락|반등)|\d+년물|\d+년\s?금리|스와프")
+EQUITY = re.compile(r"[가-힣]{1,4}주(?=[\s,…·]|가|는|도|$)|증시|코스피|코스닥|주가|주식|종목|상장|시총|시가총액|매수|매도|외국인|기관|반도체|업종|테마|특징주|급등주|ETF")
+
+
+def is_bond_only(title: str) -> bool:
+    return bool(BOND.search(title or "")) and not EQUITY.search(title or "")
+
+
+def drop_bond_news(rows: list[dict]) -> tuple[list[dict], list[str]]:
+    keep, notes = [], []
+    for r in rows or []:
+        if is_bond_only(r.get("title", "")):
+            notes.append(f"제외(주식과 무관한 채권·금리 기사): {r.get('title', '')[:40]} ({r.get('source', '')})")
+            continue
+        keep.append(r)
+    return keep, notes
+
+
 def clean(snap: dict) -> None:
     """스냅샷의 뉴스를 정리하고 사유를 news_audit 에 남김."""
     if not snap.get("news"):
         return
+    n0 = []
+    if snap.get("kind") in ("early", "midday"):
+        snap["news"], n0 = drop_bond_news(snap["news"])
     rows, n1 = merge_same_source(snap["news"])
     rows, n2 = scrub_prices(rows, snap)
     snap["news"] = rows
-    if n1 or n2:
-        snap.setdefault("news_audit", []).extend(n1 + n2)
+    if n0 or n1 or n2:
+        snap.setdefault("news_audit", []).extend(n0 + n1 + n2)
