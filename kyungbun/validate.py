@@ -1786,6 +1786,41 @@ def check_us_pre_paths(text: str, snap: dict) -> list[str]:
     return out
 
 
+def _ts_hm(ts) -> str | None:
+    if not ts:
+        return None
+    from zoneinfo import ZoneInfo
+    return datetime.fromtimestamp(float(ts), ZoneInfo("Asia/Seoul")).strftime("%H:%M")
+
+
+def check_us_pre_times(text: str, snap: dict) -> list[str]:
+    """12/23 [4]: 선물 시각은 시세 시각(DATA futures_since_closing then_hm·now_hm, 선물 price_ts)만. 본문·한마디 모두
+    [실제: 12/23 22:45 초안 시세 22:35 인데 '22:45']. 일정(📅) 섹션은 제외."""
+    if snap.get("kind") != "us_pre":
+        return []
+    allowed = set()
+    for x in snap.get("futures_since_closing") or []:
+        allowed |= {x.get("then_hm"), x.get("now_hm")}
+    for r in snap.get("us_futures") or []:
+        allowed.add(_ts_hm(r.get("price_ts") or r.get("market_time")))
+        allowed |= set(re.findall(r"\d{1,2}:\d{2}", str(r.get("vs") or "")))
+    allowed.discard(None)
+    if not allowed:
+        return []
+    out = []
+    head = ""
+    for ln in text.splitlines():
+        st = ln.strip()
+        if st and not st.startswith(("•", "-", "·")):
+            head = st
+        if head.startswith("📅") or "선물" not in st:
+            continue
+        for hm in re.findall(r"(?<![\d/])(\d{1,2}:\d{2})(?!\d)(?!\s?기준)", st):     # 'HH:MM 기준'(수집 시각 제목)은 제외
+            if hm not in allowed and f"0{hm}" not in allowed:
+                out.append(f"선물 시각 '{hm}'이 시세 시각({', '.join(sorted(allowed))})과 다름: '{st[:50]}'")
+    return out
+
+
 def check_us_pre_movers(text: str, snap: dict) -> list[str]:
     """12/23 [1]: 📰 프리마켓 재료는 DATA us_premarket_movers(±3% 이상)를 빠짐없이, 이유 기사가 없는 종목은 숫자만
     [실제: 사용자 전달 12/22 us_pre 엔비디아 -5.13% 이유 없음]."""
@@ -1932,6 +1967,7 @@ def check_us_kind(text: str, snap: dict, judge=None, attribution_judge=None) -> 
     fails += check_us_failures(text, snap)            # 12/21 [U1][U2][U4]
     fails += check_us_pre_movers(text, snap)          # 12/23 [1]
     fails += check_us_pre_paths(text, snap)           # 12/23 [3][4]
+    fails += check_us_pre_times(text, snap)           # 12/23 저녁 [4]
     fails += check_commodity_unit(text, snap)
     fails += check_sp_agency(text)
     return fails

@@ -201,7 +201,20 @@ def next_night_items(items: list[dict], now: datetime) -> list[str]:
     end = datetime.combine(now.date() + timedelta(days=2), time(TONIGHT_UNTIL_HOUR), KST)
     picked = []
     for i in items:
-        if not _is_us_item(i) or i.get("market_holiday"):
+        if not _is_us_item(i):
+            continue
+        if i.get("market_holiday"):
+            # 12/23 [3]: 다음 세션의 조기 폐장·휴장은 표시 [실제: 12/23 프리뷰에 12/24 조기 폐장(한국 12/25 03:00)·12/25 휴장 없음]
+            hd = i.get("kst") or i.get("kst_date")
+            hd = hd.astimezone(KST) if isinstance(hd, datetime) else hd
+            day = hd
+            if isinstance(hd, datetime) and start <= hd < end:
+                text, hm = str(i["text"]), hd.strftime("%H:%M")
+                picked.append((hd, f"{hd.month}/{hd.day}({WEEKDAYS[hd.weekday()]}) "
+                                   + (text if text.startswith(hm + " ") else f"{hm} {text}")))
+            elif isinstance(day, date) and not isinstance(hd, datetime) and start.date() < day <= end.date():
+                picked.append((datetime.combine(day, time(0), KST),
+                               f"{day.month}/{day.day}({WEEKDAYS[day.weekday()]}) {i['text']}"))
             continue
         if i.get("kst") and not i.get("earnings"):
             k = i["kst"].astimezone(KST)
@@ -265,9 +278,13 @@ def _tonight(settings: Settings, now: datetime, errors: list[str], calendar_item
     tonight = tonight_items(items, now)
     if extra is not None:
         extra["next_night"] = next_night_items(items, now)
-    failed = econ_failed or (earn_failed and not tonight)
+    # 12/23 [3]: 지표 일정은 받았는데 실적 일정만 실패하고 남은 지표가 0건이면 전체 실패로 표시됐음
+    # [실제: 12/23 22:45 us_pre 초안 '일정을 불러오지 못했습니다'] → 지표 실패일 때만 실패, 실적 실패는 DM 경고로만
+    failed = econ_failed
     if failed:
-        warns.append("오늘 밤 미국 일정을 다 못 받아 본문엔 '일정을 불러오지 못했습니다'")
+        warns.append("오늘 밤 미국 지표 일정을 못 받아 본문엔 '일정을 불러오지 못했습니다'")
+    elif earn_failed and not tonight:
+        warns.append("실적 일정만 실패하고 남은 지표 일정 0건 → 본문 일정 섹션 생략 (실적 일정은 직접 확인)")
     return tonight, failed, warns + collect.calendar_warnings([i for i in items if _is_us_item(i)])
 
 
@@ -332,7 +349,9 @@ def premarket_basis(rows: list[dict], hm: str, notes: list[str] | None = None) -
     if len(dates) == 1 and None not in dates:
         return f"{hm}, {day_label(date.fromisoformat(dates.pop()))} 종가 대비"
     if rows and notes is not None:
-        notes.append("프리마켓 기준 종가 날짜를 일봉으로 확인 못 한 종목이 있음 → 제목엔 '직전 종가 대비'")
+        miss = [r.get("name") or r.get("symbol") for r in rows if not r.get("base_date")]
+        notes.append("프리마켓 기준 종가 날짜를 확인 못 한 종목 " + ", ".join(map(str, miss[:5]))
+                     + " (일봉·차트 모두) → 제목엔 '직전 종가 대비'. 원인은 errors 의 '야후 일봉' 줄 확인")
     return f"{hm}, 직전 종가 대비"
 
 
@@ -358,7 +377,8 @@ def _pre_extra(snap: dict, settings: Settings, now: datetime, errors: list[str],
     kr_open = is_trading_day(today, getattr(settings, "extra_holidays", []))
     try:
         snap["kr_link"] = (None if test and "stock_of" not in deps
-                           else ux.kr_link(snap.get("us_premarket") or [], today, deps.get("stock_of"), kr_open))
+                           else ux.kr_link(snap.get("us_premarket") or [], today, deps.get("stock_of"), kr_open,
+                                           deps.get("kr_bars_of"), snap.setdefault("review_notes", [])))
     except Exception as e:  # noqa: BLE001
         errors.append(f"국내 장 연결: {type(e).__name__}: {e}")
         snap["kr_link"] = None
@@ -444,6 +464,12 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
                      "base_date": prev_day.isoformat()}
             elif p.get("prev_close") is None:
                 continue
+            elif p.get("base_date") != prev_day.isoformat():
+                # 12/23 [5]: 일봉을 못 받은 종목은 기준가 날짜를 몰라 제목이 '직전 종가 대비'가 됐음 → 야후 차트의
+                # 정규장 시각(regularMarketTime)이 직전 거래일이면 그 날짜, 아니면 날짜 없음 (경고)
+                errors.append(f"프리마켓 기준가 날짜 {sym}: 일봉 대조 못 함, 차트 기준 날짜 {p.get('base_date') or '없음'}"
+                              f" ≠ {prev_day} → 제목 '직전 종가 대비'")
+                p = {k: v for k, v in p.items() if k != "base_date"}
             rows.append({"symbol": sym, "name": name, **p, "basis": "프리마켓",
                          "as_of": datetime.fromtimestamp(p["price_ts"], KST).strftime("%H:%M") if p.get("price_ts") else ""})
         snap["us_premarket"] = sorted(rows, key=lambda r: -abs(r.get("change_pct") or 0))

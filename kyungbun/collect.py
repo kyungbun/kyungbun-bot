@@ -212,6 +212,29 @@ def morning_text_today(day: date, drafts_file: Path | None = None) -> str:
     return max(sent, key=lambda d: d.get("created_at", ""))["text"] if sent else ""
 
 
+KRX_CHECK = {"삼성전자": "005930", "SK하이닉스": "000660"}
+
+
+def krx_rank_check(snap: dict, day: date, close_of=None) -> list[str]:
+    """12/23 [1]: 마감 순위 목록(네이버) 등락률을 KRX 정규장 종가와 대조 (시총 1·2위만). 다르면 검수 DM 경고만.
+    [실제: 12/23 22:45 네이버 시총 순위 삼성전자 +1.90%·SK하이닉스 +0.42% = 넥스트레이드 반영 / KRX +1.06%·-0.42%]
+    16:00 수집 때도 같은지는 확인 못 함 → 다르면 여기서 알림."""
+    rows = {r.get("name"): r for rs in (snap.get("rankings") or {}).values() for r in rs if r.get("name")}
+    out = []
+    for name, code in KRX_CHECK.items():
+        r = rows.get(name)
+        if not r or r.get("change_pct") is None:
+            continue
+        try:
+            q, _ = (close_of or naver.krx_close)(code, day)
+        except Exception:  # noqa: BLE001
+            q = None
+        if q and abs(round(q["change_pct"], 2) - round(r["change_pct"], 2)) >= 0.01:
+            out.append(f"순위 목록 {name} {r['change_pct']:+.2f}% ≠ KRX 종가 {q['change_pct']:+.2f}% "
+                       "(넥스트레이드 애프터마켓 반영 의심) → 본문 종목 등락률 직접 확인")
+    return out
+
+
 def morning_followup(day: date, settings: Settings, errors, drafts_file: Path | None = None,
                      quote=None) -> dict | None:
     """10:00 '그날의 핵심 테마' 재료.
@@ -1174,7 +1197,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         if snap["investor_flows"]:
             state.update(now.date(), closing_flows=snap["investor_flows"])     # 다음 날 'N일 연속' 판단용
         snap.update(closingctx.build(now.date(), snap, settings, fetch_range=naver.index_range,
-                                     fetch_stock=naver.stock_basic, errors=errors))
+                                     fetch_stock=naver.stock_basic, errors=errors,
+                                     close_of=lambda code, d: naver.krx_close(code, d)))
+        snap.setdefault("review_notes", []).extend(krx_rank_check(snap, now.date()))
         snap["bigcap"] = closingctx.bigcap_pool(snap)     # 대형주 흐름: 다른 섹션에 나온 종목 빼고 (already_sent 는 아래에서 다시)
         # 내일 체크포인트: 아침과 같은 일정 데이터 (다음 거래일 일정 + 다가오는 주요 일정 D-N)
         nxt = next_trading_day(now.date(), settings.extra_holidays)

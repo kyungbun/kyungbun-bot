@@ -1,0 +1,105 @@
+{
+ "_note": "[실제: 네이버 m.stock.naver.com /api/stock/{code}/basic 2026-12-23 23:2x KST 조회, 필드 일부]",
+ "005930": {
+  "itemCode": "005930",
+  "stockName": "삼성전자",
+  "closePrice": "182,300",
+  "compareToPreviousClosePrice": "3,400",
+  "compareToPreviousPrice": {
+   "code": "2",
+   "text": "상승",
+   "name": "RISING"
+  },
+  "fluctuationsRatio": "1.90",
+  "marketStatus": "CLOSE",
+  "localTradedAt": "2026-12-23T20:20:23+09:00",
+  "marketSessionType": "afterMarket",
+  "stockExchangeType": {
+   "code": "KS",
+   "zoneId": "Asia/Seoul",
+   "nationType": "KOR",
+   "delayTime": 0,
+   "startTime": "0900",
+   "endTime": "1530",
+   "closePriceSendTime": "1630",
+   "nameKor": "코스피",
+   "nameEng": "KOSPI",
+   "stockType": "domestic",
+   "nationCode": "KOR",
+   "nationName": "대한민국",
+   "name": "KOSPI"
+  },
+  "overMarketPriceInfo": {
+   "tradingSessionType": "AFTER_MARKET",
+   "overMarketStatus": "CLOSE",
+   "overPrice": "182,400",
+   "compareToPreviousPrice": {
+    "code": "2",
+    "text": "상승",
+    "name": "RISING"
+   },
+   "compareToPreviousClosePrice": "3,500",
+   "fluctuationsRatio": "1.96",
+   "localTradedAt": "2026-12-23T20:00:00+09:00",
+   "tradeStopType": {
+    "code": "1",
+    "text": "운영.Trading",
+    "name": "TRADING"
+   },
+   "tradableStatus": "tradable",
+   "tradableStatusCode": "ok",
+   "tradableStatusUpdatedAt": "2026-12-23T07:10:13.241+09:00"
+  }
+ },
+ "000660": {
+  "itemCode": "000660",
+  "stockName": "SK하이닉스",
+  "closePrice": "1,187,000",
+  "compareToPreviousClosePrice": "5,000",
+  "compareToPreviousPrice": {
+   "code": "2",
+   "text": "상승",
+   "name": "RISING"
+  },
+  "fluctuationsRatio": "0.42",
+  "marketStatus": "CLOSE",
+  "localTradedAt": "2026-12-23T20:20:24+09:00",
+  "marketSessionType": "afterMarket",
+  "stockExchangeType": {
+   "code": "KS",
+   "zoneId": "Asia/Seoul",
+   "nationType": "KOR",
+   "delayTime": 0,
+   "startTime": "0900",
+   "endTime": "1530",
+   "closePriceSendTime": "1630",
+   "nameKor": "코스피",
+   "nameEng": "KOSPI",
+   "name": "KOSPI",
+   "stockType": "domestic",
+   "nationCode": "KOR",
+   "nationName": "대한민국"
+  },
+  "overMarketPriceInfo": {
+   "tradingSessionType": "AFTER_MARKET",
+   "overMarketStatus": "CLOSE",
+   "overPrice": "1,187,000",
+   "compareToPreviousPrice": {
+    "code": "2",
+    "text": "상승",
+    "name": "RISING"
+   },
+   "compareToPreviousClosePrice": "5,000",
+   "fluctuationsRatio": "0.42",
+   "localTradedAt": "2026-12-23T20:00:00+09:00",
+   "tradeStopType": {
+    "code": "1",
+    "text": "운영.Trading",
+    "name": "TRADING"
+   },
+   "tradableStatus": "tradable",
+   "tradableStatusCode": "ok",
+   "tradableStatusUpdatedAt": "2026-12-23T07:10:12.197+09:00"
+  }
+ }
+}

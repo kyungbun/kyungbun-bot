@@ -30,9 +30,14 @@ def stock_of(code):                                    # 국내 종가 [임의]
             "000660": {"price": 300000.0, "change_pct": -2.1, "traded_at": "2026-12-18T16:00:00+09:00"}}.get(code)
 
 
+def kr_bars_of(sym):                                   # 12/23 [1]: KRX 일봉 (위 등락률과 같게 맞춘 값) [임의]
+    return {"005930.KS": {date(2026, 12, 17): (70850.0, 70850.0), date(2026, 12, 18): (70000.0, 70000.0)},
+            "000660.KS": {date(2026, 12, 17): (300000 / 0.979, 300000 / 0.979), date(2026, 12, 18): (300000.0, 300000.0)}}[sym]
+
+
 def _pre_snap(news=NEWS):
     deps = dict(DEPS, premarket=premarket, news=lambda: news, quotes_macro=quotes, closing_snapshot=CLOSING,
-                stock_of=stock_of, next_night=["12/18(금) 22:30 🇺🇸 미국 PCE"])
+                stock_of=stock_of, kr_bars_of=kr_bars_of, next_night=["12/18(금) 22:30 🇺🇸 미국 PCE"])
     return us_collect.build("us_pre", make_settings(), NOW_PRE, deps)
 
 
@@ -42,7 +47,8 @@ def test_us_pre_enriched_sections_pass_validation():
     assert [m["name"] for m in snap["us_premarket_movers"]] == ["엔비디아"]             # ±3% 이상만
     assert snap["us_premarket_movers"][0]["source"] == "한국경제"
     assert [r["name"] for r in snap["us_macro"]] == ["미국 10년물 금리", "달러인덱스"]
-    assert snap["futures_since_closing"][0]["text"] == "나스닥100 선물 16:00 -0.64% → 22:45 +1.01%"
+    # 12/23 [4]: 지금 쪽 시각은 수집 시각(22:45)이 아니라 시세 시각 (quotes 의 market_time 06:29 [임의])
+    assert snap["futures_since_closing"][0]["text"] == "나스닥100 선물 16:00 -0.64% → 06:29 +1.01%"
     assert snap["kr_link"]["sector"] == "반도체" and [k["name"] for k in snap["kr_link"]["kr"]] == ["삼성전자", "SK하이닉스"]
     text = TemplateWriter().write(snap, "flat")
     for head in ("🔄 국내 마감 때 대비", "📰 프리마켓 재료", "💵 금리·달러", "🇰🇷 오늘 국내 장과 연결", "📅 내일 밤 일정"):

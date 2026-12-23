@@ -619,3 +619,33 @@
 - 모의 테스트 통과: tests/test_1223_review.py 16개 (값마다 [실제]/[임의]). 기존 기대값 변경: us_pre 1,500 → 2,000자, 아침 신호 문구,
   발표 반응 '(12/09 종가, 12/08 종가 대비)', 12/22 테스트 금 '달러'. 국내 프롬프트 고정 파일 system_prompt_kr_20261223.txt (20261222b.txt 보관).
 - 12/22 us_pre·12/23 실제 스냅샷 재현은 서버에만 있음 → 확인 못 함. 배포 뒤 DM: 2026-12-23-review-replay-us-pre-1222, -replay-morning/early/midday/closing, -preview-us-pre.
+
+## 2026-12-23 (수) 저녁 22:45 미국 프리뷰 초안 검수 반영 ([1] 국내 종가 · [2] 발표 결과 · [3] 일정 · [4] 선물 시각 · [5] 프리마켓 기준일 · [6] 나스닥)
+
+- [1] 원인 확인 [실제: 네이버 m.stock.naver.com /api/stock/{code}/basic 12/23 23:2x 작업 환경 조회, tests/fixtures/naver_basic_20261223_evening.json]:
+  삼성전자 closePrice 182,300 · 등락 +3,400 · +1.90%, SK하이닉스 1,187,000 · +5,000 · +0.42%, marketSessionType 'afterMarket', localTradedAt 20:20.
+  = 넥스트레이드 애프터마켓까지 반영한 가격, 등락은 KRX 전일 종가(178,900·1,182,000) 대비. 원인 후보 ①(NXT 가격) 맞음, ②(부호 뒤집기)는 아님(폭·등락률 부호가 같음).
+  KRX 정규장 종가 [실제: 파이낸셜뉴스·위키트리 12/23 마감 기사(사용자 전달)] 180,800 +1.06% · 1,177,000 -0.42%, [실제: 야후 005930.KS 일봉 12/23 조회] 180,800 / 전일 178,900.
+  네이버 시총 순위 API 도 22:45 엔 같은 NXT 값 [실제: 작업 환경 조회 삼성전자 +1.90%·SK하이닉스 +0.42%]. 16:00 마감 수집 때 값은 서버 스냅샷에만 있음 → 확인 못 함.
+  → 수정: naver.krx_close (야후 .KS/.KQ 일봉 한국 날짜 종가 + 전일 종가를 네이버와 대조, 다르거나 못 받으면 None + DM 경고) 를 kr_link·closingctx 종목 조회에 사용.
+  마감(16:00)은 순위 목록 삼성전자·SK하이닉스 등락률을 KRX 종가와 대조해 다르면 검수 DM 경고(본문은 그대로).
+  작업 환경 실제 실행: 야후 429 로 '대조 못 함 → 줄 생략' 경로만 확인 [실제: 작업 환경 12/23 23:5x]. 서버 대조 결과는 배포 뒤 DM(check).
+- [2] 원인(코드 확인): flash.schedule 은 나스닥만 써서 나스닥이 실패하면 자동 속보가 그 분을 건너뜀(로그 'flash schedule' 경고) → 12/23 22:30 속보가 안 나간 이유로 추정.
+  서버 로그는 볼 수 없음 → 확인 못 함. releases.schedule_gaps 는 ForexFactory 로 찾은 지표를 결과 조회 없이 '결과 확인 못 함'으로 만들었음.
+  [실제: ForexFactory 이번 주 자료 12/23 조회, tests/fixtures/ff_thisweek_20261223.json] 12/23 08:30 ET 'Core PCE Price Index m/m'(예상 0.2%·이전 0.3%),
+  'Final GDP q/q'(4.3%·4.3%), 'Unemployment Claims'(190K·181K), 10:00 'New Home Sales'(655K·701K). 헤드라인 PCE 행은 이번 주 자료에 없음 → ffcal.TITLES 에 추가 안 함.
+  → 수정: flash.schedule 나스닥 실패 날은 ForexFactory 일정, 결과는 ① 그날 자동 속보 발송값(게이트 통과) ② 공식 출처(노동부 PDF·BEA·BLS) + 기사, 행마다 서로 다른 2곳 일치.
+  BEA 보도자료 해석 추가(문장 형식은 정례 보도자료 문구 기준, bea.gov 는 작업 환경에서 접속 막힘 → 실제 원문 확인 못 함, 배포 뒤 check 의 BEA 줄로 확인).
+  releases.TARGETS 에 '미국 GDP'(이름 '미국 3분기 GDP'). 본문 이유는 '발표치 출처 2곳 확인 안 됨'·'일정 확인 안 됨'·'실적 일정 확인 안 됨', 자세한 이유는 경고(DM)로.
+  검증: 본문에 '나스닥 일정·ForexFactory·응답 없음'이 있으면 실패(국내·미국 공통).
+- [3] _tonight: 지표 일정은 받았고 실적 일정만 실패해 남은 일정 0건이면 섹션 생략 + DM 경고(전엔 '일정을 불러오지 못했습니다'). 신규주택판매 KEY_EVENTS·ffcal.TITLES 추가.
+  내일 밤 일정에 조기 폐장·휴장 표시: 모의 테스트에서 '12/25(금) 03:00 🇺🇸 미국 증시 조기 폐장 (뉴욕 13:00, 12/24 장)', '12/25(금) 🇺🇸 미국 증시 휴장 (크리스마스)'.
+- [4] since_closing 시각 = 시세 시각(price_ts·market_time), 16:00 쪽도 그 스냅샷 선물의 시세 시각. 선물 줄·한마디의 시각이 시세 시각과 다르면 검증 실패('HH:MM 기준' 제목은 제외).
+- [5] 원인: premarket_basis 는 일봉(daily_bars)으로 기준 종가를 맞춘 종목만 base_date 를 가짐 → 일봉을 못 받은 종목이 하나라도 있으면 '직전 종가 대비'.
+  서버에서 어느 종목·어떤 오류였는지는 스냅샷 errors 에만 있음 → 확인 못 함(배포 뒤 replaycheck). 수정: 야후 차트 regularMarketTime 날짜가 직전 거래일이면 그 날짜 사용, DM 에 종목 이름.
+- [6] 작업 환경 나스닥: HTTP/2 스트림 INTERNAL_ERROR 로 바로 끊김 [실제: 작업 환경 curl 12/23 23:3x]. 서버 원인은 2026-12-20-nasdaq-releasecheck DM 결과를 이 대화에서 받지 못함
+  → 확인 못 함. check 에 '나스닥 1회 요청' 줄(예외 종류·걸린 초) 추가, releasecheck 재등록.
+- 국내 채널 동작 변경: ① 발표 결과 '결과 확인 못 함' 괄호 이유가 중립 문구로(내부 사유는 DM) ② 마감 '테마의 결말' 중 순위 목록에 없는 종목 종가는 KRX 종가(못 구하면 빠짐)
+  ③ 마감 검수 DM 에 순위 목록 vs KRX 종가 경고. 기존 기대값 변경: test_1218_h1·test_releases(이유 문구), test_1222_regen_fixes(실적만 실패 → 실패 아님), test_1223_review(선물 시각).
+- 모의 테스트 통과: tests/test_1223_evening.py 14개 (값마다 [실제]/[임의]).
+- 배포 뒤 DM: 2026-12-23-eve-replay-us-pre, -eve-preview-us-pre, -eve-check, -eve-nasdaq-releasecheck.

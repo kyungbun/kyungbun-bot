@@ -54,9 +54,11 @@ def test_nasdaq_down_gives_unconfirmed_lines_from_ff_schedule():
     assert "미국 11월 PPI" in titles and "미국 11월 근원 PPI" in titles
     rels, warns = _run(datetime(2026, 12, 18, 7, 40, tzinfo=KST), datetime(2026, 12, 17, 16, 0, tzinfo=KST))
     lines = [l for r in rels for l in r["lines"]]
-    assert "ECB 금리 결정: 결과 확인 못 함 (나스닥 일정 응답 없음, 일정은 ForexFactory 기준)" in lines
+    # 12/23 [2]: 본문엔 출처 내부 사정 대신 중립 이유, 자세한 이유는 경고(DM)
+    assert "ECB 금리 결정: 결과 확인 못 함 (발표치 출처 2곳 확인 안 됨)" in lines
+    assert any("나스닥 일정 응답 없음, 일정은 ForexFactory 기준" in w for w in warns)
     assert any(l.startswith("미국 신규 실업수당 청구건수(12월 12일 주간): 결과 확인 못 함") for l in lines)
-    assert any("대형주 실적: 결과 확인 못 함 (나스닥 실적 일정 응답 없음)" in l for l in lines)
+    assert any("대형주 실적: 결과 확인 못 함 (실적 일정 확인 안 됨)" in l for l in lines)
     assert warns
 
 
@@ -74,9 +76,12 @@ def test_earnings_unknown_time_and_missing_eps_not_silent():
 
 
 def test_gate_fails_when_release_silently_missing():
-    rel = releases.unconfirmed("유럽중앙은행(ECB) 금리 결정", "ECB 금리 결정", "12/17 22:15", "나스닥 일정 응답 없음")
+    rel = releases.unconfirmed("유럽중앙은행(ECB) 금리 결정", "ECB 금리 결정", "12/17 22:15", releases.REASON_SOURCES)
     snap = {"releases": [rel]}
     assert any(f.startswith("발표 결과 누락: 'ECB 금리 결정'") for f in releases.check("📢 발표 결과\n• 다른 줄", snap))
     body = "📢 발표 결과\n" + "\n".join(releases.section_lines([rel]))
     assert releases.check(body, snap) == []
-    assert body.endswith("• ECB 금리 결정: 결과 확인 못 함 (나스닥 일정 응답 없음) (12/17 22:15 발표)")
+    assert body.endswith("• ECB 금리 결정: 결과 확인 못 함 (발표치 출처 2곳 확인 안 됨) (12/17 22:15 발표)")
+    # 12/23 [2]: 출처 내부 사유가 본문에 있으면 실패
+    bad = body.replace("발표치 출처 2곳 확인 안 됨", "나스닥 일정 응답 없음")
+    assert any("내부 사유" in f for f in releases.check(bad, {"releases": [dict(rel, lines=["ECB 금리 결정: 결과 확인 못 함 (나스닥 일정 응답 없음)"])]}))

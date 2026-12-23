@@ -38,6 +38,7 @@ TITLES = [
     ("USD", r"^ISM Services PMI$", "ISM Services PMI"),
     ("USD", r"^CB Consumer Confidence$", "CB Consumer Confidence"),
     ("USD", r"UoM Consumer Sentiment$", "Michigan Consumer Sentiment"),
+    ("USD", r"^New Home Sales$", "New Home Sales"),        # [실제: ff_calendar_thisweek 12/23 10:00 ET]
     ("CNY", r"^CPI y/y$", "CPI"),
     ("CNY", r"^GDP q/y$", "GDP"),
     ("CNY", r"^USD-Denominated Trade Balance$", "Trade Balance (USD)"),
@@ -134,5 +135,5 @@ def to_nasdaq_rows(rows: list[dict], et_day: date) -> list[dict]:
             continue
         timed = not (when.hour == 0 and when.minute == 0)     # 00:00 은 '하루 종일/시각 미정'
         out.append({"gmt": when.strftime("%H:%M") if timed else "", "country": COUNTRY[cur], "eventName": name,
-                    "consensus": _plain(e.get("forecast")), "previous": _plain(e.get("previous"))})
+                    "consensus": _plain(e.get("forecast")), "previous": _plain(e.get("previous")), "ff_title": title})
     return out

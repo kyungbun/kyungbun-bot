@@ -91,6 +91,19 @@ def _isolated_flash(tmp_path, monkeypatch):
     def blocked(sym):
         raise RuntimeError("테스트 중 일봉 접속 차단")
     monkeypatch.setattr(releases, "_daily_closes", blocked)
+    monkeypatch.setattr(releases, "backup_articles", lambda items, settings, hours: [])   # 12/23 [2] 공식 출처·기사
+
+
+@pytest.fixture(autouse=True)
+def _no_krx_close_network(monkeypatch):
+    """12/23 [1]: KRX 종가 대조(네이버·야후 일봉)가 테스트 중 인터넷에 나가지 않게. 대체 함수를 넘긴 호출은 그대로."""
+    from kyungbun.sources import naver
+    orig = naver.krx_close
+
+    def blocked(*a, **k):
+        raise RuntimeError("테스트 중 KRX 종가 접속 차단")
+    monkeypatch.setattr(naver, "krx_close",
+                        lambda code, day, quote=None, bars_of=None: orig(code, day, quote or blocked, bars_of or blocked))
 
 
 @pytest.fixture(autouse=True)

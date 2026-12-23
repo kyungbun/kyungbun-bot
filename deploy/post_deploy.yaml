@@ -164,3 +164,15 @@ items:
   - id: 2026-12-23-review-preview-us-pre
     cmd: preview us_pre --no-ai
     why: "12/23 검토 [1]~[5]: 지금 데이터로 미국 프리뷰 - 💵 금리·달러, 🔄 국내 마감 때 대비(오늘 마감 스냅샷), 📅 내일 밤 일정, 프리마켓 시간대면 📰 프리마켓 재료·🇰🇷 국내 장과 연결 (AI 없이, 발송 안 함. 프리마켓 전 시각이면 프리마켓 줄 없음)"
+  - id: 2026-12-23-eve-replay-us-pre
+    cmd: replaycheck 2026-12-23 --kind us_pre
+    why: "12/23 22:45 프리뷰 검수 [1]~[5]: 그 스냅샷 새 코드 재현 - 🇰🇷 국내 장과 연결(KRX 종가만, 대조 안 되면 줄 생략), 🔄 선물 시각(시세 시각), 일정 실패 표시·내일 밤 조기 폐장·휴장, 프리마켓 제목 기준일 (AI 없음)"
+  - id: 2026-12-23-eve-preview-us-pre
+    cmd: preview us_pre --no-ai
+    why: "12/23 저녁 [1]~[5]: 지금 데이터로 미국 프리뷰 - 발표 결과가 나스닥 실패 때도 ForexFactory 일정 + 공식 출처·기사로 채워지는지, 본문에 '나스닥·ForexFactory·응답 없음' 없는지 (AI 없이, 발송 안 함)"
+  - id: 2026-12-23-eve-check
+    cmd: check
+    why: "12/23 저녁 [1][2][6]: '나스닥: 경제지표 일정(오늘, 1회)' 줄 = 서버 나스닥 응답 없음 원인(예외 종류·걸린 초), '삼성전자 KRX 종가 대조'(15:45 이후), 'BEA: 보도자료 RSS'(PCE·GDP 공식 출처 접속)"
+  - id: 2026-12-23-eve-nasdaq-releasecheck
+    cmd: releasecheck 2026-12-23 23:30
+    why: "12/23 저녁 [2][6] (2026-12-20-nasdaq-releasecheck 재등록): 12/23 22:30 근원 PCE·GDP·실업수당 발표 결과 재현 - 나스닥이 되면 나스닥 값, 안 되면 ForexFactory 일정 + 노동부·BEA·기사로 채워지는지"

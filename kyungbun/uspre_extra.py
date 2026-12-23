@@ -81,21 +81,31 @@ def closing_snapshot(day: date, settings=None, folder: Path | None = None) -> di
         return None
 
 
+def _hm(ts, fallback: str) -> str:
+    if not ts:
+        return fallback
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo
+    return _dt.fromtimestamp(float(ts), ZoneInfo("Asia/Seoul")).strftime("%H:%M")
+
+
 def since_closing(futures: list[dict], closing: dict | None, now: datetime) -> list[dict]:
     """국내 마감시황 때(16:00) 선물 등락 → 지금. 두 값의 기준(직전 미국 정규장 마감)이 같을 때만.
-    [{name, then_hm, then_pct, now_hm, now_pct, text}]  예: '나스닥100 선물 16:00 -0.64% → 22:45 -1.41%'"""
+    [{name, then_hm, then_pct, now_hm, now_pct, text}]  예: '나스닥100 선물 16:00 -0.64% → 22:35 -1.41%'
+    12/23 [4]: 시각은 수집 시각이 아니라 시세 시각(price_ts·market_time) [실제: 12/23 22:45 초안, 시세 22:35 인데 '22:45']."""
     if not closing:
         return []
     then_rows = {r.get("symbol"): r for r in closing.get("us_futures") or [] if r.get("change_pct") is not None}
-    then_hm = str(closing.get("as_of", ""))[11:16]
+    snap_hm = str(closing.get("as_of", ""))[11:16]
     out = []
     for r in futures or []:
         t = then_rows.get(r.get("symbol"))
-        if not t or r.get("change_pct") is None or not then_hm:
+        if not t or r.get("change_pct") is None or not snap_hm:
             continue
         if t.get("prev_close") and r.get("prev_close") and abs(t["prev_close"] - r["prev_close"]) > 1e-6:
             continue                                  # 기준 종가가 다르면 비교하지 않음
-        now_hm = f"{now:%H:%M}"
+        then_hm = _hm(t.get("price_ts") or t.get("market_time"), snap_hm)
+        now_hm = _hm(r.get("price_ts") or r.get("market_time"), f"{now:%H:%M}")
         out.append({"name": r.get("name"), "then_hm": then_hm, "then_pct": t["change_pct"], "now_hm": now_hm,
                     "now_pct": r["change_pct"],
                     "text": f"{r.get('name')} {then_hm} {t['change_pct']:+.2f}% → {now_hm} {r['change_pct']:+.2f}%"})
@@ -115,8 +125,10 @@ def leading_sector(rows: list[dict]) -> tuple[str, list[dict]] | None:
     return sec, groups[sec]
 
 
-def kr_link(rows: list[dict], today: date, stock_of=None, kr_open: bool = True) -> dict | None:
-    """주도 업종의 국내 대형주 오늘 종가 등락. 오늘 국내 휴장이거나 시세 날짜가 오늘이 아니면 None."""
+def kr_link(rows: list[dict], today: date, stock_of=None, kr_open: bool = True, bars_of=None,
+            warns: list[str] | None = None) -> dict | None:
+    """주도 업종의 국내 대형주 오늘 KRX 정규장 종가 등락. 오늘 국내 휴장이거나 종가를 두 출처로 확인 못 하면 그 종목 생략.
+    12/23 [1]: 22:45 네이버 시세는 넥스트레이드 애프터마켓 가격이었음 (삼성전자 +1.90% → 실제 KRX +1.06%) → naver.krx_close."""
     if not kr_open:
         return None
     lead = leading_sector(rows)
@@ -124,21 +136,18 @@ def kr_link(rows: list[dict], today: date, stock_of=None, kr_open: bool = True) 
         return None
     sec, us_rows = lead
     from .collect import KR_STOCK_CODES
-    if stock_of is None:
-        from .sources import naver
-        stock_of = naver.stock_basic
+    from .sources import naver
     kr = []
     for name in KR_PEERS.get(sec, []):
         code = KR_STOCK_CODES.get(name)
         if not code:
             continue
-        try:
-            q = stock_of(code)
-        except Exception:  # noqa: BLE001
+        q, note = naver.krx_close(code, today, quote=stock_of, bars_of=bars_of)
+        if note and warns is not None:
+            warns.append(f"국내 장 연결 {name}: {note}")
+        if not q or q.get("change_pct") is None:
             continue
-        if not q or q.get("change_pct") is None or str(q.get("traded_at") or "")[:10] != today.isoformat():
-            continue
-        kr.append({"name": name, "price": q.get("price"), "change_pct": q["change_pct"]})
+        kr.append({"name": name, "price": q.get("price"), "change_pct": q["change_pct"], "source": q.get("source")})
     if not kr:
         return None
     us_txt = " · ".join(f"{r['name']} {r['change_pct']:+.2f}%" for r in us_rows)

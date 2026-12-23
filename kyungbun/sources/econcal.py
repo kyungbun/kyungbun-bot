@@ -61,6 +61,8 @@ KEY_EVENTS = [
     ("United States", r"^ISM Manufacturing PMI$", "미국 ISM 제조업 PMI"),
     ("United States", r"^ISM (Non-Manufacturing|Services) PMI$", "미국 ISM 서비스업 PMI"),
     ("United States", r"^CB Consumer Confidence$", "미국 소비자신뢰지수"),
+    # 12/23 [3]: 12/24 00:00(한국) 신규주택판매가 프리뷰 일정에 없었음 [실제: ForexFactory 12/23 10:00 ET 'New Home Sales']
+    ("United States", r"^New Home Sales$", "미국 신규주택판매"),
     ("United States", r"^Michigan Consumer Sentiment$", "미국 미시간대 소비자심리"),
     ("South Korea", r"Interest Rate Decision", "한국은행 기준금리 결정"),
     ("South Korea", r"^GDP$", "한국 GDP"),
@@ -223,6 +225,8 @@ def parse_econ(rows: list[dict], query_day: date) -> list[dict]:
                "previous": _clean(r.get("previous")), "actual": _clean(r.get("actual"))}
         if event in ROW_LABELS:
             row["label"] = ROW_LABELS[event]
+        if r.get("ff_title"):                       # ForexFactory 대체 행: 원래 제목('Core PCE Price Index m/m')으로 라벨
+            row["ff_title"] = r["ff_title"]
         item.setdefault("rows", []).append(row)     # 수집 원본 (나중에 대조용)
     return [_econ_item(it) for it in picked.values()]
 

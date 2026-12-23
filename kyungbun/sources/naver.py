@@ -45,6 +45,9 @@ def parse_index_basic(d: dict, code: str) -> dict:
         "change_pct": pct,
         "market_status": _pick(d, "marketStatus"),
         "traded_at": _pick(d, "localTradedAt", "tradedAt"),
+        **({"session": d["marketSessionType"]} if d.get("marketSessionType") else {}),        # 12/23 [1] regular/afterMarket
+        **({"exchange": d["stockExchangeType"]["code"]}
+           if isinstance(d.get("stockExchangeType"), dict) and d["stockExchangeType"].get("code") else {}),
     }
 
 
@@ -56,6 +59,55 @@ def index_basic(code: str) -> dict:
 def stock_basic(code: str) -> dict:
     """종목 현재가 (예: 005930 삼성전자). 형식은 지수 basic 과 같음."""
     return parse_index_basic(get_json(f"{BASE}/stock/{code}/basic"), code)
+
+
+# ---------- 국내 종목 KRX 정규장 종가 (12/23 [1]) ----------
+# 정규장 마감(15:30) 뒤 네이버 종목 basic 의 closePrice 는 넥스트레이드(NXT) 애프터마켓까지 반영한 가격이고, 등락은
+# KRX 전일 종가 대비 [실제: 12/23 20:20 네이버 005930 182,300 +1.90%·000660 1,187,000 +0.42%, marketSessionType
+# afterMarket / KRX 정규장 종가는 180,800 +1.06%·1,177,000 -0.42% (파이낸셜뉴스·위키트리 마감 기사), 야후 005930.KS 180,800].
+# 그래서 장 마감 뒤에는 야후 .KS/.KQ 일봉(KRX 정규장)의 오늘 종가를 쓰고, 전일 종가를 네이버(가격 - 등락폭 = KRX 전일 종가)와 대조.
+REGULAR_CLOSE_HM = "15:40"        # 이 시각 이후 네이버 시세는 정규장 종가가 아님 (NXT 애프터마켓 15:40~20:00)
+
+
+def regular_session_quote(q: dict | None, day) -> bool:
+    """네이버 시세가 그날 정규장 시간(~15:40) 안의 값인가."""
+    ta = str((q or {}).get("traded_at") or "")
+    return ta[:10] == day.isoformat() and ta[11:16] <= REGULAR_CLOSE_HM and \
+        str((q or {}).get("session") or "regular").lower() in ("regular", "")
+
+
+def krx_close(code: str, day, quote=None, bars_of=None) -> tuple[dict | None, str]:
+    """(그날 KRX 정규장 종가 {code, price, change, change_pct, traded_at, source} | None, 경고).
+    야후 일봉(KRX) 종가 + 전일 종가를 네이버와 대조. 야후가 안 되거나 값이 다르면 None (그 줄 생략, 경고는 DM)."""
+    from . import yahoo
+    try:
+        q = (quote or stock_basic)(code)
+    except Exception as e:  # noqa: BLE001
+        return None, f"{code} 네이버 시세: {type(e).__name__}: {e}"
+    if not q or str(q.get("traded_at") or "")[:10] != day.isoformat():
+        return None, f"{code} 네이버 시세 날짜 {str((q or {}).get('traded_at') or '없음')[:10]} ≠ {day}"
+    naver_base = q["price"] - q["change"] if q.get("price") is not None and q.get("change") is not None else None
+    sym = f"{code}.{'KQ' if q.get('exchange') == 'KQ' else 'KS'}"
+    try:
+        bars = (bars_of or (lambda s: yahoo.daily_bars(s, tz="Asia/Seoul")))(sym)
+    except Exception as e:  # noqa: BLE001
+        return None, f"{code} KRX 종가 대조 못 함: 야후 {sym} 일봉 {type(e).__name__}: {e} → 줄 생략"
+    if day not in (bars or {}):
+        return None, f"{code} KRX 종가 대조 못 함: 야후 {sym} 일봉에 {day} 없음 → 줄 생략"
+    close = bars[day][0]
+    older = sorted(d for d in bars if d < day)
+    prev = bars[older[-1]][0] if older else None
+    if not prev:
+        return None, f"{code} KRX 전일 종가 없음 (야후 {sym}) → 줄 생략"
+    if naver_base is not None and abs(prev - naver_base) > 0.5:
+        return None, f"{code} KRX 전일 종가 불일치: 야후 {prev:,.0f} ≠ 네이버 {naver_base:,.0f} → 줄 생략"
+    if regular_session_quote(q, day) and abs(q["price"] - close) > 0.5:
+        return None, f"{code} KRX 종가 불일치: 야후 {close:,.0f} ≠ 네이버 정규장 {q['price']:,.0f} → 줄 생략"
+    note = "" if regular_session_quote(q, day) else \
+        f"{code} 네이버 {q.get('price') or 0:,.0f}({q.get('change_pct') or 0:+.2f}%)는 정규장 뒤 시세라 안 씀 → KRX 종가 {close:,.0f}"
+    return {"code": code, "price": close, "change": close - prev, "change_pct": (close - prev) / prev * 100,
+            "prev_close": prev, "traded_at": f"{day.isoformat()}T15:30:00+09:00",
+            "source": "야후 KRX 일봉 (전일 종가 네이버 대조)"}, note
 
 
 def parse_index_range(d: dict) -> dict | None:

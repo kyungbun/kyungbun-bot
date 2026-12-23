@@ -277,6 +277,9 @@ def rows_of(item: dict, ff_rows: list[dict], official: list[dict] | None = None)
             got = releases.size_labels(raw)
             if got:
                 labels, src = got, "크기 추정(전월비<전년비)"
+    elif len(raw) == 1 and raw[0].get("ff_title"):        # 12/23 [2]: ForexFactory 대체 행 ('Core PCE Price Index m/m' → 전월비)
+        labels = [releases._ff_label(raw[0], disp)]
+        src = "ForexFactory 제목" if labels[0] else ""
     else:
         labels = [""] * len(raw)
     out = []
@@ -335,7 +338,12 @@ ART_VALUE = {   # 표시 이름 → {라벨: (정규식, 값 그룹)}
     "미국 CPI": {"전년비": (re.compile(_YOY), 1), "전월비": (re.compile(_MOM), 1)},
     "미국 근원 CPI": {"전년비": (re.compile(_YOY), 1), "전월비": (re.compile(_MOM), 1)},
     "미국 실업률": {"": (re.compile(r"실업률[^\d\n%]{0,8}?(\d\.\d)\s?%"), 1)},
+    # 12/23 [2]: PCE·GDP 도 기사 값으로 대조 (나스닥이 안 될 때 BEA + 기사 1곳 = 2곳)
+    "미국 PCE 물가": {"전년비": (re.compile(_YOY), 1), "전월비": (re.compile(_MOM), 1)},
+    "미국 근원 PCE 물가": {"전년비": (re.compile(_YOY), 1), "전월비": (re.compile(_MOM), 1)},
+    "미국 GDP": {"연율": (re.compile(r"(?:연율|연간\s?환산|연\s?환산)[^\d\n%]{0,12}?(-?\d+\.\d)\s?%"), 1)},
 }
+CORE_PAIR = {"미국 근원 CPI": "미국 CPI", "미국 근원 PCE 물가": "미국 PCE 물가"}     # 근원 ↔ 헤드라인 구분
 DOWN = re.compile(r"^\s?(?:포인트\s?)?(?:↓|▼|하락|감소|내렸|떨어|줄었|낮아)")
 NOT_ACTUAL = re.compile(r"(?:예상|전망|예측|컨센서스|이전|전주|지난주|직전|시장\s?추정)[^\d\n]{0,6}$")
 COUNT_RX = re.compile(r"(\d{1,3}(?:,\d{3})+|\d+(?:\.\d)?만(?:\s?\d{1,4}\s?천?)?|\d+천)\s?(?:건|명)")
@@ -395,12 +403,13 @@ def article_values(item: dict, label: str, t: str) -> list[str]:
     rx, grp = spec
     for m in rx.finditer(t):
         near = t[max(0, m.start() - 20): m.start() + 4]
-        if disp == "미국 근원 CPI" and "근원" not in near:
+        if disp in CORE_PAIR and "근원" not in near:
             continue
-        if disp == "미국 CPI" and "근원" in near:
+        if disp in CORE_PAIR.values() and "근원" in near:
             continue
         v = m.group(grp)
-        if disp in ("미국 CPI", "미국 근원 CPI") and not v.startswith("-") and DOWN.search(t[m.end(): m.end() + 6]):
+        if (disp in CORE_PAIR or disp in CORE_PAIR.values()) and not v.startswith("-") \
+                and DOWN.search(t[m.end(): m.end() + 6]):
             v = "-" + v
         out.append(f"{v}%")
     return out
@@ -767,14 +776,30 @@ def reaction_gates(text: str, nums: list[str]) -> list[tuple[str, bool, str]]:
 
 
 # ---------- 일정 ----------
-def schedule(now: datetime, get=None) -> list[dict]:
-    """지금 앞뒤 미국 동부 날짜의 대상 지표 일정 (발표치 포함)."""
+def schedule(now: datetime, get=None, ff_fetch=None, notes: list[str] | None = None) -> list[dict]:
+    """지금 앞뒤 미국 동부 날짜의 대상 지표 일정 (발표치 포함).
+    12/23 [2]: 나스닥이 실패한 날은 ForexFactory 일정으로 대체 (발표치는 공식 출처·기사로 채움). 둘 다 안 되면 예외
+    [실제: 12/23 22:30 근원 PCE·GDP·실업수당 자동 속보 없음, 같은 날 프리뷰 '나스닥 일정 응답 없음']."""
+    from .sources import ffcal
     get = get or econcal._get
     out, seen = [], set()
     et = now.astimezone(econcal.ET).date()
+    ff_rows = None
     for d in (et - timedelta(days=1), et):
         qd = econcal.econ_query_day(d)
-        raw = get(econcal.ECON_URL, qd)
+        try:
+            raw = get(econcal.ECON_URL, qd)
+        except Exception as e:  # noqa: BLE001
+            if ff_rows is None:
+                try:
+                    ff_rows = (ff_fetch or ffcal.fetch)() or []
+                except Exception:  # noqa: BLE001
+                    ff_rows = []
+            if not ffcal.covers(ff_rows, d):
+                raise
+            raw = ffcal.to_nasdaq_rows(ff_rows, d)
+            if notes is not None:
+                notes.append(f"{d}: 나스닥 일정 실패({type(e).__name__}) → ForexFactory 일정")
         for it in econcal.parse_econ(raw, qd):
             if it["name"] in INDICATORS and it.get("kst") and (it["name"], it["kst"]) not in seen:
                 seen.add((it["name"], it["kst"]))
@@ -871,7 +896,7 @@ def articles_for(items: list[dict], settings, search=None, max_age_hours: float 
 
 FED_FEED = "https://www.federalreserve.gov/feeds/press_monetary.xml"
 FED_PAGE = "https://www.federalreserve.gov/newsevents/pressreleases/monetary{d:%Y%m%d}a.htm"
-OFFICIAL_NAMES = {"연준 성명", "BLS", "미국 노동부", "한국은행"}
+OFFICIAL_NAMES = {"연준 성명", "BLS", "미국 노동부", "한국은행", "BEA"}
 # 동결 "…rate at 3-3/4 to 4 percent", 변경 "…rate by 1/4 percentage point to 4 to 4-1/4 percent" (12/9 성명 [실제])
 FED_RANGE = re.compile(r"target range for the federal funds rate (?:at|(?:by [^,.]{0,40}?point )?to) (\d+(?:-\d/\d)?|\d/\d) to (\d+(?:-\d/\d)?|\d/\d) percent")
 
@@ -919,6 +944,9 @@ def official_sources(items: list[dict], get_text=None, post_json=None, get_bytes
                 out += [src] if src else []
             elif it["name"] == "한국은행 기준금리 결정":
                 src = bok_source(it, get_text)
+                out += [src] if src else []
+            elif it["name"] in BEA_NAMES:                            # 12/23 [2]: PCE·GDP → BEA 보도자료
+                src = bea_source(it, get_text)
                 out += [src] if src else []
         except Exception:  # noqa: BLE001 - 공식 출처가 안 되면 기사 기준
             pass
@@ -1111,6 +1139,74 @@ def dol_source(it: dict, get_bytes) -> dict | None:
             "seen_ts": _t.time(), "summary": "", "values": values,
             **({"revised_previous": {"": f"{round(rev / 1000)}K"}} if rev else {}),
             "title": f"신규 실업수당 청구 {got[1]:,}" + (f" · 계속 청구 {cont[1]:,}" if CONT in values else "")}
+
+
+# ---------- BEA (PCE 물가·GDP) - 12/23 [2] ----------
+# 보도자료 문장 형식은 BEA 정례 보도자료 문구 기준. 작업 환경에서 bea.gov 접속이 막혀 실제 원문으로는 확인 못 함
+# → `python -m kyungbun check` 의 'BEA' 줄(배포 뒤 DM)로 서버에서 확인. 해석이 안 되면 None (기사로만 대조).
+BEA_RSS = "https://apps.bea.gov/rss/rss.xml"
+BEA_NAMES = {"미국 PCE 물가": "pce", "미국 근원 PCE 물가": "pce", "미국 GDP": "gdp"}
+BEA_TITLE = {"pce": re.compile(r"Personal Income and Outlays", re.I), "gdp": re.compile(r"Gross Domestic Product|GDP", re.I)}
+_MOVE = r"(?:(increased|decreased|rose|fell) (\d+\.\d) percent|(was unchanged))"
+BEA_RX = {
+    ("미국 PCE 물가", "전월비"): re.compile(r"(?<!Excluding food and energy, )the PCE price index " + _MOVE + r"(?! from one year ago)", re.I),
+    ("미국 근원 PCE 물가", "전월비"): re.compile(r"Excluding food and energy, the PCE price index " + _MOVE + r"(?! from one year ago)", re.I),
+    ("미국 PCE 물가", "전년비"): re.compile(r"From the same month one year ago, the PCE price index(?: for \w+)? " + _MOVE, re.I),
+    ("미국 근원 PCE 물가", "전년비"): re.compile(r"Excluding food and energy, the PCE price index " + _MOVE + r" from one year ago", re.I),
+    ("미국 GDP", "연율"): re.compile(r"Real gross domestic product \(GDP\) (increased|decreased) at an annual rate of (\d+\.\d) percent", re.I),
+}
+
+
+def _bea_value(m: re.Match) -> str | None:
+    g = [x for x in m.groups() if x]
+    if not g:
+        return None
+    word, num = g[0].lower(), next((x for x in g[1:] if re.fullmatch(r"\d+\.\d", x)), None)
+    if word == "was unchanged":
+        return "0.0%"
+    if num is None:
+        return None
+    return f"{'-' if word in ('decreased', 'fell') else ''}{num}%"
+
+
+def bea_values(name: str, text: str) -> dict:
+    """BEA 보도자료 본문 → {라벨: 값}. 문장이 없으면 빈 dict."""
+    t = re.sub(r"\s+", " ", text)
+    out = {}
+    for (nm, lab), rx in BEA_RX.items():
+        if nm != name:
+            continue
+        m = rx.search(t)
+        v = _bea_value(m) if m else None
+        if v:
+            out[lab] = v
+    return out
+
+
+def bea_source(it: dict, get_text) -> dict | None:
+    """그날(미국 동부) BEA RSS 의 해당 보도자료 → 값. 같은 날 자료가 없으면 None."""
+    import time as _t
+    from email.utils import parsedate_to_datetime
+    kind = BEA_NAMES[it["name"]]
+    et = it["kst"].astimezone(econcal.ET).date()
+    feed = get_text(BEA_RSS)
+    for block in re.findall(r"<item>(.*?)</item>", feed or "", flags=re.S):
+        ttl = re.search(r"<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>", block, flags=re.S)
+        link = re.search(r"<link>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</link>", block, flags=re.S)
+        pub = re.search(r"<pubDate>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</pubDate>", block, flags=re.S)
+        if not (ttl and link and pub) or not BEA_TITLE[kind].search(ttl.group(1)):
+            continue
+        try:
+            if parsedate_to_datetime(pub.group(1).strip()).astimezone(econcal.ET).date() != et:
+                continue
+        except (TypeError, ValueError):
+            continue
+        values = bea_values(it["name"], re.sub(r"<[^>]+>", " ", get_text(link.group(1).strip()) or ""))
+        if values:
+            return {"source": "BEA", "official": True, "indicator": it["name"], "published_ts": it["kst"].timestamp(),
+                    "seen_ts": _t.time(), "summary": "", "values": values,
+                    "title": f"BEA {ttl.group(1).strip()[:40]} " + " ".join(f"{k} {v}" for k, v in values.items())}
+    return None
 
 
 # ---------- 한국은행 (기준금리 결정) ----------

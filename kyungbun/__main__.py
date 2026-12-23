@@ -24,6 +24,44 @@ from datetime import date
 from .config import ALL_KINDS, KINDS, ROOT, load_settings
 
 
+def _nasdaq_once():
+    """나스닥 1회 요청 결과 (빈 응답·오류를 그대로 보여 줌). 12/20·12/21·12/23 '응답 없음' 원인 확인용."""
+    import time as _t
+    from .sources import econcal
+    t0 = _t.time()
+    try:
+        rows = econcal._get_once(econcal.ECON_URL, date.today())
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"{type(e).__name__}: {str(e)[:150]} ({_t.time() - t0:.1f}초)") from e
+    return {"rows": len(rows), "seconds": round(_t.time() - t0, 1), "first": (rows or [{}])[0].get("eventName")}
+
+
+def _krx_check():
+    from .market_calendar import is_trading_day
+    from .sources import naver
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo
+    now = _dt.now(ZoneInfo("Asia/Seoul"))
+    d = now.date()
+    if not is_trading_day(d) or now.strftime("%H:%M") < "15:45":
+        return {"skip": f"{now:%m/%d %H:%M} 오늘 정규장 종가 전이거나 휴장 → 대조 건너뜀 (15:45 이후 다시)"}
+    q, note = naver.krx_close("005930", d)
+    if not q:
+        raise RuntimeError(note or "KRX 종가 없음")
+    return {"date": d.isoformat(), "price": q["price"], "change_pct": round(q["change_pct"], 2), "note": note[:80]}
+
+
+def _bea_check():
+    import re as _re
+    import requests
+    from . import flash
+    feed = requests.get(flash.BEA_RSS, headers={"User-Agent": "Mozilla/5.0"}, timeout=15).text
+    titles = _re.findall(r"<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>", feed)[:4]
+    if not titles:
+        raise RuntimeError("RSS 제목 없음: " + feed[:80])
+    return titles
+
+
 def cmd_preview(settings, kind: str, offline: bool, no_ai: bool):
     from .collect import build_snapshot
     from .mood import pick_mood
@@ -101,6 +139,10 @@ def cmd_check(settings):
         ("네이버: 코스피 상승률 순위", lambda: naver.ranking("up", "KOSPI", 3)),
         ("네이버: 코스피 시총 순위", lambda: naver.ranking("marketValue", "KOSPI", 3)),
         ("구글뉴스: '코스피'", lambda: news.search("코스피")[:3]),
+        # 12/23 저녁: 나스닥 응답 없음 원인(예외 종류·메시지), KRX 종가 대조, BEA 보도자료 목록 확인용
+        ("나스닥: 경제지표 일정(오늘, 1회)", lambda: _nasdaq_once()),
+        ("네이버+야후: 삼성전자 KRX 종가 대조", lambda: _krx_check()),
+        ("BEA: 보도자료 RSS", lambda: _bea_check()),
     ]
     if settings.dart_api_key:
         checks.append(("DART 공시", lambda: dart.disclosures(settings.dart_api_key, date.today(), date.today(),

@@ -75,7 +75,7 @@ def test_missing_actual_dropped_with_warning():
     rels, warns = run_at(datetime(2026, 12, 9, 10, 0, tzinfo=KST), [gdp])
     assert any("발표치 수집 실패: 한국 3분기 GDP 잠정" in w for w in warns)
     # 12/18 [H1]: 조용히 빼지 않고 '결과 확인 못 함(이유)' 한 줄
-    assert [r["lines"] for r in rels] == [["한국 3분기 GDP 잠정: 결과 확인 못 함 (나스닥 일정에 발표치 없음, 기사 2곳 일치 없음)"]]
+    assert [r["lines"] for r in rels] == [["한국 3분기 GDP 잠정: 결과 확인 못 함 (발표치 출처 2곳 확인 안 됨)"]]   # 12/23 [2] 중립 이유
 
 
 def test_news_fallback_needs_two_sources():

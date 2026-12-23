@@ -432,7 +432,7 @@ def mentions_today(day: date, hist: list[dict]) -> dict[str, dict]:
 
 
 def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_range=None,
-          fetch_stock=None, errors: list[str] | None = None, bars_of=None) -> dict:
+          fetch_stock=None, errors: list[str] | None = None, bars_of=None, close_of=None) -> dict:
     """마감 스냅샷에 넣을 P1-4 재료. 실패한 항목은 빼고 errors 에 남김."""
     from . import alerts
     errors = errors if errors is not None else []
@@ -485,6 +485,14 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
             return rows[name]["change_pct"]
         code = (KR_STOCK_CODES.get(name) or (rows.get(name) or {}).get("code")
                 or (mentions.get(name) or {}).get("code"))          # 10:00·12:30 순위 목록에서 기록한 코드 (현대약품·NHN 등)
+        if code and close_of:            # 12/23 [1]: 16:00 엔 네이버 시세가 넥스트레이드 애프터마켓 가격일 수 있음 → KRX 종가
+            try:
+                q, note = close_of(code, day)
+            except Exception as e:  # noqa: BLE001
+                q, note = None, f"{type(e).__name__}: {e}"
+            if note:
+                errors.append(f"종가 {name}: {note}")
+            return (q or {}).get("change_pct")
         if code and fetch_stock:
             try:
                 return (fetch_stock(code) or {}).get("change_pct")

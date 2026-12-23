@@ -249,9 +249,10 @@ def _cal(failed_dates=(), earn_failed=(), items=()):
 
 def test_u2_tonight_failure_and_retry():
     now = datetime(2026, 12, 21, 22, 45, tzinfo=KST)                      # [실제: us_pre 시각]
-    # 지표는 ForexFactory 가 '그날 대상 지표 없음', 실적 일정 실패 → 남은 일정 0건 = 실패 [실제: 12/21 us_pre 상황]
+    # 지표는 ForexFactory 가 '그날 대상 지표 없음', 실적 일정 실패 → 남은 일정 0건 [실제: 12/21 us_pre 상황]
+    # 12/23 저녁 [3]: 지표 일정은 받았으므로 '일정을 불러오지 못했습니다'가 아니라 섹션 생략, 실적 실패는 DM 경고로만
     ev, failed, warns = us_collect._tonight(None, now, [], calendar_items=_cal(earn_failed=["2026-12-21"]))
-    assert ev == [] and failed and any("실적 일정" in w for w in warns)
+    assert ev == [] and not failed and any("실적 일정" in w for w in warns)
     # 지표 실패 + ForexFactory 재시도 성공 → 실패 아님
     item = {"name": "미국 신규 실업수당", "text": "22:30 🇺🇸 미국 신규 실업수당", "flag": "🇺🇸",
             "kst": datetime(2026, 12, 21, 23, 30, tzinfo=KST), "kst_date": MON}                     # [임의]

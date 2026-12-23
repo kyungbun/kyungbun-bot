@@ -290,8 +290,10 @@ def last_session_change(symbol: str, get=None) -> dict | None:
             "vs": f"{d.month}/{d.day}({_WD[d.weekday()]}) 마감, 전 거래일 대비"}
 
 
-def daily_bars(symbol: str, get=None) -> dict:
-    """{미국 동부 날짜: (종가, 수정 종가)} 최근 1개월 일봉. 수정 종가는 분배금·분할 반영(전일 대비 등락 계산용)."""
+def daily_bars(symbol: str, get=None, tz: str = "America/New_York") -> dict:
+    """{미국 동부 날짜: (종가, 수정 종가)} 최근 1개월 일봉. 수정 종가는 분배금·분할 반영(전일 대비 등락 계산용).
+    tz: 날짜를 셀 시간대. 국내 종목(.KS·.KQ)은 'Asia/Seoul' (일봉 시각이 한국 09:00 = 뉴욕 전날이라
+    뉴욕 날짜로 세면 하루 앞당겨짐 [실제: 12/23 005930.KS 일봉 180,800 이 뉴욕 12/22 로 잡힘])."""
     from datetime import datetime as _dt
     from zoneinfo import ZoneInfo
     data = (get or get_json)(URL.format(symbol=symbol), params={"range": "1mo", "interval": "1d"})
@@ -301,7 +303,7 @@ def daily_bars(symbol: str, get=None) -> dict:
     out = {}
     for t, c, a in zip(r.get("timestamp") or [], q, adj):
         if c is not None:
-            out[_dt.fromtimestamp(t, ZoneInfo("America/New_York")).date()] = (c, a if a is not None else c)
+            out[_dt.fromtimestamp(t, ZoneInfo(tz)).date()] = (c, a if a is not None else c)
     return out
 
 
@@ -369,8 +371,11 @@ def premarket(symbol: str, et_day, get=None) -> dict | None:
         base = to_float(meta.get("regularMarketPrice"))
     else:
         base = to_float(meta.get("chartPreviousClose")) or to_float(meta.get("previousClose"))
+    base_date = None
+    if rmt and _dt.fromtimestamp(rmt, et).date() < et_day and to_float(meta.get("regularMarketPrice")):
+        base_date = _dt.fromtimestamp(rmt, et).date().isoformat()     # 기준가(정규장 종가)의 뉴욕 날짜
     if not bars or not base:
         return None
     t, price = bars[-1]
     return {"price": price, "prev_close": base, "change": price - base, "change_pct": (price - base) / base * 100,
-            "price_ts": t}
+            "price_ts": t, **({"base_date": base_date} if base_date else {})}
