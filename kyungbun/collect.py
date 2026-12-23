@@ -877,7 +877,33 @@ def _et_date(r: dict) -> date | None:
     return datetime.fromtimestamp(ts, ZoneInfo("America/New_York")).date() if ts else None
 
 
-def pin_us_close(rows: list[dict], us_day: date, errors: list[str], bars_of=None) -> None:
+def previous_us_trading_day(d: date) -> date:
+    """d 바로 전 미국 증시 거래일 (주말·NYSE 휴장일 제외)."""
+    import holidays
+    nyse = holidays.financial_holidays("NYSE", years=[d.year - 1, d.year])
+    p = d - timedelta(days=1)
+    while p.weekday() >= 5 or p in nyse:
+        p -= timedelta(days=1)
+    return p
+
+
+def _prev_close_from_snapshots(symbol: str, day: date, folder: Path | None = None) -> float | None:
+    """그 미국 거래일(day) 종가를 앞서 저장한 스냅샷(다음 날 한국 아침·미국 마감)에서 찾음. 시세 시각이 뉴욕 day 인 값만."""
+    folder = folder or DATA_DIR / "snapshots"
+    for f in sorted(folder.glob(f"{day + timedelta(days=1)}_*.json")) + sorted(folder.glob(f"{day}_*.json")):
+        try:
+            snap = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        for k in ("global_markets", "us_indexes", "us_sectors"):
+            for r in snap.get(k) or []:
+                if r.get("symbol") == symbol and r.get("price") and (
+                        r.get("pinned_to") == day.isoformat() or _et_date(r) == day):
+                    return float(r["price"])
+    return None
+
+
+def pin_us_close(rows: list[dict], us_day: date, errors: list[str], bars_of=None, prev_close_of=None) -> None:
     """12/18 [H4]1: 미국 종가 항목의 등락률을 그 미국 거래일 일봉(수정 종가)으로 고정.
     장 시간 밖 실행 때 야후 1일 시세의 '전일 종가'가 바뀌어 등락률이 달라졌음
     [실제: 12/17 23:05 배포 뒤 점검 DM - S&P500 아침 +1.17% vs 미리보기 -0.15%, 다우 +0.43% vs -1.20%, 지수 값은 같음]."""
@@ -893,8 +919,21 @@ def pin_us_close(rows: list[dict], us_day: date, errors: list[str], bars_of=None
         days = sorted(d for d in bars if d <= us_day)
         if not days or days[-1] != us_day or len(days) < 2:
             continue
+        want = previous_us_trading_day(us_day)
+        r["expected_prev_date"] = want.isoformat()
         (c, a), (_, pa) = bars[days[-1]], bars[days[-2]]
+        if days[-2] != want:
+            # 12/24 긴급: 야후 일봉에 직전 거래일이 빠지면 그 전날과 비교해 등락률이 하루 밀렸음
+            # [실제: 12/24 작업 환경 야후 ^GSPC 1개월 일봉 12/18·12/21·12/23 (12/22 없음) → S&P500 +0.40%(12/21 7,349.16 대비)]
+            prev = (prev_close_of or _prev_close_from_snapshots)(r["symbol"], want)
+            if prev is None:
+                errors.append(f"미국 종가 기준 {r['symbol']}: 일봉에 {want:%m/%d} 종가 없음({days[-2]:%m/%d}이 직전) → 기준 고정 안 함")
+                r["prev_unverified"] = f"{want:%m/%d} 종가 없음"
+                continue
+            pa, a = prev, c                                # 앞선 스냅샷의 그날 종가 (분배금 수정 없음)
+            r["prev_close_source"] = "앞선 스냅샷"
         base = c / a * pa if a else pa                    # 전일 종가를 오늘 기준으로 수정한 값
+        r["prev_close_date"] = want.isoformat()
         if r["symbol"] in yahoo.RATE_SYMBOLS:
             r.update(price=round(c, 2), prev_close=round(base, 2), change_bp=round((c - base) * 100, 1), change_pct=None,
                      change=c - base)

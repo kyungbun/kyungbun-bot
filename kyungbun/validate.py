@@ -11,6 +11,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import writer
+from .sources import yahoo
 from .freshness import MAX_AGE_HOURS
 
 # 등락률: 화살표(🔺🔼=양수, 🔽🔻=음수)와 부호를 함께 읽습니다. 소수점 있는 값만 ('2% 넘게' 같은 어림수 제외)
@@ -1286,6 +1287,7 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     out += check_headline_index(text, snap)
     out += repeat.cross_repeat(text, snap)[1]
     out += valuation_warnings(text, snap)
+    out += check_us_close_base(text, snap)            # 12/24 긴급 [1]
     from . import usnews
     out += usnews.check_moves(text, snap)[1]
     out += snap.get("release_warnings") or []
@@ -1749,6 +1751,43 @@ def check_bond_drivers(text: str, snap: dict) -> list[str]:
 def check_sp_agency(text: str) -> list[str]:
     return [f"신용평가사 S&P 표기: '{m.group(0)[:30]}' → 'S&P글로벌(신용평가사)' (S&P500 지수와 구분)"
             for m in SP_AGENCY.finditer(text)][:2]
+
+
+US_CLOSE_TOL = 0.05   # %p
+
+
+def check_us_close_base(text: str, snap: dict, prev_of=None) -> list[str]:
+    """12/24 긴급: 미국 종가 항목 등락률을 '그날 종가 / 직전 거래일 종가'로 다시 계산해 표시 값과 0.05%p 넘게 다르면 경고.
+    직전 거래일 종가는 앞서 저장한 스냅샷(그 거래일 종가가 찍힌 값)에서 따로 찾음
+    [실제: 12/24 아침 S&P500 7,378.44 +0.40% 표시 = 12/21 7,349.16 대비, 맞는 값 +0.82%(12/22 7,318.07 대비) - 사용자 전달]."""
+    from datetime import date as _d
+    from . import collect
+    prev_of = prev_of or collect._prev_close_from_snapshots
+    out = []
+    for r in (snap or {}).get("global_markets") or []:
+        if r.get("basis") != "미국 종가" or not r.get("price") or r.get("symbol") in yahoo.RATE_SYMBOLS:
+            continue
+        name = _short(r.get("name") or r.get("symbol"))
+        if r.get("prev_unverified"):
+            out.append(f"미국 종가 기준 확인 못 함: {name} ({r['prev_unverified']}) → 등락률 직접 확인")
+            continue
+        day = r.get("pinned_to") or (collect._et_date(r).isoformat() if collect._et_date(r) else None)
+        if not day:
+            continue
+        want = collect.previous_us_trading_day(_d.fromisoformat(day))
+        try:
+            prev = prev_of(r["symbol"], want)
+        except Exception:  # noqa: BLE001
+            prev = None
+        if not prev:
+            continue
+        right = (r["price"] / prev - 1) * 100
+        m = re.search(_name_pattern(name) + r"[^\n%]*?([+-]\d+\.\d+)%", text)
+        shown = float(m.group(1)) if m else r.get("change_pct")
+        if shown is not None and abs(shown - right) > US_CLOSE_TOL:
+            out.append(f"미국 종가 등락률 기준일 의심: {name} 표시 {shown:+.2f}% / {r['price']:,.2f} ÷ {want:%m/%d} 종가 {prev:,.2f} = "
+                       f"{right:+.2f}% (분배락일이면 차이 날 수 있음) → 직접 확인")
+    return out
 
 
 def check_commodity_unit(text: str, snap: dict) -> list[str]:

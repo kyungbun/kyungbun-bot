@@ -176,3 +176,9 @@ items:
   - id: 2026-12-23-eve-nasdaq-releasecheck
     cmd: releasecheck 2026-12-23 23:30
     why: "12/23 저녁 [2][6] (2026-12-20-nasdaq-releasecheck 재등록): 12/23 22:30 근원 PCE·GDP·실업수당 발표 결과 재현 - 나스닥이 되면 나스닥 값, 안 되면 ForexFactory 일정 + 노동부·BEA·기사로 채워지는지"
+  - id: 2026-12-24-urgent-preview-morning
+    cmd: preview morning --no-ai
+    why: "12/24 긴급 [1][2]: 지금 데이터로 아침 브리핑 - S&P500·필라델피아 반도체·EWY 등락률이 12/22 종가 대비(+0.82%·+1.75%·+2.19%)인지, 일봉에 12/22 없으면 앞선 스냅샷 종가로 고정됐는지/'기준 확인 못 함' 경고, 📢 실업수당 이전치·근원 PCE 결과 또는 '결과 확인 못 함' (AI 없이, 발송 안 함)"
+  - id: 2026-12-24-urgent-replay-morning
+    cmd: replaycheck 2026-12-24 --kind morning
+    why: "12/24 긴급: 12/24 07:45 아침 스냅샷 새 코드 재현 - 검수 경고 '미국 종가 등락률 기준일 의심'(12/21 대비 +0.40% 등)이 뜨는지 (AI 없음)"

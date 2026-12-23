@@ -1102,7 +1102,12 @@ DOL_REV_RX = re.compile(r"previous week'?s (?:level|figure) was revised (up|down
 
 def dol_revised_previous(text: str) -> int | None:
     """노동부 자료의 전주 신규 청구 수정치 (첫 번째 'revised' 문장 = 신규 청구). 수정 없으면 None."""
-    m = DOL_REV_RX.search(re.sub(r"\s+", " ", text))
+    t = re.sub(r"\s+", " ", text)
+    # 12/24 긴급: 신규 청구 문단(보험 실업 'insured unemployment' 문단 앞)만 봄. 신규 청구가 수정 없음이면
+    # 계속 청구 수정 문장(1,671,000 등)이 첫 'revised' 로 잡혀 신규 청구 이전치가 됐음
+    # [실제: 사용자 전달 12/24 아침 '181K · 예상 190K · 이전 1671K']
+    cut = t.lower().find("insured unemployment")
+    m = DOL_REV_RX.search(t[:cut] if cut > 0 else t)
     return int(m.group(4).replace(",", "")) if m else None
 
 
@@ -1135,6 +1140,8 @@ def dol_source(it: dict, get_bytes) -> dict | None:
     if cont and cont[0] == f"{cw:%B} {cw.day}":
         values[CONT] = f"{round(cont[1] / 1000):,}K"
     rev = dol_revised_previous(text)
+    if rev and not (0.5 <= rev / got[1] <= 2):            # 신규 청구와 자릿수가 다른 수정치(계속 청구 등)는 버림
+        rev = None
     return {"source": "미국 노동부", "official": True, "indicator": it["name"], "published_ts": it["kst"].timestamp(),
             "seen_ts": _t.time(), "summary": "", "values": values,
             **({"revised_previous": {"": f"{round(rev / 1000)}K"}} if rev else {}),

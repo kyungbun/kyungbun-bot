@@ -590,7 +590,8 @@ def unconfirmed(name: str, ttl: str, when: str, reason: str, earnings: bool = Fa
 
 
 def schedule_gaps(failed_days: list[date], ff_rows: list[dict], targets: dict, start: datetime, now: datetime,
-                  have: set[str], fill=None, warns: list[str] | None = None) -> list[dict]:
+                  have: set[str], fill=None, warns: list[str] | None = None, why_missing: str = "나스닥 일정 응답 없음",
+                  whole_day: bool = True) -> list[dict]:
     """나스닥 일정을 못 받은 날: ForexFactory 일정에서 기간 안 대상 지표를 찾아 결과를 채움 (12/23 [2]: 자동 속보
     발송값 → 공식 출처(노동부·BEA·BLS) + 기사 2곳 일치). 못 채우면 '결과 확인 못 함' 줄.
     ForexFactory 에도 그날이 없으면 그날 전체를 한 줄로."""
@@ -608,13 +609,13 @@ def schedule_gaps(failed_days: list[date], ff_rows: list[dict], targets: dict, s
             ttl = title(targets[it["name"]], k)
             got, why = fill(it, targets[it["name"]], k) if fill else (None, "")
             if got:
-                warns.append(f"발표 결과 {ttl}: 나스닥 일정 응답 없음 → ForexFactory 일정 + {why}")
+                warns.append(f"발표 결과 {ttl}: {why_missing} → ForexFactory 일정 + {why}")
                 out.append(got)
                 continue
-            warns.append(f"발표 결과 확인 못 함: {ttl} - 나스닥 일정 응답 없음, 일정은 ForexFactory 기준"
+            warns.append(f"발표 결과 확인 못 함: {ttl} - {why_missing}, 일정은 ForexFactory 기준"
                          + (f", {why}" if why else ""))
             out.append(unconfirmed(it["name"], ttl, f"{k.month}/{k.day} {k:%H:%M}", REASON_SOURCES))
-        if not backup and not ffcal.covers(ff_rows, d):
+        if whole_day and not backup and not ffcal.covers(ff_rows, d):
             warns.append(f"발표 결과 확인 못 함: 미국 {d.month}/{d.day}(현지) 경제지표 - 나스닥·ForexFactory 일정 모두 응답 없음")
             out.append(unconfirmed("일정", f"미국 {d.month}/{d.day}(현지) 경제지표", "", REASON_DAY))
     return out
@@ -691,6 +692,15 @@ def backup_fill(it: dict, disp: str, k: datetime, ff_rows: list[dict], now: date
             return None, "전년비·전월비 구분 못 함"
         rows = [r for r, _ in good]
         how = "출처 " + ", ".join(dict.fromkeys([r.get("filled_from") or "나스닥" for r in rows] + [s for _, ss in good for s in ss]))
+    raw_rows = it.get("rows") or []
+    sched = [next((x for x in raw_rows if (x.get("label") or "") == (r.get("label") or "")), raw_rows[i] if i < len(raw_rows) else {})
+             for i, r in enumerate(rows)] if it["name"] != CLAIMS else \
+        [next((x for x in raw_rows if (x.get("event") == flash.CONT_EVENT) == (r.get("label") == flash.CONT)), {}) for r in rows]
+    sanity = value_warnings(title(disp, k), rows, sched)
+    for r, sr in zip(rows, sched):                           # 이전치가 3배 넘게 벗어나면 일정의 이전치로
+        a, p = _mag(r.get("actual")), _mag(r.get("previous"))
+        if a and p and abs(p) / abs(a) > PREV_RATIO_MAX and sr.get("previous"):
+            r["previous"] = sr["previous"]
     order = PAIR.get(disp)
     if order and all(r.get("label") for r in rows):          # 표시 순서 고정 (전년비 → 전월비)
         rows = sorted(rows, key=lambda r: order.index(r["label"]) if r["label"] in order else 9)
@@ -705,7 +715,32 @@ def backup_fill(it: dict, disp: str, k: datetime, ff_rows: list[dict], now: date
         return None, how + " → 줄 만들기 실패(구분 못 함)"
     return {"name": it["name"], "display": disp, "title": title(disp, k), "kst": k.isoformat(),
             "time": f"{k.month}/{k.day} {k:%H:%M}", "lines": lines, "reaction": "", "session": "", "surprise": sups,
-            "actuals": [r["actual"] for r in rows], "fomc": False, "source": how}, how
+            "actuals": [r["actual"] for r in rows], "fomc": False, "source": how, "sanity": sanity}, how
+
+
+PREV_RATIO_MAX = 3.0
+
+
+def _mag(v: str) -> float | None:
+    """'181K' → 181000, '1,671K' → 1671000, '0.3%' → 0.3."""
+    v = str(v or "").strip()
+    return _kval(v) if re.search(r"[KkMm]$", v) else num(v)
+
+
+def value_warnings(ttl: str, rows: list[dict], sched: list[dict]) -> list[str]:
+    """12/24 긴급 [2]: 실제치·이전치 혼동 의심 경고.
+    - 이전치가 실제치의 3배를 넘음 (계속 청구 1,671K 가 신규 청구 이전치로 [실제: 12/24 아침 '181K · 예상 190K · 이전 1671K'])
+    - 실제치가 그날 일정의 이전치와 똑같음 (이전치가 실제치로 잡혔을 수 있음)
+    rows: 본문에 쓸 행, sched: 일정(나스닥·ForexFactory) 원래 행 (같은 순서)."""
+    out = []
+    for i, r in enumerate(rows):
+        a, p = _mag(r.get("actual")), _mag(r.get("previous"))
+        sp = (sched[i] if i < len(sched) else {}).get("previous") or ""
+        if a and p and abs(a) > 0 and abs(p) / abs(a) > PREV_RATIO_MAX:
+            out.append(f"발표 결과 이상: {ttl} 이전치 {r['previous']} 가 실제치 {r['actual']} 의 3배 넘음 → 직접 확인")
+        if r.get("actual") and sp and str(r["actual"]).replace(",", "") == str(sp).replace(",", ""):
+            out.append(f"발표 결과 확인 필요: {ttl} 실제치 {r['actual']} 가 일정의 이전치와 똑같음 (이전치를 실제치로 잡았을 수 있음) → 직접 확인")
+    return out
 
 
 def wants_reaction(name: str, sups: list[str]) -> bool:
@@ -778,6 +813,13 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
         return backup_fill(it, disp, k, ff_rows, now, settings, st, articles_of)
     gap_warns: list[str] = []
     gaps = schedule_gaps(econ_failed, ff_rows, targets, start, now, {k[0] for k in items}, fill, gap_warns)
+    # 12/24 긴급 [2]: 나스닥 응답은 왔는데 그날 일정(ForexFactory)에 있던 대상 지표가 빠졌으면 '결과 확인 못 함'
+    # [실제: 사용자 전달 12/24 아침 - 12/23 22:30 근원 PCE 결과가 아예 빠짐]
+    ok_days = [x for x in wdays if x >= et_start and x not in econ_failed]
+    gaps += schedule_gaps(ok_days, ff_rows, targets, start, now, {k[0] for k in items} | {g["name"] for g in gaps},
+                          fill, gap_warns, why_missing="나스닥 일정에 그 지표 없음", whole_day=False)
+    for g in gaps:
+        gap_warns += g.pop("sanity", None) or []
     if not items:
         return earn + gaps, earn_warns + gap_warns
     out, warns, reactions = [], [], {}
@@ -799,12 +841,14 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
             got, why = fill(it, disp, k)                  # 12/23 [2]: 자동 속보 발송값·공식 출처 + 기사
             if got:
                 warns.append(f"발표 결과 {got['title']}: 나스닥 일정에 발표치 없음 → {why}")
+                warns += got.pop("sanity", None) or []
                 out.append(got)
                 continue
             warns.append(f"발표치 수집 실패: {title(disp, k)} ({when} 발표) - 나스닥 일정 미갱신, 기사 2곳 일치 없음"
                          + (f", {why}" if why else "") + " → 본문엔 '결과 확인 못 함'")
             out.append(unconfirmed(it["name"], title(disp, k), when, REASON_SOURCES))
             continue
+        warns += value_warnings(title(disp, k), it.get("rows") or [], [])
         extra = []
         if it["name"] == FOMC and reactions_on:
             dots, src = dots_from_news(texts_of(["FOMC 점도표", "점도표 내년 말 금리"]))
