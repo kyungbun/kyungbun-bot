@@ -10,5 +10,5 @@ __pycache__/
 data/*
 !data/events.yaml
 
-# 초안 검수에서 쌓는 고칠 점 큐: 작업 사본에만 둡니다 (.claude/commands/review-draft.md)
+# 초안 검수에서 쌓는 고칠 점 큐: fix-queue 브랜치에만 둡니다 (.claude/scripts/fix_queue.py)
 docs/fix_queue.md

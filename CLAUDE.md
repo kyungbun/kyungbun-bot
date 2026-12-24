@@ -41,6 +41,6 @@
 - 기준 날짜·등락률·'전일'·'간밤'은 `basis.py`, 연속·누적은 `streaks.py`, 앞 브리핑 값은 `daystate.load_snapshot` 으로만.
 
 ## 역할 나눠 일하기 (.claude/, 2026-12-24)
-- 평소 초안: `/review-draft <초안 붙여넣기>` → 바로 붙여넣을 답장 명령. 코드로 고칠 점은 `docs/fix_queue.md` 에 쌓인다.
+- 평소 초안: `/review-draft <검수 요청 맨 위 ❌ 목록 + 초안>` → 바로 붙여넣을 답장 명령. 코드로 고칠 점은 `docs/fix_queue.md` 에 쌓인다.
 - 16시 마감 검토 뒤: `/fix-loop` 한 번 → planner → implementer → reviewer(최대 3회), PASS 면 커밋. 큐가 없으면 `/fix-loop <고칠 내용>`.
-- `docs/fix_queue.md` 는 커밋하지 않는다. 클라우드 작업 환경이 정리되면 함께 없어지므로 같은 세션에서 `/fix-loop` 까지 돌린다.
+- 큐는 `fix-queue` 브랜치에만 보관한다(`.claude/scripts/fix_queue.py pull|add|done` 이 커밋·push). `main` 에는 커밋하지 않는다(배포·재시작 방지). 그 브랜치는 큐 파일 하나만 두며, 그때만 push 훅이 테스트를 건너뛴다.

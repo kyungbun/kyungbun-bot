@@ -1,5 +1,5 @@
 ---
-description: docs/fix_queue.md(없으면 적은 요청)를 planner → implementer → reviewer 로 돌려 고치고, PASS 면 커밋한다
+description: fix-queue 브랜치의 큐(없으면 적은 요청)를 planner → implementer → reviewer 로 돌려 고치고, PASS 면 커밋한다
 argument-hint: "[큐가 없을 때 고칠 내용]"
 ---
 
@@ -8,7 +8,8 @@ argument-hint: "[큐가 없을 때 고칠 내용]"
 적은 요청: $ARGUMENTS
 
 ## 0. 준비
-- 대상: `docs/fix_queue.md` 에 항목이 있으면 그 항목들(적은 요청이 있으면 함께). 큐가 없거나 비었으면 적은 요청. 둘 다 없으면 "고칠 항목 없음"이라고 보고하고 끝낸다.
+- `python3 .claude/scripts/fix_queue.py pull` 로 `fix-queue` 브랜치의 큐를 `docs/fix_queue.md` 에 받는다. 실패하면 빈 큐로 보지 말고 오류를 보고한다(적은 요청이 있으면 그것만 처리한다).
+- 대상: 받은 큐에 항목이 있으면 그 항목들(적은 요청이 있으면 함께). 큐가 없거나 비었으면 적은 요청. 둘 다 없으면 "고칠 항목 없음"이라고 보고하고 끝낸다.
 - 대상 항목을 그대로 적어 둔다. 도는 동안 큐에 새로 들어온 줄은 이번에 처리하지 않는다.
 - `git status --short` 에 이미 있던 변경이 있으면 시작하지 말고 무엇이 있는지 알린다.
 - `git config core.hooksPath .githooks` 를 설정한다.
@@ -35,11 +36,12 @@ argument-hint: "[큐가 없을 때 고칠 내용]"
 1. 바뀐 파일만 이름으로 `git add` 한다(`git add -A` 금지). `docs/fix_queue.md`·`.env`·`data/*` 가 섞이지 않았는지 본다.
 2. 작성자를 지정해 커밋한다. 메시지 끝에는 세션이 정한 표기 줄을 붙인다.
    `git -c user.name=kyungbun -c user.email=kyungbun@users.noreply.github.com commit …`
-3. 처리한 항목의 줄만 `docs/fix_queue.md` 에서 지운다. 계획에서 뺀 항목과 새로 들어온 줄은 남긴다.
-4. push 는 `TZ=Asia/Seoul date` 를 보고 정한다.
+3. push 는 `TZ=Asia/Seoul date` 를 보고 정한다.
    - 거래일(평일, 휴장일 제외) 15:30 전이면 push 하지 않는다. "push 대기 중"으로 보고하고, 15:30 뒤 사용자가 말하면 push 한다.
    - 사용자의 동결 지시가 있으면 `main` 에 push 하지 않는다.
    - 그 밖에는 현재 브랜치와 `HEAD:main` 을 push 한다. `main` push 는 곧 배포다. `main` 이 앞서 있으면 fetch 해서 합치고 전체 테스트를 다시 돌린 뒤 push 한다. 강제 push 와 `--no-verify` 는 쓰지 않는다.
+4. `main` push 가 끝난 뒤, 처리한 항목의 줄만 그대로 임시 파일에 적어 큐에서 지운다(스크립트가 `fix-queue` 에 push 한다). 계획에서 뺀 항목과 새로 들어온 줄은 남긴다. push 대기 중이면 고친 것이 사라져도 다시 할 수 있게 큐를 그대로 두고, push 한 뒤에 지운다.
+   `FIX_QUEUE_TRAILER="<표기 줄>" python3 .claude/scripts/fix_queue.py done < <항목 파일>`
 
 ## 5. 보고 (한국어, 짧게)
 - 처리한 항목 (뺀 항목이 있으면 이유)
