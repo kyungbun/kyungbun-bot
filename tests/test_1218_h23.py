@@ -70,7 +70,7 @@ def test_us_quad_witching():
     assert [(i["kst_date"], i["kst"].strftime("%H:%M")) for i in got] == [
         (date(2026, 12, 18), "23:30"), (date(2027, 3, 19), "22:30"), (date(2027, 6, 18), "22:30")]   # 셋째 금요일 [실제: 달력], 3·6월은 미국 서머타임
     now = datetime(2026, 12, 18, 15, 40, tzinfo=KST)                                             # 12/18 마감 [실제: 해당일]
-    assert collect.tonight_us(got, now) == ["분기 동시 만기일(네 마녀의 날) 12/18(금) 23:30"]
+    assert collect.tonight_us(got, now) == ["12/18(금) 23:30 🇺🇸 분기 동시 만기일(네 마녀의 날)"]
 
 
 def _settings():

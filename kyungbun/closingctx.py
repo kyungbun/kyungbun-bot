@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from . import state
+from .sources import yahoo
 
 INDEX_NAME = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
 FLOW_ACTORS = (("외국인", "외국인(억원)"), ("기관", "기관(억원)"), ("개인", "개인(억원)"))
@@ -503,14 +504,11 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
     for n in mentions:
         closes[n] = close_of(n)
     out["theme_outcome"] = theme_outcome(mentions, closes)
-    from . import regen
-    sp = regen.find_snapshot(day, "morning", None, folder=snap_dir, settings=settings)
-    morning_rows = []
-    if sp:
-        try:
-            morning_rows = json.loads(sp.read_text(encoding="utf-8")).get("global_markets") or []
-        except Exception:  # noqa: BLE001
-            morning_rows = []
+    from .collect import load_morning                    # 12/24 [3]: 아침 EWY·반도체도 고친 계산으로 다시 (재현은 외부 요청 없이)
+    m, notes = load_morning(day, settings, snap_dir, bars_of=None if fetch_range is None else yahoo.daily_bars)
+    morning_rows = (m or {}).get("global_markets") or []
+    if notes:
+        out["review_notes_morning"] = notes
     out["morning_vs_close"] = morning_vs_close(morning_rows, snap.get("kr_indexes"), {n: close_of(n) for n in SEMIS})
     return out
 

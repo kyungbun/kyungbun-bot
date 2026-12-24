@@ -193,14 +193,14 @@ def test_tonight_us_same_time_and_forecast():
                   name="미국 근원 PCE 물가", flag="🇺🇸"),                                             # [실제: 12/23 16:30 preview]
              dict(item(date(2026, 12, 23), (22, 30), "22:30 🇺🇸 미국 GDP (이전 4.3%)", 2), name="미국 GDP", flag="🇺🇸")]
     got = collect.tonight_us(items, datetime(2026, 12, 23, 16, 0, tzinfo=KST))
-    assert got == ["근원 PCE 물가 12/23(수) 22:30 (예상 0.2%, 이전 0.3%)", "GDP 22:30 (이전 4.3%)"]
+    assert got == ["12/23(수) 22:30 🇺🇸 근원 PCE 물가 (예상 0.2%, 이전 0.3%)", "22:30 🇺🇸 GDP (이전 4.3%)"]   # 12/24 [8]
 
 
 def test_regen_1223_closing_and_us_pre(tmp_path):
     snap = {"kind": "closing", "tonight_us": ["근원 PCE 물가 12/23(수) 22:30"],
             "today_events": ["22:30 🇺🇸 미국 근원 PCE 물가 (예상 0.2%, 이전 0.3%)", "22:30 🇺🇸 미국 GDP (이전 4.3%)"]}
     regen._upgrade_1223(snap, kr_settings(), datetime(2026, 12, 23, 16, 0, tzinfo=KST), tmp_path)
-    assert snap["tonight_us"] == ["근원 PCE 물가 12/23(수) 22:30 (예상 0.2%, 이전 0.3%)", "GDP 22:30 (이전 4.3%)"]
+    assert snap["tonight_us"] == ["12/23(수) 22:30 🇺🇸 근원 PCE 물가 (예상 0.2%, 이전 0.3%)", "22:30 🇺🇸 GDP (이전 4.3%)"]
     (tmp_path / "2026-12-22_1600_closing.json").write_text(json.dumps(
         {"kind": "closing", "as_of": "2026-12-22 16:00 KST",
          "us_futures": [{"symbol": "NQ=F", "change_pct": -0.64, "prev_close": 100.0}]}))

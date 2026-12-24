@@ -96,6 +96,8 @@ def check_numbers(text: str, snap: dict) -> list[str]:
             continue
         if section == "path" and stripped.startswith(("•", "-", "·")):
             continue
+        if (snap or {}).get("week_wrap") and "이번 주" in stripped and "경분이 한마디" in stripped:
+            continue                    # 12/24 [10]: 주간 정리 한마디 숫자는 check_week_wrap_numbers 로 대조
         if not stripped.startswith(("•", "-", "·")) and "%" not in stripped:     # 섹션 제목·문단
             section = "weekly" if WEEK_HEAD.search(stripped) else "stock" if STOCK_HEAD.search(stripped) else "daily"
             continue
@@ -1288,6 +1290,8 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     out += repeat.cross_repeat(text, snap)[1]
     out += valuation_warnings(text, snap)
     out += check_us_close_base(text, snap)            # 12/24 긴급 [1]
+    out += check_futures_stale(snap)                  # 12/24 [8]
+    out += check_remark_week(text, snap)[1]           # 12/24 [10]
     from . import usnews
     out += usnews.check_moves(text, snap)[1]
     out += snap.get("release_warnings") or []
@@ -1739,18 +1743,114 @@ def check_released_in_today(text: str, snap: dict) -> list[str]:
             and not re.search(r"실적|휴장|폐장", ln)]
 
 
+# 12/24 [9]: 체크포인트에 새어 나온 작성 지시·데이터 문구
+# [실제: 사용자 전달 12/24 마감 '등록된 주요 일정 없음 대신 아래 휴장 일정 확인', 아침 '오늘은 이번 주 오늘 포함 남은 거래일 1일 (12/24(목))이며']
+INTERNAL_CP = re.compile(r"대신\s?아래|아래\s?(?:휴장\s?)?일정\s?확인|등록된\s?(?:주요\s?)?일정\s?없음|오늘\s?포함\s?남은\s?거래일\s?\d+일|"
+                         r"\bDATA\b|trading_days|checkpoint_title")
+
+
+def check_internal_phrases(text: str) -> list[str]:
+    from . import repeat
+    lines = repeat.checkpoint_lines(text) + [ln for ln in text.split("\n") if "경분이 한마디" in ln]
+    return [f"내부 문구: '{ln.strip()[:40]}' → 자연스러운 문장으로 (예: '오늘 12/24(목)이 이번 주 마지막 거래일입니다')"
+            for ln in lines if INTERNAL_CP.search(ln)]
+
+
+# 12/24 [10]: 한마디가 수급 블록을 되풀이 [실제: 사용자 전달 12/24 10:00·12:30·마감 '두 주체 방향이 갈렸다']
+FLOW_RESTATE = re.compile(r"(?:두|세)\s?주체[^.\n]{0,12}(?:방향|엇갈|갈렸|갈리)|주체(?:별)?\s?방향이\s?(?:갈|엇갈)|"
+                          r"(?:외국인|기관|개인)(?:과|와|·)\s?(?:외국인|기관|개인)[^.\n]{0,10}(?:엇갈|방향이\s?갈|반대\s?방향)")
+
+
+def check_remark_week(text: str, snap: dict) -> tuple[list[str], list[str]]:
+    """(실패, 경고). 실패: 한마디가 수급 블록의 주체 방향을 되풀이. 경고: 주간 마지막 거래일인데 week_wrap 숫자가 한마디에 없음."""
+    from . import remarks
+    m = re.search(re.escape(remarks.MARK) + r"\s*(.+)", text)
+    if not m:
+        return [], []
+    rm = m.group(1)
+    fails = [f"한마디가 수급 블록 되풀이: '{rm[:40]}' → 다른 관점으로"] if FLOW_RESTATE.search(rm) else []
+    ww = (snap or {}).get("week_wrap") or {}
+    nums = [f"{i['pct']:+.2f}%" for i in ww.get("indexes") or []] + [
+        f"{abs(v):,}억" for f in ww.get("flows") or [] for k, v in f.items() if k in ("외국인", "기관", "개인")]
+    warns = []
+    if ww.get("lines") and not any(n.lstrip("+") in rm for n in nums):
+        warns.append("그 주 마지막 거래일: 한마디에 주간 정리(DATA week_wrap 이번 주 등락·주체별 합계) 숫자가 없음")
+    return fails, warns
+
+
+def check_week_wrap_numbers(text: str, snap: dict) -> list[str]:
+    """12/24 [10]: 주간 정리 한마디의 '○○ 이번 주 ±x.xx%'·종가는 DATA week_wrap 값과 같아야 함."""
+    ww = (snap or {}).get("week_wrap") or {}
+    line = next((ln for ln in text.splitlines() if "경분이 한마디" in ln and "이번 주" in ln), "")
+    if not ww or not line:
+        return []
+    out = []
+    for i in ww.get("indexes") or []:
+        for m in re.finditer(re.escape(i["name"]) + r"[^%\n]{0,12}?이번\s?주[^%\n]{0,6}?([+-]?\d+\.\d{2})%", line):
+            if abs(float(m.group(1)) - i["pct"]) > 0.005:
+                out.append(f"주간 정리 숫자 불일치: {i['name']} 이번 주 {m.group(1)}% ≠ 데이터 {i['pct']:+.2f}%")
+    return out
+
+
+def check_feature_quality(text: str) -> list[str]:
+    """12/24 [7]: 특징주·강세·약세 종목 줄 품질."""
+    return [f"특징주 '{ln.lstrip('•-· ')[:30]}': {p}" for head, ls in _sections(text).items()
+            if writer.FEATURE_HEAD.search(head) for ln in ls for p in writer.feature_quality(ln)]
+
+
+def check_flow_changes(text: str, snap: dict) -> list[str]:
+    """12/24 [5]: '🔄 아침 이후 달라진 점'의 수급 변화는 '•' 줄로, DATA since_morning.flow_changes 줄이 모두 있어야 함."""
+    ch = ((snap or {}).get("since_morning") or {}).get("flow_changes") or []
+    m = re.search(r"🔄[^\n]*\n((?:[^\n]+\n?)*)", text)
+    if not ch or not m:
+        return []
+    body = m.group(1)
+    out = [f"아침 이후 달라진 점: 들여쓴 '  · ' 줄 → '•' 줄로: '{ln.strip()[:40]}'"
+           for ln in body.split("\n") if re.match(r"^\s+[·-]\s", ln)]
+    norm = lambda x: re.sub(r"[\s🔺🔽➖]", "", x)                            # noqa: E731
+    out += [f"아침 이후 달라진 점에 수급 변화 빠짐: '{c['text']}'" for c in ch if norm(c["text"]) not in norm(body)]
+    return out
+
+
 def check_bond_drivers(text: str, snap: dict) -> list[str]:
     """12/23 [17]: 장중 '📰 재료'에 주식과 무관한 채권·금리 기사 → 실패 (남는 재료가 없으면 섹션째 생략)."""
     if (snap or {}).get("kind") not in ("early", "midday"):
         return []
-    from .newsclean import is_bond_only
-    return [f"재료에 채권·금리 기사: '{ln.lstrip('•-· ')[:40]}' → 빼기 (남는 재료가 없으면 섹션 생략)"
-            for head, ls in _sections(text).items() if "재료" in head for ln in ls if is_bond_only(ln)]
+    from .newsclean import is_bond_only, is_stock_only
+    out = [f"재료에 채권·금리 기사: '{ln.lstrip('•-· ')[:40]}' → 빼기 (남는 재료가 없으면 섹션 생략)"
+           for head, ls in _sections(text).items() if "재료" in head for ln in ls if is_bond_only(ln)]
+    out += [f"재료에 개별 종목 기사(신규 상장 등): '{ln.lstrip('•-· ')[:40]}' → 강세·약세 종목(특징주)으로"
+            for head, ls in _sections(text).items() if "재료" in head for ln in ls if is_stock_only(ln)]
+    return out
 
 
 def check_sp_agency(text: str) -> list[str]:
     return [f"신용평가사 S&P 표기: '{m.group(0)[:30]}' → 'S&P글로벌(신용평가사)' (S&P500 지수와 구분)"
             for m in SP_AGENCY.finditer(text)][:2]
+
+
+FUT_STALE_WARN_MIN = 30
+
+
+def check_futures_stale(snap: dict) -> list[str]:
+    """12/24 [8]: 지수 선물 시세가 작성 시각보다 30분 넘게 지났으면 경고 (휴장 중 '휴장 전 마지막 시세'는 제외)
+    [실제: 사용자 전달 12/24 16:00 마감시황 🌙 '13:55 시세']."""
+    asof = str((snap or {}).get("as_of") or "")
+    try:
+        at = datetime.strptime(asof[:16], "%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo("Asia/Seoul"))
+    except ValueError:
+        return []
+    out = []
+    for k in ("us_futures", "global_markets"):
+        for r in (snap or {}).get(k) or []:
+            pts = r.get("price_ts")
+            if r.get("symbol") not in ("NQ=F", "ES=F", "YM=F") or not pts or "휴장 전" in str(r.get("vs") or ""):
+                continue
+            mins = (at.timestamp() - pts) / 60
+            if mins > FUT_STALE_WARN_MIN:
+                pt = datetime.fromtimestamp(pts, ZoneInfo("Asia/Seoul"))
+                out.append(f"{r.get('name') or r['symbol']} 시세가 {pt:%H:%M} 값({int(mins)}분 전) → 출처 지연, 직접 확인")
+    return out
 
 
 US_CLOSE_TOL = 0.05   # %p
@@ -1930,6 +2030,11 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_checkpoint_events(text, snap)      # 12/23 [10]
     fails += check_headline_rules(text, snap)         # 12/23 [12][13]
     fails += check_bond_drivers(text, snap)           # 12/23 [17]
+    fails += check_flow_changes(text, snap)           # 12/24 [5]
+    fails += check_feature_quality(text)              # 12/24 [7]
+    fails += check_internal_phrases(text)             # 12/24 [9]
+    fails += check_remark_week(text, snap)[0]         # 12/24 [10]
+    fails += check_week_wrap_numbers(text, snap)
     fails += check_released_in_today(text, snap)      # 12/23 [6]
     fails += check_mover_threshold(text)
     from . import repeat as _repeat

@@ -84,7 +84,7 @@ def test_market_holidays_christmas_week(monkeypatch):
     releases.label_calendar(items, FF)                     # 다른 일정 처리에 넣어도 오류 없음
     collect.calendar_warnings(items)
     # 12/24 마감시황 '오늘 밤 미국장'에 조기 폐장 한 줄
-    assert collect.tonight_us(items, datetime(2026, 12, 24, 16, 0, tzinfo=KST)) == ["뉴욕증시 조기 폐장(뉴욕 13:00) 12/25(금) 03:00"]
+    assert collect.tonight_us(items, datetime(2026, 12, 24, 16, 0, tzinfo=KST)) == ["12/25(금) 03:00 🇺🇸 뉴욕증시 조기 폐장 (뉴욕 13:00)"]   # [실제: 사용자 전달 12/24 요청 형식]
 
 
 def test_market_holidays_year_end_and_dst(monkeypatch):

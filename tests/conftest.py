@@ -23,8 +23,9 @@ def _no_calendar_network(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _isolated_state(tmp_path, monkeypatch):
-    from kyungbun import state
+    from kyungbun import naver_usage, state
     monkeypatch.setattr(state, "FOLDER", tmp_path / "state")
+    monkeypatch.setattr(naver_usage, "FILE", tmp_path / "naver_usage.json")     # 12/24 [11]: 실제 호출 수 파일 안 건드림
 
 
 @pytest.fixture(autouse=True)

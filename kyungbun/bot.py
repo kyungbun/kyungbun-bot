@@ -296,6 +296,14 @@ class BriefingBot:
                                        + "\n(기록 기준 추정치. 실제 잔액은 Anthropic Console 에서 확인)")
         except Exception as e:  # noqa: BLE001
             log.warning("budget check: %s", e)
+        try:                           # 12/24 [11]: 네이버 검색 API 하루 4,000건(한도 5,000) 넘으면 하루 한 번 알림
+            from . import naver_usage
+            if naver_usage.should_alert():
+                await self._tell_admin(bot, "⚠️ 네이버 검색 API 오늘 호출이 "
+                                       f"{naver_usage.count():,}건으로 알림 기준 {naver_usage.ALERT_AT:,}건을 넘었다옹 "
+                                       f"(하루 한도 {naver_usage.DAILY_LIMIT:,}건)")
+        except Exception as e:  # noqa: BLE001
+            log.warning("naver usage check: %s", e)
         info = [f"{MARKET_FLAG[market_of(d.kind)]} 📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})"]
         replay = replay_label(self._load_snapshot(d))
         if replay:
@@ -1237,6 +1245,8 @@ class BriefingBot:
             lines.append(f"• 🔎 판정 모델 {getattr(self.s, 'claude_judge_model', '')}: 최근 {pj['days']}일 하루 평균 "
                          f"작성 {usage.money(pj['write'])} + 판정 {usage.money(pj['judge'])} "
                          f"(판정을 이 모델 단가로 다시 계산하면 {usage.money(pj['judge_as'])})")
+        from . import naver_usage
+        lines.append(naver_usage.status_line())                  # 12/24 [11]
         lines += ["", "⏰ 일정"]
         for k in KINDS:
             b = self.s.briefings[k]

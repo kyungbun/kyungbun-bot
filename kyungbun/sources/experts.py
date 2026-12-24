@@ -139,8 +139,16 @@ def parse_items(data: dict) -> list[dict]:
     return rows
 
 
-def search(query: str, client_id: str, client_secret: str, display: int = 30) -> dict:
-    r = requests.get(URL, params={"query": query, "display": display, "sort": "date"},
+DISPLAY_MAX = 20     # 12/24 [11]: 네이버 클라우드 공지 - 2027-01-25 16시부터 display 최대 20, sort=date 미제공
+
+
+def search(query: str, client_id: str, client_secret: str, display: int = 20) -> dict:
+    """네이버 뉴스 검색. 스펙 변경 전후 모두 동작하도록 display ≤ 20, sort 를 보내지 않음(정확도순)
+    → 최신 기사 선별은 호출하는 쪽의 발행 시각 필터(max_age_hours)에 맡김. start·total 은 쓰지 않음."""
+    from .. import naver_usage
+    params = {"query": query, "display": max(1, min(int(display), DISPLAY_MAX))}
+    naver_usage.record()
+    r = requests.get(URL, params=params,
                      headers={"X-NCP-APIGW-API-KEY-ID": client_id, "X-NCP-APIGW-API-KEY": client_secret},
                      timeout=req_timeout())
     r.raise_for_status()

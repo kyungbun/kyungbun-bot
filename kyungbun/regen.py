@@ -166,6 +166,7 @@ def upgrade(snap: dict, settings, prev_close: dict | None = None, refetch: bool 
     _upgrade_1221(snap, settings, now, snap_dir)
     _upgrade_1222(snap, settings, now, snap_dir)
     _upgrade_1223(snap, settings, now, snap_dir)
+    _upgrade_1224(snap, settings, now, snap_dir)
     return snap
 
 
@@ -314,6 +315,50 @@ def _upgrade_1223(snap: dict, settings, now: datetime, snap_dir: Path | None) ->
         _enrich_tonight_us(snap)
 
 
+def _upgrade_1224(snap: dict, settings, now: datetime, snap_dir: Path | None) -> None:
+    """12/24 검토 반영을 그날 기록만으로 다시 적용 (외부 요청 없음).
+    [3] 아침 EWY·필라델피아 반도체 재계산(앞선 스냅샷 종가) → 10:00 반도체 줄·12:30 신호·마감 아침 신호 대비
+    [5] 12:30 코스피 외국인 변화 / [6] 개별 종목 기사 표시 / [8] 미국 일정 시각 먼저 / [9] 거래일 문장 / [10] 주간 정리."""
+    from . import collect as _c
+    kind, today = snap.get("kind"), now.date()
+    if kind in ("early", "midday", "closing"):
+        m, notes = _c.load_morning(today, settings, snap_dir, bars_of=None)
+        if notes:
+            snap.setdefault("review_notes", []).extend(notes)
+        if m:
+            sox = next((r for r in m.get("global_markets") or [] if r.get("symbol") == "^SOX"), None)
+            semis = (snap.get("morning_followup") or {}).get("semis")
+            if semis and sox and sox.get("change_pct") is not None:
+                semis["sox_change_pct"] = round(sox["change_pct"], 2)
+            sm = snap.get("since_morning")
+            if sm:
+                sig = _c.morning_signal(m, snap)
+                if sig:
+                    sm["signal"] = sig
+                early = _load_snap(today, "early", settings, snap_dir) if kind == "midday" else None
+                if early:
+                    sm["flow_changes"] = _c.flow_changes_since(early, snap)
+            if kind == "closing" and snap.get("morning_vs_close"):
+                from .closingctx import morning_vs_close
+                semis_close = (snap["morning_vs_close"] or {}).get("semis") or {}
+                snap["morning_vs_close"] = morning_vs_close(m.get("global_markets") or [], snap.get("kr_indexes"), semis_close)
+    if kind in ("early", "midday") and snap.get("news"):
+        from .newsclean import mark_stock_only
+        notes = mark_stock_only(snap["news"])
+        if notes:
+            snap.setdefault("news_audit", []).extend(notes)
+    if snap.get("tonight_us"):
+        snap["tonight_us"] = [_c.time_first(x) for x in snap["tonight_us"]]
+    if kind not in ("weekly",) and kind in ("morning", "early", "midday", "closing"):
+        ctx = _c.trading_context(today, settings.extra_holidays, kind)
+        snap["trading_days_say"] = ctx.get("trading_days_say") or snap.get("trading_days_say")
+    if kind in ("early", "midday", "closing") and "week_wrap" not in snap:
+        try:
+            snap["week_wrap"] = _c.week_wrap(today, snap, settings.extra_holidays, snap_dir)
+        except Exception as e:  # noqa: BLE001
+            snap.setdefault("missing_values", []).append(f"주간 정리 ({type(e).__name__})")
+
+
 def _enrich_tonight_us(snap: dict) -> None:
     """12/23 [18]: 예전 마감 스냅샷의 tonight_us('근원 PCE 물가 12/23(수) 22:30')에 같은 시각 미국 지표와 예상·이전치를
     그날 일정 목록(today_events·tomorrow_events 문자열)에서만 붙임."""
@@ -338,7 +383,8 @@ def _enrich_tonight_us(snap: dict) -> None:
             line = f"{name} {hm}" + (f" ({extra})" if extra else "")
             if line not in out:
                 out.append(line)
-    snap["tonight_us"] = list(dict.fromkeys(out))
+    from .collect import time_first
+    snap["tonight_us"] = list(dict.fromkeys(time_first(x) for x in out))   # 12/24 [8]: 시각 먼저
 
 
 def _us_last_close_day(now: datetime) -> date:

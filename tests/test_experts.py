@@ -130,6 +130,9 @@ def test_hub_request_and_iso_dates(monkeypatch):
     experts.search("증시", "ID", "SECRET")
     assert seen["url"] == "https://naverapihub.apigw.ntruss.com/search/v1/news"
     assert seen["headers"] == {"X-NCP-APIGW-API-KEY-ID": "ID", "X-NCP-APIGW-API-KEY": "SECRET"}
-    assert seen["params"]["sort"] == "date"
+    # 12/24 [11]: 2027-01-25 스펙 변경(sort=date 미제공, display 최대 20) 전후 모두 동작 [실제: 네이버 클라우드 공지 - 사용자 전달]
+    assert "sort" not in seen["params"] and seen["params"]["display"] == 20
+    experts.search("증시", "ID", "SECRET", 30)
+    assert seen["params"]["display"] == 20                                  # 상한 20
     assert experts._parse_ts("2026-12-07T07:10:00+09:00") == experts._parse_ts("Mon, 07 Dec 2026 07:10:00 +0900")
     assert experts._parse_ts("엉뚱한 값") is None

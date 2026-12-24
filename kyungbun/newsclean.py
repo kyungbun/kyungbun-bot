@@ -138,6 +138,25 @@ def drop_bond_news(rows: list[dict]) -> tuple[list[dict], list[str]]:
     return keep, notes
 
 
+# 12/24 [6]: 신규 상장·개별 종목 기사는 시장 재료가 아니라 특징주 몫 [실제: 사용자 전달 12/24 12:30 '제논 상장 첫날 급등'이 재료로]
+STOCK_ONLY = re.compile(r"상장\s?첫날|신규\s?상장|(?:코스닥|유가증권시장|코스피)\s?(?:시장\s?)?상장\s?(?:첫|직후|후)|공모(?:가|주)|따상|\[?특징주\]?|"
+                        r"상한가|하한가|급등주|급락주")
+
+
+def is_stock_only(title: str) -> bool:
+    return bool(STOCK_ONLY.search(title or ""))
+
+
+def mark_stock_only(rows: list[dict]) -> list[str]:
+    """개별 종목 기사에 stock_only 표시 (기사는 남겨 특징주 이유로 쓰고, 재료엔 쓰지 않음)."""
+    notes = []
+    for r in rows or []:
+        if is_stock_only(r.get("title", "")) and not r.get("stock_only"):
+            r["stock_only"] = True
+            notes.append(f"개별 종목 기사(재료 제외, 특징주로): {r.get('title', '')[:40]}")
+    return notes
+
+
 def clean(snap: dict) -> None:
     """스냅샷의 뉴스를 정리하고 사유를 news_audit 에 남김."""
     if not snap.get("news"):
@@ -145,6 +164,7 @@ def clean(snap: dict) -> None:
     n0 = []
     if snap.get("kind") in ("early", "midday"):
         snap["news"], n0 = drop_bond_news(snap["news"])
+        n0 += mark_stock_only(snap["news"])
     rows, n1 = merge_same_source(snap["news"])
     rows, n2 = scrub_prices(rows, snap)
     snap["news"] = rows
