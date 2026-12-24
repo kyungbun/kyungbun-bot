@@ -22,7 +22,7 @@ from .collect import build_snapshot, save_snapshot
 from .config import ALL_KINDS, ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, MARKET_FLAG, ROOT, US_KINDS, Settings, market_of
 from .market_calendar import is_trading_day
 from .mood import MOODS, pick_mood
-from .review import CANCELLED, EXPIRED, PENDING, PUBLISHED, Draft, DraftStore
+from .review import CANCELLED, EXPIRED, PENDING, PUBLISHED, SUPERSEDED, Draft, DraftStore
 from .sources import naver, yahoo
 from .writer import TemplateWriter, finalize, make_writer
 
@@ -188,6 +188,64 @@ class BriefingBot:
         """kind 의 발송 채널 (국내: CHANNEL_KR, 미국: data/channels.json → CHANNEL_US). 비었으면 ''."""
         return channels.channel_for(self.s, kind)
 
+    NO_DEADLINE = "마감 없음 (다음 초안이 올 때까지 수정·승인 가능)"
+
+    def auto_publish(self, kind: str) -> bool:
+        sc = self.s.briefings.get(kind)
+        return bool(sc and sc.auto_publish_on_timeout)
+
+    def deadline_text(self, d: Draft) -> str:
+        """12/24 [1]: 승인 마감으로 자동 취소하지 않음. auto_publish_on_timeout 인 종류만 마감 시각에 자동 발송."""
+        if self.auto_publish(d.kind) and not d.test and not d.off_window:
+            return f"{datetime.fromisoformat(d.deadline):%H:%M} 자동 발송 (그 전에 승인·수정 가능, 지나도 자동 취소 안 함)"
+        return self.NO_DEADLINE
+
+    def arm_deadline(self, job_queue, d: Draft) -> None:
+        """자동 발송 종류만 마감 job (false 면 만들지 않음)."""
+        if job_queue is None or not self.auto_publish(d.kind) or d.test or d.off_window:
+            return
+        when = datetime.fromisoformat(d.deadline)
+        if when > self._now():
+            job_queue.run_once(self.on_deadline, when=when, data=d.id, name=f"deadline-{d.id}")
+
+    async def supersede(self, bot, d: Draft) -> list[str]:
+        """12/24 [1]: 같은 종류(국내·미국 브리핑)의 새 초안이 오면 이전 검수 대기 초안을 '다음 초안으로 대체됨'으로 정리하고 한 줄 알림.
+        지표 속보·실적 속보는 사건마다 따로라 대체하지 않음."""
+        if d.kind not in ALL_KINDS:
+            return []
+        gone = []
+        for old in self.store.pending():
+            if old.id == d.id or old.kind != d.kind:
+                continue
+            old.status = SUPERSEDED
+            self.store.update(old)
+            gone.append(old.id)
+            if old.preview_message_id and self.s.admin_chat_id:
+                with contextlib.suppress(Exception):
+                    await bot.edit_message_reply_markup(chat_id=self.s.admin_chat_id, message_id=old.preview_message_id,
+                                                        reply_markup=None)
+        if gone:
+            await self._tell_admin(bot, f"♻️ 이전 {KIND_LABEL[d.kind]} 초안 " + ", ".join(f"#{g}" for g in gone)
+                                   + f" → 다음 초안(#{d.id})으로 대체됨")
+        return gone
+
+    def late_note(self, d: Draft, now: datetime | None = None) -> str:
+        """원래 마감이 지났거나 시간대 밖 /run 초안이면 승인 전 확인 문구, 아니면 ''."""
+        now = now or self._now()
+        late = datetime.fromisoformat(d.deadline) <= now
+        if not (late or d.off_window):
+            return ""
+        snap = self._load_snapshot(d) or {}
+        asof = str(snap.get("as_of") or "")
+        try:                                 # 데이터 시점 = 스냅샷 as_of ('2026-12-24 10:00 KST'), 없으면 작성 시각
+            at = datetime.strptime(asof[:16], "%Y-%m-%d %H:%M").replace(tzinfo=self.s.tz)
+        except ValueError:
+            at = datetime.fromisoformat(d.created_at)
+        hm = f"{at:%H:%M}" if at.date() == now.date() else f"{at:%m/%d %H:%M}"
+        mins = max(0, int((now - at).total_seconds() // 60))
+        why = "정해진 시간대 밖 /run 초안" if d.off_window and not late else "원래 승인 마감이 지난 초안"
+        return f"⚠️ 작성 {mins}분 전 데이터({hm} 기준)입니다 ({why}). 한 번 더 누르면 채널로 발송합니다."
+
     def _kb(self, d: Draft) -> InlineKeyboardMarkup:
         return self._keyboard(d, bool(self.channel_for(d.kind)))
 
@@ -219,7 +277,6 @@ class BriefingBot:
         if d.kind == "us_earn":
             await self._send_us_earn_preview(bot, d)
             return
-        deadline = datetime.fromisoformat(d.deadline).strftime("%H:%M")
         meter = meter or usage.Meter()
         snap0 = self._load_snapshot(d)
         # 근거 없는 종목 수급·순위 주장('외국인 순매수 1위' 등)은 지우고 내역을 남김 (네이버 종목별 투자자 데이터 대조)
@@ -243,6 +300,15 @@ class BriefingBot:
         replay = replay_label(self._load_snapshot(d))
         if replay:
             info.insert(0, replay)
+        if d.off_window:
+            sc = self.s.briefings[d.kind]
+            snap = self._load_snapshot(d) or {}
+            src = (f"{snap['replay_of']} 스냅샷(그 시각 데이터)" if snap.get("replay_of") else "실시간 데이터")
+            info.append(f"• 🕘 정해진 시간대({sc.collect:%H:%M}~{sc.deadline:%H:%M}) 밖 /run 초안: 발송 가능 "
+                        f"(승인 때 '작성 N분 전 데이터' 경고 뒤 한 번 더 누르면 발송). 데이터: {src}, 시점 {snap.get('as_of', '?')}.")
+            info.append(f"• 데이터 고르기: 지금 실시간 데이터로 새로 → /run {d.kind} live · 오늘 그 시각 스냅샷으로 → /run {d.kind}")
+            if validate.REPRO_MARK in d.text or "[실제 값 없음]" in d.text:
+                info.append(f"• 🚫 이 초안엔 스냅샷에 없던 값('[실제 값 없음]')이 있어 그대로는 발송 불가 → 답장으로 그 줄을 지우거나 /run {d.kind} live")
         if d.test:
             sc = self.s.briefings[d.kind]
             snap = self._load_snapshot(d) or {}
@@ -254,8 +320,7 @@ class BriefingBot:
                         f"데이터: {src}, 시점 {snap.get('as_of', '?')}.")
         info += [
                 f"• 경분이 표정: {MOODS[d.mood]['label']}",
-                f"• 승인 마감: {deadline} (" + ("지나면 자동 발송" if self.s.briefings[d.kind].auto_publish_on_timeout
-                                               else "지나면 자동 취소") + ")"]
+                f"• 승인 마감: {self.deadline_text(d)}"]
         if d.note:
             info.append(f"• ⚠️ {d.note}")
         if not d.test and not self.channel_for(d.kind):
@@ -316,7 +381,7 @@ class BriefingBot:
         d.warnings = []
         info = [f"{MARKET_FLAG['kr']} 📝 [검수 요청] {KIND_LABEL['flash']} (#{d.id})",
                 f"• 자동 발송 대신 검수 요청으로 전환한 이유: {snap.get('reason', '게이트 실패')}",
-                f"• 승인 마감: {datetime.fromisoformat(d.deadline):%H:%M} (지나면 자동 취소)"]
+                f"• 승인 마감: {self.deadline_text(d)}"]
         info += [f"   {'✅' if ok else '🚫'} {g}: {why}" for g, ok, why in (snap.get("gates") or [])]
         if d.checks and d.version:
             info.append("• 🚫 수정본 검증 실패: " + "; ".join(d.checks))
@@ -342,7 +407,7 @@ class BriefingBot:
                 f"• EPS 출처: {snap.get('source', '?')}"
                 + (" (기사 기준이라 꼭 확인)" if not str(snap.get("source", "")).startswith("나스닥") else ""),
                 "• 시간외 주가: " + ("야후 시간외 시세" if snap.get("post") else "값 없음 → 줄 생략"),
-                f"• 승인 마감: {datetime.fromisoformat(d.deadline):%H:%M} (지나면 자동 취소)"]
+                f"• 승인 마감: {self.deadline_text(d)}"]
         if not self.channel_for(d.kind):
             info.append(f"• 🚫 {NO_US_CHANNEL} (설정 전에는 초안까지만, 승인 버튼 없음)")
         info.append(f"• 🚫 검증 실패: {'; '.join(d.checks)}" if d.checks else "• ✅ 숫자 대조 통과")
@@ -426,8 +491,10 @@ class BriefingBot:
             elif not is_trading_day(now.date(), self.s.extra_holidays):
                 log.info("휴장일: skip %s", kind)
                 return
-        test = manual and (source not in ("", "live") or not self.in_window(kind, now))
-        if test and source != "live":
+        off_window = manual and not self.in_window(kind, now)
+        # 12/24 [2]: 시간대 밖 /run(오늘 스냅샷·live)도 발송 가능. 다른 날짜 재현만 테스트(발송 불가)
+        test = manual and source not in ("", "live") and source != now.date().isoformat()
+        if (test or off_window) and source != "live":
             day = date.fromisoformat(source) if source else now.date()
             got = await asyncio.to_thread(regen.replay, self.s, day, kind, self.snap_dir)
             if not got:
@@ -468,14 +535,15 @@ class BriefingBot:
         deadline = datetime.combine(now.astimezone(dtz).date(), sc.deadline, dtz)
         if manual or deadline <= now + timedelta(minutes=5):
             deadline = now + timedelta(minutes=40)
-        if snap.get("replay_of"):          # 테스트 재현 초안은 본문 첫 줄에도 표시 (채널 발송 불가 초안)
+        if snap.get("replay_of") and test:  # 테스트 재현 초안은 본문 첫 줄에도 표시 (채널 발송 불가 초안)
             text = f"{replay_label(snap)}\n{text}"
         d = self.store.new(kind, text, mood, now.isoformat(), deadline.isoformat(), str(path), note)
-        if test:
-            d.test = True
+        if test or off_window:
+            d.test, d.off_window = test, off_window and not test
             self.store.update(d)
+        await self.supersede(bot, d)
         await self._send_preview(bot, d, snap.get("errors"), meter)
-        job_queue.run_once(self.on_deadline, when=deadline, data=d.id, name=f"deadline-{d.id}")
+        self.arm_deadline(job_queue, d)
 
     async def job_briefing(self, context: ContextTypes.DEFAULT_TYPE):
         kind = context.job.data
@@ -544,11 +612,11 @@ class BriefingBot:
                 and self.channel_for(d.kind)):
             await self.publish(context.bot, d)
             await self._tell_admin(context.bot, f"⏰ 승인 마감이 지나 #{d.id} {KIND_LABEL[d.kind]}을(를) 자동 발송했다옹.")
-        else:
-            d.status = EXPIRED
-            self.store.update(d)
-            await self._tell_admin(context.bot, f"⏰ 승인 마감이 지나 #{d.id} {KIND_LABEL[d.kind]}을(를) 취소했다옹. "
-                                                + (f"필요하면 /run {d.kind}" if d.kind in ALL_KINDS else ""))
+        else:                               # 12/24 [1]: 자동 취소 없음 → 검수 대기 그대로
+            why = ("검증 실패" if d.checks else "수정 중" if d.revising else "채널 미설정" if not self.channel_for(d.kind)
+                   else "자동 발송 대상 아님")
+            await self._tell_admin(context.bot, f"⏰ #{d.id} {KIND_LABEL.get(d.kind, d.kind)}: 마감 시각이지만 {why}이라 자동 발송하지 않았다옹. "
+                                                "다음 초안이 올 때까지 수정·승인 가능해요.")
 
     # ---------- 버튼 / 답장 ----------
     async def on_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -576,16 +644,19 @@ class BriefingBot:
             return
         ver = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else None
         d = self.store.get(draft_id)
-        if d and d.status == PENDING and d.revising and action in ("ok", "ok2", "re", "rv"):
+        if d and d.status == PENDING and d.revising and action in ("ok", "ok2", "okl", "re", "rv"):
             await q.answer("✏️ 수정 중이라 승인할 수 없다옹. 수정본이 오면 그걸로 승인해 주세요", show_alert=True)
             return
-        if d and d.status == PENDING and action in ("ok", "ok2", "re") and ver != d.version and (ver is not None or d.version > 1):
+        if d and d.status == PENDING and action in ("ok", "ok2", "okl", "re") and ver != d.version and (ver is not None or d.version > 1):
             await q.answer("이전 버전 초안이다옹. 가장 최근 수정본의 버튼으로 승인해 주세요.", show_alert=True)
             with contextlib.suppress(Exception):
                 await q.edit_message_reply_markup(None)
             return
-        if d and d.test and action in ("ok", "ok2", "test"):
-            await q.answer("테스트 모드 초안은 채널로 보낼 수 없습니다. 정해진 시간에 다시 만들어 주세요.", show_alert=True)
+        if d and d.test and action in ("ok", "ok2", "okl", "test"):
+            await q.answer("다른 날짜 재현 초안은 채널로 보낼 수 없습니다. 오늘 데이터로는 /run 종류 또는 /run 종류 live", show_alert=True)
+            return
+        if d and d.status == SUPERSEDED and action in ("ok", "ok2", "okl", "re", "rv"):
+            await q.answer("다음 초안으로 대체된 초안이다옹. 가장 최근 초안으로 승인해 주세요.", show_alert=True)
             return
         if not d or d.status != PENDING:
             await q.answer("이미 처리된 초안입니다.")
@@ -593,6 +664,14 @@ class BriefingBot:
             return
         await q.answer()
         await q.edit_message_reply_markup(None)
+        late = self.late_note(d) if action == "ok" else ""
+        if late:                            # 12/24 [1][2]: 마감 지난·시간대 밖 초안은 한 번 더 확인
+            kb = InlineKeyboardMarkup([[InlineKeyboardButton("⚠️ 그래도 발송", callback_data=f"okl:{d.id}:{d.version}"),
+                                        InlineKeyboardButton("❌ 취소", callback_data=f"no:{d.id}")]])
+            await q.message.reply_text(f"#{d.id} {late}", reply_markup=kb)
+            return
+        if action == "okl":
+            action = "ok"
         if action == "ok" and d.kind == "flash" and flash.g1_failed((self._load_snapshot(d) or {}).get("gates")):
             # 12/18 [H2]2: G1(출처 2곳) 실패 속보는 승인 때 한 번 더 확인
             kb = InlineKeyboardMarkup([[InlineKeyboardButton("⚠️ 그래도 발송", callback_data=f"ok2:{d.id}:{d.version}"),
@@ -848,9 +927,7 @@ class BriefingBot:
             path.write_text(json.dumps(snap, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
             deadline = now + timedelta(minutes=c["review_minutes"])
             d = self.store.new("us_earn", r["text"], "flat", now.isoformat(), deadline.isoformat(), str(path))
-            jq = getattr(context, "job_queue", None)
-            if jq is not None:
-                jq.run_once(self.on_deadline, when=deadline, data=d.id, name=f"deadline-{d.id}")
+            self.arm_deadline(getattr(context, "job_queue", None), d)      # 12/24 [1]: 자동 발송 종류가 아니라 job 없음
             st["done"][r["symbol"]] = d.id
             us_earnings.save_state(st)
             log.info("us earnings draft #%s %s", d.id, r["symbol"])
@@ -957,9 +1034,7 @@ class BriefingBot:
         path.write_text(json.dumps(snap, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
         deadline = now + timedelta(minutes=30)
         d = self.store.new("flash", text, "flat", now.isoformat(), deadline.isoformat(), str(path))
-        jq = getattr(context, "job_queue", None)
-        if jq is not None:
-            jq.run_once(self.on_deadline, when=deadline, data=d.id, name=f"deadline-{d.id}")
+        self.arm_deadline(getattr(context, "job_queue", None), d)          # 12/24 [1]: 자동 발송 종류가 아니라 job 없음
         await self._send_preview(context.bot, d)
         return d
 
@@ -1166,7 +1241,8 @@ class BriefingBot:
         for k in KINDS:
             b = self.s.briefings[k]
             when = "일요일 " if k == "weekly" else ""
-            lines.append(f"• {KIND_LABEL[k]}: {when}{b.collect:%H:%M} 작성 → {b.deadline:%H:%M} 승인 마감")
+            lines.append(f"• {KIND_LABEL[k]}: {when}{b.collect:%H:%M} 작성 → "
+                         + (f"{b.deadline:%H:%M} 자동 발송" if b.auto_publish_on_timeout else self.NO_DEADLINE))
         for k in US_KINDS:
             b = self.s.briefings.get(k)
             if not b:
@@ -1174,7 +1250,8 @@ class BriefingBot:
             nxt = self.next_run_kst(k, now)
             zone = "뉴욕 " if b.tz is not None and str(b.tz) != str(self.s.tz) else ""
             zone = ("토요일 " if k == "us_weekly" else "") + zone
-            lines.append(f"• 🇺🇸 {KIND_LABEL[k]}: {zone}{b.collect:%H:%M} 작성 → {zone}{b.deadline:%H:%M} 승인 마감 · 다음 실행 "
+            lines.append(f"• 🇺🇸 {KIND_LABEL[k]}: {zone}{b.collect:%H:%M} 작성 → "
+                         + (f"{zone}{b.deadline:%H:%M} 자동 발송" if b.auto_publish_on_timeout else self.NO_DEADLINE) + " · 다음 실행 "
                          + (f"{nxt:%m/%d}({'월화수목금토일'[nxt.weekday()]}) {nxt:%H:%M} 한국 시간" if nxt else "알 수 없음"))
         pend = self.store.pending()
         lines += ["", f"📝 검수 대기: {len(pend)}건"] + [f"• #{d.id} {KIND_LABEL[d.kind]}" for d in pend]
@@ -1295,7 +1372,7 @@ class BriefingBot:
         if not rows:                       # 출처 기록 전에 만든 초안: 저장된 스냅샷으로 다시 맞춤
             rows = citations.match(d.text, self._load_snapshot(d))
             note = " · 저장된 출처 기록 없음 → 스냅샷으로 다시 맞춤" if rows else " · 출처 기록·스냅샷 없음"
-        status = {PUBLISHED: "발송본", PENDING: "검수 대기", CANCELLED: "취소", EXPIRED: "마감 취소"}.get(d.status, d.status)
+        status = {PUBLISHED: "발송본", PENDING: "검수 대기", CANCELLED: "취소", EXPIRED: "마감 취소", SUPERSEDED: "다음 초안으로 대체"}.get(d.status, d.status)
         head = f"📎 {created:%m/%d %H:%M} {KIND_LABEL.get(d.kind, d.kind)} #{d.id} ({status}) 출처{note}"
         return citations.render(rows, created, self.s.tz, head)
 
@@ -1431,12 +1508,8 @@ class BriefingBot:
                         f"⚠️ #{d.id} 초안의 AI 수정 요청이 봇 재시작으로 중단됐다옹. 초안은 수정 전 그대로예요. "
                         f"원본으로 승인할지, 같은 요청으로 다시 수정할지 골라 주세요.\n요청: {d.failed_revise[:200]}",
                         reply_markup=self._revise_failed_keyboard(d))
-            deadline = datetime.fromisoformat(d.deadline)
-            if deadline <= now:
-                d.status = EXPIRED
-                self.store.update(d)
-            else:
-                app.job_queue.run_once(self.on_deadline, when=deadline, data=d.id, name=f"deadline-{d.id}")
+            # 12/24 [1]: 마감이 지났어도 취소하지 않고 검수 대기 유지. 자동 발송 종류만 아직 안 지난 마감 job 을 다시 걺
+            self.arm_deadline(app.job_queue, d)
         if self.s.admin_chat_id:
             await app.bot.send_message(self.s.admin_chat_id, "🐱 경분이 비서가 출근했다옹! /help 로 사용법 확인")
 

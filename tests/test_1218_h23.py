@@ -42,6 +42,7 @@ def test_flash_ok_asks_again_when_g1_failed(tmp_path, monkeypatch):
     monkeypatch.setattr(botmod, "ASSETS_DIR", tmp_path)
     b = botmod.BriefingBot(make_settings())
     b.store = DraftStore(tmp_path / "drafts.json")
+    b._now = lambda: datetime.fromisoformat("2026-12-17T22:45:00+09:00")      # 마감 전 승인 [임의]
     snap = tmp_path / "flash.json"
     snap.write_text(json.dumps({"kind": "flash", "gates": [["G1", False, "출처 1곳"]]}), encoding="utf-8")   # [임의]
     d = b.store.new("flash", "📊 속보 본문", "flat", "2026-12-17T22:40:00+09:00", "2026-12-17T23:10:00+09:00", str(snap))

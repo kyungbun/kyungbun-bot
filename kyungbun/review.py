@@ -10,6 +10,7 @@ from pathlib import Path
 from .config import DATA_DIR
 
 PENDING, PUBLISHED, CANCELLED, EXPIRED = "pending", "published", "cancelled", "expired"
+SUPERSEDED = "superseded"   # 12/24 [1]: 같은 종류의 새 초안이 와서 정리됨 (승인 마감으로 자동 취소하지 않음)
 
 
 @dataclass
@@ -35,6 +36,7 @@ class Draft:
     sources: list[dict] = field(default_factory=list)   # 줄별 기사 출처 (언론사·제목·발행·수집 시각·링크) → /sources
     flow_notes: list[str] = field(default_factory=list)  # 근거 없어 지운 수급·순위 주장 (검수 메시지 표시)
     expert_notes: list[str] = field(default_factory=list)  # 대조 실패로 자동으로 뺀 전문가 줄 (12/21 [K6], 검수 메시지 표시)
+    off_window: bool = False  # 12/24 [2]: 정해진 시간대 밖 /run 초안 (발송 가능, 승인 때 한 번 더 확인)
 
 
 class DraftStore:

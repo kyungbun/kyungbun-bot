@@ -75,7 +75,8 @@ def test_full_review_flow(setup):
     d = b.store.pending()[0]
     preview = fbot.sent[-1]
     assert preview.chat_id == ADMIN and preview.text == d.text and "reply_markup" in preview.kw
-    assert jq.jobs and jq.jobs[0].data == d.id                       # 승인 마감 예약
+    assert not jq.jobs                                               # 12/24 [1]: 자동 발송 꺼진 종류는 마감 job 없음
+    assert "마감 없음 (다음 초안이 올 때까지 수정·승인 가능)" in fbot.sent[-2].text
 
     # 1) 초안에 답장해서 직접 교체
     reply = SimpleNamespace(text="직접 고친 마감시황", reply_to_message=SimpleNamespace(message_id=preview.message_id),
@@ -116,13 +117,14 @@ def test_full_review_flow(setup):
     assert len([m for m in fbot.sent if m.chat_id == CHANNEL]) == 1
 
 
-def test_deadline_cancels_when_not_auto(setup):
+def test_deadline_keeps_pending_when_not_auto(setup):
+    """12/24 [1]: 마감이 지나도 자동 취소 없음 [실제: 12/24 10:00 초안 #0e837be3 가 10:30 자동 취소돼 오전 시황 못 보냄]."""
     b, fbot, jq = setup
     asyncio.run(b.produce("closing", fbot, jq, manual=True))
     d = b.store.pending()[0]
     ctx = SimpleNamespace(bot=fbot, job=SimpleNamespace(data=d.id))
     asyncio.run(b.on_deadline(ctx))
-    assert b.store.get(d.id).status == "expired"
+    assert b.store.get(d.id).status == "pending"
     assert not [m for m in fbot.sent if m.chat_id == CHANNEL]
 
 
@@ -206,7 +208,22 @@ def test_run_live_outside_window_uses_live_but_test(setup):
     b, fbot, jq = setup
     b._now = lambda: datetime(2026, 12, 7, 17, 5, tzinfo=ZoneInfo("Asia/Seoul"))
     asyncio.run(b.produce("closing", fbot, jq, manual=True, source="live"))
-    assert b.store.pending()[0].test
+    d = b.store.pending()[0]
+    assert not d.test and d.off_window                                 # 12/24 [2]: 시간대 밖 /run 도 발송 가능
+    # [실제: 12/24 10:36 /run early 가 발송 불가였음] → 늦은 승인 경고 뒤 한 번 더 누르면 발송
+
+    async def answer(text=None, show_alert=False):
+        return None
+
+    async def noop(*a, **k):
+        return None
+    q = SimpleNamespace(data=f"ok:{d.id}:{d.version}", answer=answer, edit_message_reply_markup=noop,
+                        message=SimpleNamespace(reply_text=lambda t, **k: fbot.send_message(ADMIN, t, **k)))
+    asyncio.run(b.on_button(update_for(ADMIN, callback_query=q), SimpleNamespace(bot=fbot)))
+    assert "⚠️ 작성" in fbot.sent[-1].text and "한 번 더 누르면" in fbot.sent[-1].text
+    q.data = f"okl:{d.id}:{d.version}"
+    asyncio.run(b.on_button(update_for(ADMIN, callback_query=q), SimpleNamespace(bot=fbot)))
+    assert len([m for m in fbot.sent if m.chat_id == CHANNEL]) == 1 and b.store.get(d.id).status == PUBLISHED
 
 
 def test_run_outside_window_is_test_mode(setup, tmp_path, monkeypatch):
@@ -217,11 +234,11 @@ def test_run_outside_window_is_test_mode(setup, tmp_path, monkeypatch):
     asyncio.run(b.produce("morning", fbot, jq, manual=True))
     d = b.store.pending()[0]
     assert any("2026-12-07_0740_morning.json" in m.text for m in fbot.sent if m.chat_id == ADMIN)
-    assert d.test
+    assert not d.test and d.off_window                                 # 12/24 [2]: 오늘 스냅샷 재현은 발송 가능
     info = [m.text for m in fbot.sent if m.chat_id == ADMIN]
-    assert any("🧪 테스트 모드" in t for t in info)
+    assert any("시간대(07:40~08:30) 밖 /run 초안: 발송 가능" in t and "/run morning live" in t for t in info)
     kb = fbot.sent[-1].kw["reply_markup"].inline_keyboard[0]
-    assert kb[0].callback_data == f"test:{d.id}" and "발송 불가" in kb[0].text
+    assert kb[0].callback_data == f"ok:{d.id}:{d.version}"
     alerts = []
 
     async def answer(text=None, show_alert=False):
@@ -229,10 +246,16 @@ def test_run_outside_window_is_test_mode(setup, tmp_path, monkeypatch):
 
     async def noop(*a, **k):
         return None
-    q = SimpleNamespace(data=f"ok:{d.id}", answer=answer, edit_message_reply_markup=noop,
+    q = SimpleNamespace(data=f"ok:{d.id}:{d.version}", answer=answer, edit_message_reply_markup=noop,
                         message=SimpleNamespace(reply_text=lambda t, **k: fbot.send_message(ADMIN, t, **k)))
     asyncio.run(b.on_button(update_for(ADMIN, callback_query=q), SimpleNamespace(bot=fbot)))
-    assert "테스트 모드" in alerts[0] and not [m for m in fbot.sent if m.chat_id == CHANNEL]
+    assert "⚠️ 작성 565분 전 데이터(07:40 기준)" in fbot.sent[-1].text and not [m for m in fbot.sent if m.chat_id == CHANNEL]
+    kb = fbot.sent[-1].kw["reply_markup"].inline_keyboard[0]
+    assert kb[0].callback_data == f"okl:{d.id}:{d.version}"
+    q.data = kb[0].callback_data                                       # 한 번 더 누르면 발송 시도
+    asyncio.run(b.on_button(update_for(ADMIN, callback_query=q), SimpleNamespace(bot=fbot)))
+    # 이 예전 스냅샷 재현엔 '[실제 값 없음]' 블록이 있어 발송은 막힘 (발송 가능 경로는 live 테스트에서)
+    assert "실제 값 없음" in fbot.sent[-1].text and not [m for m in fbot.sent if m.chat_id == CHANNEL]
     assert b.in_window("morning", IN_WINDOW) and not b.in_window("morning", datetime(2026, 12, 6, 7, 50, tzinfo=ZoneInfo("Asia/Seoul")))
 
 
@@ -345,7 +368,7 @@ def test_replay_old_morning_snapshot_fixes_basis(setup, tmp_path, monkeypatch):
     info = [m.text for m in fbot.sent if "[검수 요청]" in m.text][-1]
     print("\n----- 검수 요청 -----\n" + info + "\n----- 초안 -----\n" + d.text)
     assert info.splitlines()[0] == "🧪 스냅샷 재현: 12/7 07:45 데이터"
-    assert d.text.splitlines()[0] == "🧪 스냅샷 재현: 12/7 07:45 데이터"
+    assert d.text.splitlines()[0] != "🧪 스냅샷 재현: 12/7 07:45 데이터"     # 12/24 [2]: 오늘 재현은 발송 가능 → 본문엔 표시 안 함
     close_block = d.text.split("🇺🇸")[1].split("\n\n")[0]
     assert "S&P500" in close_block and "VIX" not in close_block and "10년물" not in close_block
     assert "💱 환율 (12/7 07:45 기준)" in d.text   # 12/14 [D]: 원자재 행 없음 → 제목에서 원자재 뺌
@@ -538,7 +561,8 @@ def test_pending_draft_survives_restart(setup, tmp_path):
     b2._now = lambda: datetime(2026, 12, 8, 16, 12, tzinfo=ZoneInfo("Asia/Seoul"))
     jq2 = FakeJobQueue()
     asyncio.run(b2._post_init(SimpleNamespace(job_queue=jq2, bot=fbot)))
-    assert [(j.data, j.when.strftime("%H:%M")) for j in jq2.jobs] == [(d.id, "17:30")]
+    assert jq2.jobs == []                                   # 12/24 [1]: 자동 발송 꺼짐 → 마감 job 없음, 취소도 없음
+    assert b2.store.get(d.id).status == "pending"
     assert b2.store.get(d.id).status != PUBLISHED
 
     # 재시작 전 검수 메시지에 답장해서 수정 → 그 초안이 바뀜
@@ -714,8 +738,8 @@ def test_bang_message_not_reply(setup):
     asyncio.run(b.on_reply(update_for(ADMIN, message=reply), SimpleNamespace(bot=fbot)))
     assert b.store.get(d.id).text.startswith("고친 본문 (다시)")
 
-    # 대기 초안 2개면 안내만
-    asyncio.run(b.produce("closing", fbot, jq, manual=True))
+    # 대기 초안 2개면 안내만 (같은 종류 새 초안은 이전 초안을 대체하므로 다른 종류로)
+    asyncio.run(b.produce("midday", fbot, jq, manual=True, source="live"))
     n = len(fbot.sent)
     asyncio.run(b.on_text(update_for(ADMIN, message=msg), SimpleNamespace(bot=fbot)))
     assert "길게 눌러 '답장'" in fbot.sent[-1].text and "2개" in fbot.sent[-1].text and len(fbot.sent) == n + 1
