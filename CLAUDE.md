@@ -29,3 +29,13 @@
   기록 data/post_deploy_done.json, 작성 시간대엔 배포와 같이 미룸). 관리자는 텔레그램 `/run <하위명령> <인자>` 로 즉시 실행 가능. - 2026-12-13
 - 서버 확인이 필요한 작업은 사용자에게 명령을 묻지 말고 `deploy/post_deploy.yaml` 에 새 id 로 항목을 추가해 커밋한다.
   보고에는 "배포 뒤 DM으로 올 항목" 목록만 적는다. AI 비용이 드는 preview 는 기본 `--no-ai`. - 2026-12-13
+
+## 오류 종류 규칙 (안정화, 2026-12-24)
+- 버그를 고칠 때는 `docs/error_catalog.md` 에서 어느 종류(A~K)인지 먼저 적고, **그 종류 전체를 막는** 검사(`invariants`·`phrases.yaml`·`ledger`·`releases`)나
+  테스트(`tests/test_stabilize_*.py`)를 추가한다. 그 사례 하나만 막는 수정은 하지 않는다. 발생 줄(날짜·커밋·내용)과 표의 횟수도 함께 고친다.
+- 새 종류면 catalog 에 절을 추가하고 `audit.CLASSES` 에도 넣는다.
+- 배포할 때마다 `audit` 을 돌려 앞 배포보다 나빠지면 배포를 멈추고 관리자에게 알린다 (`deploy/autodeploy.py` 의 `audit_gate`).
+  검사를 늘려서 건수가 는 것이면 관리자가 텔레그램 `/deploy` 로 진행한다.
+- 안정화 작업 동안은 새 기능을 추가하지 않는다.
+- 숫자가 들어가는 줄은 코드가 쓴다(`docs/writer_slots.md`). AI 칸을 새로 만들 때도 숫자는 자리표시자로만.
+- 기준 날짜·등락률·'전일'·'간밤'은 `basis.py`, 연속·누적은 `streaks.py`, 앞 브리핑 값은 `daystate.load_snapshot` 으로만.

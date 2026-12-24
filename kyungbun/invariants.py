@@ -42,6 +42,11 @@ def eok(s: str) -> int | None:
     return -v if m[1] == "-" else v
 
 
+class Swap(str):
+    """'= 옛 글 → 새 글' 명령 + 바꾸는 조각 (같은 줄을 두 번 고칠 때 합치려고)."""
+    old = new = body = ""
+
+
 def _swap(line: str, old: str, new: str) -> str:
     """그 줄만 가리키는 '= 옛 줄 → 새 줄' 명령 (화살표가 든 줄은 명령 형식과 부딪혀 바뀌는 조각만)."""
     body = line.strip().lstrip("•·- ")
@@ -49,7 +54,9 @@ def _swap(line: str, old: str, new: str) -> str:
         i = body.find(old)
         a, b = body.rfind("→", 0, i) + 1, body.find("→", i)
         body = body[a: b if b > 0 else None].strip()
-    return f"= {body} → {body.replace(old, new, 1)}"
+    cmd = Swap(f"= {body} → {body.replace(old, new, 1)}")
+    cmd.old, cmd.new, cmd.body = old, new, body
+    return cmd
 
 
 def _sections(text: str):
@@ -328,6 +335,28 @@ def stale_findings(snap: dict) -> list[Finding]:
     return out
 
 
+# ---------- J 내용 (자동으로 볼 수 있는 것만, 경고) ----------
+MULTIPLE = re.compile(r"(PER|PBR|주가수익비율|주가순자산비율)[^\d\n]{0,12}(\d+(?:\.\d+)?)\s?배")
+SANE = {"PER": (5, 100), "주가수익비율": (5, 100), "PBR": (0.2, 30), "주가순자산비율": (0.2, 30)}
+
+
+def quality_findings(text: str, snap: dict) -> list[Finding]:
+    """비정상 밸류에이션 숫자, 지금 코스피와 반대 방향으로 말하는 전문가 줄(장중)."""
+    from . import freshness
+    out = []
+    kospi = next((r.get("change_pct") for r in snap.get("kr_indexes") or [] if r.get("code") == "KOSPI"), None)
+    for head, ln, _ in _sections(text):
+        for m in MULTIPLE.finditer(ln):
+            lo, hi = SANE[m.group(1)]
+            if not lo <= float(m.group(2)) <= hi:
+                out.append(Finding("J", WARN, f"밸류에이션 숫자가 보통 범위({lo}~{hi}배) 밖: '{m.group(0)}' → 원문 확인"))
+        if head.startswith("🎙") and ln != head and snap.get("kind") in ("early", "midday") and kospi is not None and abs(kospi) >= 0.5:
+            said = freshness.direction(ln)
+            if said and said * kospi < 0:
+                out.append(Finding("J", WARN, f"전문가 줄 방향이 지금 코스피({kospi:+.2f}%)와 반대: '{ln[:50]}'"))
+    return out
+
+
 # ---------- I·G·H 형식·문구 ----------
 def _fix_format(h: phrases.Hit) -> str:
     """단위·1조 형식처럼 맞는 글이 하나로 정해지는 것만 명령으로."""
@@ -357,7 +386,7 @@ def check(text: str, snap: dict | None, closes=None, prev_records: dict | None =
     if market_of(snap.get("kind", "")) == "kr":
         out += flow_findings(text, snap, prev_records)
     out += release_findings(text, snap, scheduled) + date_findings(text, snap) + stale_findings(snap)
-    out += phrase_findings(text) + headline_findings(text)
+    out += quality_findings(text, snap) + phrase_findings(text) + headline_findings(text)
     if ledger_before is not None:
         from . import ledger
         out += [Finding("F", WARN, w) for w in ledger.check(text, ledger_before)]
@@ -381,10 +410,18 @@ def usable(text: str, command: str) -> bool:
 
 
 def commands(text: str, found: list[Finding]) -> str:
-    """한 번에 붙여넣을 수 있는 명령 묶음 (차례로 적용돼야 하므로 함께 적용해 보고 되는 것만)."""
-    keep, cur = [], text
+    """한 번에 붙여넣을 수 있는 명령 묶음. 같은 줄의 두 군데를 고치면 명령 하나로 합치고, 차례로 적용해 보고 되는 것만."""
+    merged: dict[str, str] = {}                       # 옛 글 → 새 글
+    keep: list[str] = []
     for f in found:
-        if f.command and usable(cur, f.command):
-            cur = quickedit.apply(cur, f.command)[0]
-            keep.append(f.command)
-    return "\n".join(keep)
+        c = f.command
+        if isinstance(c, Swap):
+            merged[c.body] = merged.get(c.body, c.body).replace(c.old, c.new, 1)
+        elif c and c not in keep:
+            keep.append(c)
+    out, cur = [], text
+    for c in [f"= {a} → {b}" for a, b in merged.items()] + keep:
+        if usable(cur, c):
+            cur = quickedit.apply(cur, c)[0]
+            out.append(c)
+    return "\n".join(out)

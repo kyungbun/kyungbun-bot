@@ -285,3 +285,40 @@ def test_us_quiet_windows(tmp_path, monkeypatch, when, blocked):
 def test_us_quiet_message():
     assert ad.quiet_reason(_k(2027, 3, 15, 21, 45)) == \
         "미국 브리핑 작성 시간대(한국 21:40~21:55)라 배포를 미룹니다. 21:56 이후 반영"
+
+
+# ---------- 안정화 5단계: audit 이 나빠지면 배포 중단 (모의 테스트, 건수는 모두 [임의]) ----------
+def _gate(fake, monkeypatch, result, last=None):
+    import json
+    monkeypatch.setattr(ad, "run_audit", lambda work, commit: result)
+    if last is not None:
+        ad.AUDIT.write_text(json.dumps(last), encoding="utf-8")
+    monkeypatch.setattr(ad, "check_candidate", lambda new, old, force=False: ad.audit_gate(Path("."), new, force) or "1 passed")
+
+
+def test_audit_worse_blocks_deploy_and_request_overrides(fake, monkeypatch):
+    old = {"items": {"2026-12-24 morning": {}}, "errors": 0}
+    bad = {"items": {"2026-12-24 morning": {"A": 2}}, "errors": 0, "cases": {}}
+    _gate(fake, monkeypatch, bad, old)
+    assert ad.main() == 1 and fake["head"] == "a" * 40
+    assert "audit 결과가 앞 배포보다 나빠짐" in fake["notes"][0][0] and "0건 → 2건" in fake["notes"][0][0]
+    ad.REQUEST.touch()                                             # /deploy 로 다시 요청하면 알리고 진행
+    assert ad.main() == 0 and fake["head"] == "b" * 40
+    assert '"A": 2' in ad.AUDIT.read_text(encoding="utf-8")
+
+
+def test_audit_same_or_first_time_deploys_and_becomes_baseline(fake, monkeypatch):
+    _gate(fake, monkeypatch, {"items": {"2026-12-24 morning": {"E": 1}}, "errors": 0})
+    assert ad.main() == 0 and ad.AUDIT.exists() and not ad.AUDIT_NEW.exists()
+
+
+def test_audit_timeout_warns_but_deploys(fake, monkeypatch):
+    _gate(fake, monkeypatch, None)
+    assert ad.main() == 0 and any("비교 못 함" in t for t, _ in fake["notes"])
+
+
+def test_audit_runs_against_server_data_readonly(tmp_path, monkeypatch):
+    monkeypatch.setattr(ad, "PY", Path(sys.executable))
+    monkeypatch.setattr(ad, "DATA", tmp_path)
+    got = ad.run_audit(ROOT, "c" * 40)
+    assert got["items"] == {} and got["commit"] == "c" * 40 and not list(tmp_path.iterdir())
