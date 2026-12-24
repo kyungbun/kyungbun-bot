@@ -511,14 +511,22 @@ def earnings_actual(e: dict, et_rows: list[dict] | None, surprise_of=None, texts
     return None, ""
 
 
+def forecast_gap(e: dict) -> str:
+    """결과 줄의 예상치와 나스닥 일정의 예상치가 다르면 관리자에게 알릴 말."""
+    fc, cal = _money(e.get("eps_forecast")), _money(e.get("eps_forecast_cal"))
+    if fc is None or cal is None or not e.get("eps_forecast_src") or round(cal, 2) == round(fc, 2):
+        return ""
+    return f"예상치가 출처마다 다름: {e['name']} {fc:.2f}달러({e['eps_forecast_src']}) / {cal:.2f}달러(나스닥 일정) → 본문엔 {e['eps_forecast_src']} 기준만"
+
+
 def earnings_line(e: dict, actual: float) -> tuple[str, str]:
     """('브로드컴(AVGO) 실적: EPS 3.55달러 · 예상 3.45달러 → 예상 상회 +2.9%', 서프라이즈 방향).
-    예상치 출처가 나스닥 일정과 다르면 '예상 1.89달러(기사 기준, 나스닥 일정 1.56달러)' (12/15 [E])."""
+    예상치 출처가 일정과 다르고 값도 다르면 '예상 1.89달러(기사 기준)' (12/15 [E]). 일정 쪽 값은 본문에 쓰지 않고
+    earnings_results 의 경고로 관리자에게만 (사용자 지시 2026-12-25)."""
     fc = _money(e.get("eps_forecast"))
-    cal = _money(e.get("eps_forecast_cal"))
     fc_txt = f"{fc:.2f}달러" if fc is not None else ""
-    if fc is not None and e.get("eps_forecast_src") and cal is not None and round(cal, 2) != round(fc, 2):
-        fc_txt += f"({e['eps_forecast_src']} 기준, 나스닥 일정 {cal:.2f}달러)"
+    if forecast_gap(e):
+        fc_txt += f"({e['eps_forecast_src']} 기준)"
     if fc is None:
         return f"{e['name']}({e['symbol']}) 실적: EPS {actual:.2f}달러", ""
     if round(actual, 2) == round(fc, 2):
@@ -567,6 +575,8 @@ def earnings_results(start: datetime, now: datetime, errors: list[str], get=None
                 out.append(unconfirmed(e["symbol"], f"{e['name']} 실적", when, why, earnings=True))
                 continue
             line, sup = earnings_line(e, actual)
+            if gap := forecast_gap(e):
+                warns.append(gap)
             if not src.startswith("나스닥"):
                 warns.append(f"실적 결과 확인 필요: {e['name']} EPS {actual:.2f}달러 - {src}")
             out.append({"name": f"{e['name']} 실적", "display": f"{e['name']} 실적", "title": f"{e['name']} 실적",
@@ -1090,11 +1100,20 @@ def replay_text(settings, when: str) -> str:
     return "\n".join(out)
 
 
+def body_line(ln: str) -> str:
+    """예전 스냅샷에 저장된 ', 나스닥 일정 1.56달러' 구절을 뺀 본문 줄 (사용자 지시 2026-12-25)."""
+    return re.sub(r",\s?나스닥\s?(?:실적\s?)?일정\s?-?[\d.,]+\s?달러", "", ln)
+
+
+def body_lines(r: dict) -> list[str]:
+    return [body_line(ln) for ln in r.get("lines") or []]
+
+
 def section_lines(rels: list[dict]) -> list[str]:
     """템플릿 작성기용 '📢 발표 결과' 본문 줄."""
     out = []
     for r in rels:
-        out += [f"• {ln} ({r['time']} 발표)" if i == 0 and r.get("time") else f"• {ln}" for i, ln in enumerate(r["lines"])]
+        out += [f"• {ln} ({r['time']} 발표)" if i == 0 and r.get("time") else f"• {ln}" for i, ln in enumerate(body_lines(r))]
         for key in ("reaction", "session"):
             if r.get(key):
                 out.append(f"• {r[key]}")

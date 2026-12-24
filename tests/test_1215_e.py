@@ -1,6 +1,8 @@
 """12/15 [E] 피드백 (모의 테스트). 값 출처는 줄마다 [실제]/[임의]."""
 from datetime import date
 
+import pytest
+
 from kyungbun import closingctx as cc
 
 # 기타법인(추정) 날짜별 값: 12/07 +8,918 · 12/08 +9,143 · 12/09 +9,492 [실제: 12/8·12/9·12/14 마감 발송본]
@@ -39,11 +41,52 @@ def test_earnings_forecast_both_sources():
            "epsForecast": "$1.56", "eps": "", "fiscalQuarterEnding": "Nov/2026"}
     # 기사 2곳 EPS·예상치: 예상 1.89 [실제: 12/15 발표 결과 줄의 예상치, 사용자 전달], EPS 2.04·언론사 [임의]
     texts = [("한국경제", "오라클 주당순이익(EPS) 2.04달러, 예상치 1.89달러"), ("연합뉴스", "오라클 EPS 2.04달러로 예상치 1.89달러 웃돌아")]
-    out, _ = releases.earnings_results(datetime(2026, 12, 14, 16, 0, tzinfo=KST), datetime(2026, 12, 15, 7, 45, tzinfo=KST), [],
+    out, warns = releases.earnings_results(datetime(2026, 12, 14, 16, 0, tzinfo=KST), datetime(2026, 12, 15, 7, 45, tzinfo=KST), [],
                                        get=lambda u, d: [row] if str(d) == "2026-12-14" else [],
                                        surprise_of=lambda s: [], texts_of=lambda qs: texts)
     line = out[0]["lines"][0]
-    assert "예상 1.89달러(기사 기준, 나스닥 일정 1.56달러) → 예상 상회 +7.9%" in line, line
+    assert "예상 1.89달러(기사 기준) → 예상 상회 +7.9%" in line and "1.56" not in line, line
+    assert any("1.89달러(기사)" in w and "1.56달러(나스닥 일정)" in w for w in warns), warns      # 두 값이 다른 것은 관리자에게만
+
+
+NASDAQ_SCHEDULE = r"나스닥\s?(?:실적\s?|경제지표\s?)?일정"
+OLD_LINE = "오라클(ORCL) 실적: EPS 2.04달러 · 예상 1.89달러(기사 기준, 나스닥 일정 1.56달러) → 예상 상회 +7.9%"     # 1.89·1.56 [실제: 12/15 결과 줄·나스닥 조회], 2.04 [임의]
+
+
+@pytest.mark.parametrize("old", [False, True], ids=["새 스냅샷", "옛 스냅샷 재현"])
+@pytest.mark.parametrize("kind", ["morning", "us_close", "us_pre", "weekly"])
+def test_nasdaq_schedule_never_in_body(kind, old):
+    """사용자 지시 2026-12-25: 본문에서 '나스닥 일정 1.56달러'를 뺌. 저장된 옛 줄을 다시 써도 같음."""
+    import re
+    from kyungbun import phrases, releases
+    from kyungbun.writer import TemplateWriter
+    e = {"name": "오라클", "symbol": "ORCL", "eps_forecast": "1.89", "eps_forecast_cal": "1.56", "eps_forecast_src": "기사"}
+    line = OLD_LINE if old else releases.earnings_line(e, 2.04)[0]
+    snap = {"kind": kind, "as_of": "2026-12-15 07:45 KST", "weekday": "화"}
+    if kind == "weekly":
+        snap["week_review"] = {"releases": [line]}
+    else:
+        snap["releases"] = [{"name": "오라클 실적", "title": "오라클 실적", "earnings": True, "lines": [line]}]
+    text = TemplateWriter().write(snap, "flat")
+    assert "예상 1.89달러(기사 기준) → 예상 상회 +7.9%" in text and "1.56" not in text
+    assert not re.search(NASDAQ_SCHEDULE, text) and not phrases.check(text, ("source_state",))
+    assert "1.89달러(기사)" in releases.forecast_gap(e) and "1.56달러(나스닥 일정)" in releases.forecast_gap(e)
+
+
+def test_nasdaq_schedule_not_in_flash_bodies():
+    """실적 속보·지표 속보 본문에도 일정 쪽 예상치가 섞이지 않음. 지표 속보의 '나스닥 일정 실패' 메모는 notes(관리자)에만."""
+    import re
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from kyungbun import flash, us_earnings
+    from tests.test_1223_evening import FF, NOW, _down
+    e = {"name": "오라클", "symbol": "ORCL", "et_day": "2026-12-14", "eps_forecast": "1.89", "eps_forecast_cal": "1.56",
+         "eps_forecast_src": "나스닥 실적 서프라이즈"}
+    text, _ = us_earnings.render(e, 2.04, "나스닥 실적 서프라이즈", None, datetime(2026, 12, 15, 6, 30, tzinfo=ZoneInfo("Asia/Seoul")))
+    assert "예상 1.89달러" in text and "1.56" not in text and not re.search(NASDAQ_SCHEDULE, text)
+    notes = []
+    items = flash.schedule(NOW, get=_down, ff_fetch=lambda: FF, notes=notes)
+    assert re.search(NASDAQ_SCHEDULE, " ".join(notes)) and items and not re.search(NASDAQ_SCHEDULE, str(items))
 
 
 def test_surprise_spacing_fixed():

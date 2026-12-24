@@ -121,10 +121,10 @@ def facts(snap: dict) -> tuple[dict[str, str], dict[str, str]]:
             if v is not None:
                 put(f"flow.{ROW_KEYS.get(code, code)}.{k}", fmt_eok(v), f"{live}{INDEX_NAME.get(code, code)} {a} 순매수(+)·순매도(-)")
     for i, t in enumerate(snap.get("flow_turns") or [], 1):
-        put(f"turn{i}.days", f"{t['days']}거래일", f"{INDEX_NAME.get(t['code'], '')} {t['actor']}: 이만큼 이어진 "
+        put(f"turn{i}.days", t["days"] and f"{t['days']}거래일", f"{INDEX_NAME.get(t['code'], '')} {t['actor']}: 이만큼 이어진 "
                                                 f"{t['prev_side']}가 오늘 {t['side']}로 바뀜")
     for i, s in enumerate(snap.get("flow_streaks") or snap.get("flow_runs") or [], 1):
-        put(f"streak{i}.days", f"{s['days']}거래일", f"{INDEX_NAME.get(s['code'], '')} {s['actor']} 연속 {s['side']} (오늘 포함)")
+        put(f"streak{i}.days", s["days"] and f"{s['days']}거래일", f"{INDEX_NAME.get(s['code'], '')} {s['actor']} 연속 {s['side']} (오늘 포함)")
     for n, r in list(stocks(snap).items())[:80]:
         put(f"{n}.pct", _fmt_pct(r["change_pct"]), f"{n} 등락률")
     today = basis.as_of_dt(snap)
@@ -260,10 +260,14 @@ def resolve(raw: dict, snap: dict, table: dict[str, str]) -> tuple[dict, list[st
     known, news, views = stocks(snap), news_list(snap), snap.get("expert_views") or []
     names = [*known, *(d.get("company", "") for d in snap.get("disclosures") or [])]
 
+    uses: list[dict] = []
+
     def put(text):
         got, why = fill(text, table, names)
         if why:
             fails.append(why)
+        elif keys := list(dict.fromkeys(k.strip() for k in HOLE.findall(str(text or "")))):
+            uses.append({"text": got, "keys": keys})
         return got
 
     def source(i):
@@ -301,6 +305,7 @@ def resolve(raw: dict, snap: dict, table: dict[str, str]) -> tuple[dict, list[st
                     num = _fmt_usd(r) if kind.startswith("us_") else _fmt_pct(r["change_pct"])
                     rows.append({"name": name, "line": f"{name} {num} - {t} ({source(x.get('news'))})"})
         out[k] = rows
+    out["uses"] = uses                                                # 어느 문장이 어떤 값(자리표시자 이름)을 썼나 → snap['slot_uses']
     return out, fails
 
 

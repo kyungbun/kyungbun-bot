@@ -12,7 +12,7 @@ from pathlib import Path
 
 import yaml
 
-from . import numuse
+from . import checks, numuse
 
 FILE = Path(__file__).with_name("phrases.yaml")
 REPORTED = re.compile(r"^(?:습니다|다)?\s?[\"'”’]?(?:고|며|는|면서|라고|라며)")      # 남의 말을 옮긴 꼴: '볼 필요가 있|다고'
@@ -86,7 +86,8 @@ def check(text: str, only: tuple[str, ...] = ()) -> list[Hit]:
 
 
 def fails(text: str, only: tuple[str, ...] = ()) -> list[str]:
-    return list(dict.fromkeys(h.text for h in check(text, only)))
+    """❌ 규칙에 걸린 것만 (등급은 checks.CHECKS). ⚠️ 규칙은 invariants 를 거쳐 경고로 나감."""
+    return list(dict.fromkeys(h.text for h in check(text, only) if checks.CHECKS[f"phrase.{h.rule}"].level == checks.FAIL))
 
 
 def drop_lines(text: str) -> str:

@@ -86,7 +86,8 @@ WEEK_END = re.compile(r"이번\s?주[^.\n]{0,20}?(?:마지막\s?(?:국내\s?)?�
 
 def is_trading_days_fact(s: str) -> re.Match | None:
     """'이번 주 거래일이 며칠 남았나'를 말하는 문장인가 (숫자·우리말·'마지막 거래일'·'오늘로 거래를 마칩니다' 모두 같은 사실).
-    반복 검사·자동 제외·장부가 모두 이것만 씀 (안정화 사례 6)."""
+    장부(⚠️)는 이것 전부를, 자동 제외와 ❌ 는 일수를 말한 문장(TRADING_DAYS)만 봄: 넓힌 WEEK_END 는 ⚠️ 로만 알리고 지우지 않음
+    (문장을 지우는 것도 자동 수정, 사용자 지시 2026-12-25)."""
     return TRADING_DAYS.search(s or "") or WEEK_END.search(s or "")
 
 
@@ -101,7 +102,8 @@ def sent_today_points(kind: str, now: datetime, path: Path | None = None) -> lis
             continue
         out.append({"kind": d.get("kind"), "time": c[11:16],
                     "lines": checkpoint_lines(d["text"]) + split_sentences(remarks.extract(d["text"])),
-                    "trading_days": any(is_trading_days_fact(ln) for ln in d["text"].splitlines()[1:])})
+                    "trading_days": any(TRADING_DAYS.search(ln) for ln in d["text"].splitlines()[1:]),
+                    "week_end": any(WEEK_END.search(ln) for ln in d["text"].splitlines()[1:])})
     return out
 
 
@@ -230,10 +232,10 @@ def cross_repeat(text: str, snap: dict) -> tuple[list[str], list[str]]:
     said = [p for p in earlier if p.get("trading_days")]
     if said:                                   # 12/23 [14]: 체크포인트·한마디뿐 아니라 본문 전체 (제목 줄 제외)
         body = [l for l in text.splitlines()[1:] if l.strip()]
-        hit = next((m for m in body if is_trading_days_fact(m)), None)
+        hit = next((m for m in body if TRADING_DAYS.search(m)), None)
         if hit:
             fails.append(f"오늘 앞선 발송본({said[0].get('time', '?')})이 이미 말한 거래일 수를 또 씀: "
-                         f"'{is_trading_days_fact(hit).group(0)}' → 빼기")
+                         f"'{TRADING_DAYS.search(hit).group(0)}' → 빼기")
     if not mine:
         return fails, warns
     others = [("전문가·일정 섹션", l) for l in _section_lines(text, ("전문가", "일정"))]
@@ -245,6 +247,16 @@ def cross_repeat(text: str, snap: dict) -> tuple[list[str], list[str]]:
                 warns.append(f"체크포인트·한마디가 {where} 문장을 되풀이: {', '.join(same[:2])}")
                 break
     return fails, sorted(set(warns))[:3]
+
+
+def week_end_repeat(text: str, snap: dict) -> list[str]:
+    """⚠️: 앞선 발송본이 이미 말한 '이번 주 거래일' 사실을 '마지막 거래일'·'거래를 마칩니다'로 바꿔 또 씀 (또는 그 반대)."""
+    said = [p for p in (snap or {}).get("sent_today_points") or [] if p.get("trading_days") or p.get("week_end")]
+    for ln in text.splitlines()[1:] if said else ():
+        m = is_trading_days_fact(ln)
+        if m and not (TRADING_DAYS.search(ln) and any(p.get("trading_days") for p in said)):      # 그 경우는 cross_repeat 가 ❌
+            return [f"오늘 앞선 발송본({said[0].get('time', '?')})이 이미 말한 이번 주 거래일 이야기를 또 씀: '{m.group(0)}' → 직접 확인"]
+    return []
 
 
 def drop_sent_today_repeats(text: str, snap: dict) -> tuple[str, list[str]]:
@@ -273,7 +285,7 @@ def drop_sent_today_repeats(text: str, snap: dict) -> tuple[str, list[str]]:
             body = body.strip()
         kept = []
         for sent in split_sentences(body) or [body]:
-            if (said and is_trading_days_fact(sent)) or (_norm(sent) and _norm(sent) in before):
+            if (said and TRADING_DAYS.search(sent)) or (_norm(sent) and _norm(sent) in before):
                 dropped.append(sent)
                 continue
             kept.append(sent)

@@ -34,6 +34,8 @@ from datetime import datetime
 from pathlib import Path
 
 APP = Path(__file__).resolve().parent.parent
+if str(APP) not in sys.path:                # `python /…/deploy/autodeploy.py` 로 실행하면 sys.path[0] 이 deploy/ 라 kyungbun 을 못 찾음
+    sys.path.insert(0, str(APP))
 DATA = APP / "data"
 STATE = DATA / "deploy_state.json"
 AUDIT = DATA / "audit_last.json"            # 지금 배포된 커밋의 audit 결과 (다음 배포와 비교)
@@ -186,6 +188,14 @@ def audit_worse(old: dict | None, new: dict) -> list[str]:
     return worse(old, new)
 
 
+def audit_changed(old: dict | None, new: dict) -> list[str]:
+    try:
+        from kyungbun.audit import changed
+        return changed(old, new)
+    except Exception:  # noqa: BLE001 - 알림용이라 배포 판정에 영향 없음
+        return []
+
+
 def audit_gate(work: Path, commit: str, force: bool = False) -> None:
     """안정화 5단계: 배포마다 audit. 앞 배포 때와 같은 날짜·종류에서 오류 건수가 늘면 배포를 멈춤(예외 → 관리자 알림).
     검사를 늘려서 건수가 느는 것은 /deploy 로 다시 요청하면 통과(force)."""
@@ -198,6 +208,9 @@ def audit_gate(work: Path, commit: str, force: bool = False) -> None:
     except (OSError, ValueError):
         old = None
     bad = audit_worse(old, new)
+    note = audit_changed(old, new)
+    if note:
+        notify("ℹ️ 배포 전 audit: " + " / ".join(note))
     if bad and not force:
         raise RuntimeError("audit 결과가 앞 배포보다 나빠짐: " + " / ".join(bad[:3]) + " (검사를 늘려서 그런 것이면 /deploy 로 진행)")
     if bad:
@@ -364,8 +377,6 @@ def postpone(reason: str, requested: bool, now: str) -> int:
 def run_post_checks() -> list[str]:
     """배포 뒤 점검 남은 항목 실행 (실패해도 배포 결과에는 영향 없음)."""
     try:
-        if str(APP) not in sys.path:
-            sys.path.insert(0, str(APP))
         from kyungbun import postcheck
         return postcheck.run_pending(notify, python=str(PY), should_stop=quiet_reason)
     except Exception as e:  # noqa: BLE001

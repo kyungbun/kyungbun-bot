@@ -18,7 +18,7 @@
 | G 말투 | 7 | `phrases.py` + `phrases.yaml` |
 | H 내부 문구 | 5 | `phrases.py` + `phrases.yaml`, 자리표시자 작성기 |
 | I 형식 | 6 | 코드 템플릿 + `phrases.py` 형식 검사 |
-| J 출처·내용 품질 | 9 | 일부만: `slots`, `phrases`, `invariants` 내용(지수 밸류에이션은 실패, 나머지 경고) |
+| J 출처·내용 품질 | 9 | 일부만: `slots`, `phrases`, `invariants` 내용(밸류에이션·전문가 방향은 경고) |
 | K 운영 흐름 | 5 | `invariants` 시세 시각, `audit`, `test_stabilize_catalog` |
 | L 빠진 내용 | 1 | `coverage.py`, `invariants` 섹션 대조 |
 
@@ -32,7 +32,7 @@
 - 12/21 · 12238cc · 월요일 선물 시각(휴장 전 시세)과 '간밤'·'전일' 표기
 - 12/21 · 556504a · 프리마켓이 목요일 종가 대비(테슬라 +5.92%, 금요일 종가 대비 +1.26%)
 - 12/22 · e6cbfa3 · '전일' 표기를 월요일만 고쳐 화요일에 재발
-- 12/24 · da4501c · 야후 일봉 12/22 누락 → 이틀 전 종가와 비교(S&P500 +0.40%, 맞는 값 +0.82%)
+- 12/24 · da4501c · 야후 일봉 12/22 누락 → 이틀 전 종가와 비교(S&P500 +0.40%, 맞는 값 +0.82%) (점검에서 더 찾음: 고침 명령이 기준 날짜만 바꾸고 등락률은 그대로 둘 수 있었음 → 둘을 함께 바꿈)
 
 근본 원인: 등락률을 만드는 곳이 여러 곳(야후 응답 값, 네이버 응답 값, 일봉, 5분봉)이고 기준값에 날짜가 붙어 있지 않아 "무엇과 비교했는지"를 코드가 모름. '전일' 같은 말은 날짜 계산과 따로 글자로 씀.
 
@@ -42,11 +42,13 @@
 
 이번 수정: `basis.py` 한곳에서 달력·기준 날짜·등락률·'전일/간밤' 표기. 모든 시세 줄에 (값, 기준값, 기준 날짜, 시세 시각) `quote`. 검사: 모든 등락률 재계산(0.05%p), 기준 날짜 = 달력상 직전 거래일, 기준 표기 ↔ 실제 기준, '전일·간밤' 글자는 basis 밖 코드에서 금지(테스트). 16개 사례 점검에서 더함: 일봉에도 앞선 스냅샷에도 직전 종가가 없으면 등락률을 비움(야후 값을 두지 않음), 실시간 줄(VIX·금리·원자재)도 같은 규칙, 기준 날짜 모름은 실패(12/24 전 스냅샷은 경고). 비운 금리 줄도 '%'는 그대로(I).
 
+검사: 데이터 ❌ `data.base_date` `data.pct` `data.undated` `data.vs` `validate.week_vs_day` `snap.warnings` / 데이터 ⚠️ `data.undated.old` / 문장 ❌ `text.base` `text.label` `validate.check_numbers` `validate.check_block_basis` `validate.check_morning_basis` `validate.check_basis_dates` `validate.check_ewy_price` `validate.check_range_claims` `validate.check_article_prices` `validate.check_mover_pcts` `validate.check_us_intraday` `validate.check_us_pre_paths` / 문장 ⚠️ `text.base.wide` `validate.check_us_close_base`
+
 ## B. 앞선 값 재사용
 발생
 - 12/08 · 6c3f1d0 · 10:00 반도체 줄이 아침 스냅샷에서 일부만 가져옴
 - 12/21 · 824f40d · 마감이 옛 스냅샷 일정을 다시 써서 GDP 누락
-- 12/24 · 74421e0 · 10:00·12:30·마감이 아침의 틀린 EWY -0.05%·필라델피아 반도체 -2.91% 를 그대로 씀(맞는 값 +2.19%·+1.75%) (점검에서 더 찾음: 재현이 기준을 모르는 옛 값을 그대로 남김)
+- 12/24 · 74421e0 · 10:00·12:30·마감이 아침의 틀린 EWY -0.05%·필라델피아 반도체 -2.91% 를 그대로 씀(맞는 값 +2.19%·+1.75%) (점검에서 더 찾음: 재현이 기준을 모르는 옛 값을 그대로 남김; "12/8 아침 EWY -2.65%" 같은 다른 날 값을 오늘 아침 값으로 보던 오탐)
 
 근본 원인: 브리핑끼리 공유하는 값의 저장소가 없어 앞 브리핑의 **스냅샷 파일**을 그때그때 읽음. 앞 값이 고쳐졌는지 알 방법이 없음.
 
@@ -55,6 +57,8 @@
 왜 다시 났나: 고친 값이 저장되지 않아 읽는 쪽마다 다시 고쳐야 했고, 새로 읽는 곳이 생기면 빠짐.
 
 이번 수정: `daystate.py` 가 고친 값을 저장하고 뒤 브리핑은 `load_snapshot` 으로만 읽음. 답장으로 고친 발송본의 차이를 다음 검수 요청에 표시. 검사: 장중·마감의 아침 EWY·필라델피아 반도체 재계산. 16개 사례 점검에서 더함: 문장 모양과 상관없이 글에 적힌 아침 값을 그날 아침 스냅샷과 대조, 기준을 확인 못 한 아침 값은 옮기지 않음. 재현(오늘 스냅샷은 발송 가능)도 저장된 옛 값을 지우고 관리자 메모에 남김.
+
+검사: 데이터 ❌ `data.morning` `data.morning_unknown` / 데이터 ⚠️ `data.morning_unknown.old` / 문장 ❌ `text.morning` `validate.check_core_theme` `validate.check_since_morning` / 문장 ⚠️ `text.morning.wide`
 
 ## C. 연속 매매 일수·누적
 발생
@@ -70,6 +74,8 @@
 왜 다시 났나: 한 함수를 고칠 때 나머지 셋은 그대로였음.
 
 이번 수정: `streaks.records` 하나로 장중·마감 모두 계산(include_today 필수 인자), 전환 표기도 여기서만. 검사: 수급 합계 0, 금액 = 데이터, 일수·누적 = 전날 마감 기록 + 오늘. 16개 사례 점검에서 더함: 전날 기록 대조를 장중(10:00·12:30)에도, 마감 기록이 빠진 날이 있으면 일수를 쓰지 않고 검수 메모에 날짜(글에 쓰면 실패). 확정으로 보는 것은 기록 시작일 12/7(`streaks.FIRST_RECORD`)까지 빠짐없이 이어진 경우뿐(12/7 하나만 없어도 11일이 되어 같은 오류가 되살아남). 한계: 12/7 앞의 매매 방향은 기록이 없어 확인 못 함 → '12일 연속'은 기록이 있는 기간의 일수.
+
+검사: 데이터 ❌ `data.flow_sum` `data.run_days` `data.run_unknown` `validate.flow_blocks` / 문장 ❌ `text.flow` `validate.check_flow_lead` `validate.check_flow_changes` `validate.check_turn_claims` `validate.check_other_estimate` `validate.check_flow_causal` / 문장 ⚠️ `text.flow.wide` `validate.check_flow_turn`
 
 ## D. 발표 결과 파싱·누락
 발생
@@ -87,7 +93,9 @@
 
 왜 다시 났나: 지표를 하나씩 목록에 더하는 식으로 고쳐 목록에 없는 다음 지표에서 되풀이.
 
-이번 수정: `releases.structured` 로 지표·기간·라벨·실제·예상·이전·시각·출처를 나눠 저장. 검사: 이전치와 같음, 3배 초과, 일정에 있던 핵심 지표(CPI·PCE·고용·GDP·FOMC·실업수당) 결과 없음, 라벨 없음. 16개 사례 점검에서 더함: 이전치와 같거나 3배 넘게 차이 나는 수준 지표는 공식 출처 + 기사로 다시 확인해 맞을 때만 쓰고, 아니면 '결과 확인 못 함'(3배 차이는 예외 없음, 이전치 겹침은 공식 출처와 다른 출처 1곳이 같은 값일 때만 통과), 앞 브리핑 일정에 있던 핵심 지표가 빠지면 발송 전 실패(지표 이름은 정확히 비교: 근원 PCE ≠ PCE).
+이번 수정: `releases.structured` 로 지표·기간·라벨·실제·예상·이전·시각·출처를 나눠 저장. 검사: 이전치와 같음, 3배 초과, 일정에 있던 핵심 지표(CPI·PCE·고용·GDP·FOMC·실업수당) 결과 없음, 라벨 없음. 16개 사례 점검에서 더함: 이전치와 같거나 3배 넘게 차이 나는 수준 지표는 공식 출처 + 기사로 다시 확인해 맞을 때만 쓰고, 아니면 '결과 확인 못 함'(3배 차이는 예외 없음, 이전치 겹침은 공식 출처와 다른 출처 1곳이 같은 값일 때만 통과), 앞 브리핑 일정에 있던 핵심 지표가 저장된 결과에 없으면 발송 전 실패(지표 이름은 정확히 비교: 근원 PCE ≠ PCE).
+
+검사: 데이터 ❌ `data.release_size` `data.release_missing` `releases.structure` / 데이터 ⚠️ `releases.result_warnings` / 문장 ❌ `text.release_actual` `validate.check_forecast_arrows` `validate.usnews.check_big_events` / 문장 ⚠️ `text.release_size` `text.release_size.wide` `text.release_missing` `text.release_missing.wide` `validate.forecast_previous_warnings`
 
 ## E. 일정
 발생
@@ -110,7 +118,9 @@
 
 왜 다시 났나: 자정을 넘는 시각(00:00~06:00)을 섹션마다 따로 처리.
 
-이번 수정: 일정 줄은 코드가 씀. 검사: 브리핑 시각 전 일정이 모든 '일정' 섹션에 없음, 요일, D-N. 16개 사례 점검에서 더함: 남은 거래일 수·날짜는 '이번 주' 같은 범위가 없으면 실패(전 종류), AI 칸은 거래일 수를 직접 못 씀, 휴장 이름 대조를 주간 브리핑에도.
+이번 수정: 일정 줄은 코드가 씀. 검사: 브리핑 시각 전 일정이 모든 '일정' 섹션에 없음, 요일, D-N. 16개 사례 점검에서 더함: 남은 거래일 수·날짜는 '이번 주' 같은 범위가 없으면 경고(전 종류), AI 칸은 거래일 수를 직접 못 씀, 휴장 이름 대조를 주간 브리핑에도.
+
+검사: 데이터 ❌ `data.past_event` / 문장 ❌ `text.weekday` `text.dday` `text.past` `validate.check_calendar_labels` `validate.check_calendar_failed` `validate.check_ahead_events` `validate.check_upcoming_kept` `validate.check_checkpoint_events` `validate.check_released_in_today` `validate.check_trading_days` `validate.check_holiday_claims` `validate.check_dates` `validate.check_remark_events` / 문장 ⚠️ `text.day_scope`
 
 ## F. 반복
 발생
@@ -128,7 +138,9 @@
 
 왜 다시 났나: 금지하는 문장을 정규식으로 하나씩 더함. 본문의 다른 섹션은 비교하지 않음.
 
-이번 수정: `ledger.py` 가 그날 발송본의 문장·사실을 저장. 검사(경고): 앞선 브리핑·섹션끼리 같은 사실·문장, 한마디가 수급 숫자를 다시 말함. 16개 사례 점검에서 더함: 남은 거래일 사실은 말이 달라도('마지막 거래일', '오늘로 거래를 마칩니다') `repeat.is_trading_days_fact` 하나로 판정해 자동 제외·실패.
+이번 수정: `ledger.py` 가 그날 발송본의 문장·사실을 저장. 검사(경고): 앞선 브리핑·섹션끼리 같은 사실·문장, 한마디가 수급 숫자를 다시 말함. 16개 사례 점검에서 더함: 남은 거래일 사실은 말이 달라도('마지막 거래일', '오늘로 거래를 마칩니다') `repeat.is_trading_days_fact` 하나로 판정. 일수를 말한 문장은 자동 제외·실패, 다른 말로 바꾼 문장은 경고만(지우지 않음).
+
+검사: 문장 ❌ `repeat.trading_days` `validate.check_closing_dups` `validate.check_same_article` `validate.check_repeats` `validate.check_bigcap_dups` `validate.usnews.check_prev_morning` `validate.sentlog.check` `validate._repeat.cross_repeat` / 문장 ⚠️ `ledger.repeat` `repeat.trading_days.wide` `validate.repeat.check` `validate.repeat.self_check`
 
 ## G. 말투
 발생
@@ -148,13 +160,15 @@
 
 이번 수정: `phrases.yaml` 목록을 모든 줄에 적용(섹션 구분 없음), 국내·미국 같음.
 
+검사: 문장 ❌ `phrase.advice` `phrase.emotion` `phrase.forecast` `phrase.evaluative` `validate.check_remark_tone` `validate.check_headline_rules` `validate.check_time_words` `validate.check_break_words` / 문장 ⚠️ `validate.remark_ending_warnings`
+
 ## H. 내부 문구 노출
 발생
 - 12/07 · f2e5a5b · '생략', 'DATA' 같은 작성 메모
 - 12/18 · ed84bb7 · '(기간은 서로 다름)' 규칙 문구
 - 12/22 · e6cbfa3 · '아침 체크포인트 반도체:'
 - 12/22 · 824f40d · 미국 프리뷰의 '나스닥 … 응답 없음'
-- 12/24 · 74421e0 · '등록된 주요 일정 없음 대신 아래 휴장 일정 확인', '기사에서 상승 마감 확인'
+- 12/24 · 74421e0 · '등록된 주요 일정 없음 대신 아래 휴장 일정 확인', '기사에서 상승 마감 확인' (점검에서 더 찾음: 결과 줄의 '나스닥 일정 1.56달러'를 코드가 만들고 있었음)
 
 근본 원인: AI 가 전체 본문을 쓰면서 지시문·DATA 이름을 문장으로 옮김.
 
@@ -163,6 +177,8 @@
 왜 다시 났나: 나온 문구만 목록에 더함. AI 에게 규칙 32개와 필드 이름을 통째로 넘기는 구조는 그대로.
 
 이번 수정: AI 는 정해진 칸의 문장만 쓰고(`slots.py`) 섹션 제목·데이터 줄은 코드가 씀 + `phrases.yaml` 내부 문구 검사. 함께 찾은 문제: 코드가 만든 '결과 확인 못 함' 줄이 금지 문구에 걸려 지워지고 있었음(고침).
+
+검사: 문장 ❌ `phrase.banned_line` `phrase.label_leak` `phrase.instruction` `phrase.article_meta` `phrase.rule_leak` `phrase.source_state` `validate.check_cleanliness` `validate.check_repro_block`
 
 ## I. 형식
 발생
@@ -179,7 +195,9 @@
 
 왜 다시 났나: 12/22 에 소수 자리 예시를 고치며 단위가 빠진 예시를 넣었고, 12/23 에 달러가 사라짐.
 
-이번 수정: 숫자 줄은 모두 코드 템플릿, AI 문장의 숫자는 자리표시자만(밖에 쓰면 실패). `phrases.yaml` 단위·소수·1조·화살표 검사, 헤드라인 두 문장. 16개 사례 점검에서 더함: 달러 단위는 화살표가 없는 문장(답장 수정·한마디)에서도 검사, 금리 판정은 `yahoo.is_rate` 하나로(bp 를 비워도 '4.21%')·'N년물 금리' 뒤 '%' 없는 숫자는 실패.
+이번 수정: 숫자 줄은 모두 코드 템플릿, AI 문장의 숫자는 자리표시자만(밖에 쓰면 실패). `phrases.yaml` 단위·소수·1조·화살표 검사, 헤드라인 두 문장. 16개 사례 점검에서 더함: 달러 단위는 화살표가 없는 문장(답장 수정·한마디)에서도 검사, 금리 판정은 `yahoo.is_rate` 하나로(bp 를 비워도 '4.21%')·'N년물 금리' 뒤 '%' 없는 숫자와 화살표 없는 달러 값은 경고.
+
+검사: 문장 ❌ `text.headline` `phrase.jo` `phrase.decimals` `phrase.signal_dup` `phrase.arrow_sign` `phrase.fx_unit` `phrase.usd_unit` `validate.check_role` `validate.check_live_title` `validate.check_rate_decimals` `validate.check_price_decimals` `validate.check_checkpoint_numbers` `validate.check_tonight_preview` `validate.check_us` / 문장 ⚠️ `phrase.fx_unit.wide` `phrase.usd_unit_plain` `phrase.rate_unit` `validate.check_headline_index`
 
 ## J. 출처·내용 품질
 발생
@@ -199,14 +217,16 @@
 
 왜 다시 났나: 새 매체·새 주제가 계속 나옴. **이번에도 완전히 막지 못한다.**
 
-이번 수정: 종목 등락률·언론사 이름은 코드가 넣고, 근거 기사·등락률이 없거나 ±3% 미만인 강세·약세 종목은 뺌. 도메인 출처·'+5%대'는 실패, 지수 PER·PBR 이상값은 수집에서 빼고 글에 있으면 실패, 개별 종목 이상값과 지금 지수와 반대인 전문가 줄은 경고. 내용의 옳고 그름은 못 막음.
+이번 수정: 종목 등락률·언론사 이름은 코드가 넣고, 근거 기사·등락률이 없거나 ±3% 미만인 강세·약세 종목은 뺌. 도메인 출처·'+5%대'는 실패, PER·PBR 이상값은 수집에서 빼고 글에 있으면 경고(지수·종목 모두), 지금 지수와 반대인 전문가 줄도 경고. 내용의 옳고 그름은 못 막음.
+
+검사: 데이터 ❌ `validate.news_age` / 문장 ❌ `phrase.domain` `phrase.rough_pct` `validate.check_stock_reasons` `validate.stockflow.check` `validate.check_driver_lines` `validate.check_theme_outcome` `validate.check_materials` `validate.check_night_futures` `validate.check_weekly_kr_point` `validate.check_remark_facts` `validate.check_sp_agency` `validate.check_bond_drivers` `validate.check_feature_quality` `validate.check_mover_threshold` `validate.check_fact_sources` `validate.check_experts` `validate.attribution.check` `validate.usnews.check_moves` / 문장 ⚠️ `text.valuation` `text.valuation.wide` `text.expert_direction` `validate.core_theme_warnings` `validate.person_warnings` `validate.valuation_warnings`
 
 ## K. 운영 흐름
 발생
 - 12/10 · f144b78 · 선물 5분봉이 늦게 와서 반응 값 없음
 - 12/13 · 22c0a64 · 주간 수집이 3분을 넘김
 - 12/20 · 8eb5718 · 주간 브리핑 미도착(승인 없으면 마감에 취소)
-- 12/24 · 4405085 · 10:00 초안 #0e837be3 이 10:30 자동 취소, 시간대 밖 /run 발송 불가(12/23 요청 때 반영 안 됨)
+- 12/24 · 4405085 · 10:00 초안 #0e837be3 이 10:30 자동 취소, 시간대 밖 /run 발송 불가(12/23 요청 때 반영 안 됨) (점검에서 더 찾음: 배포 게이트가 `python deploy/autodeploy.py` 로 돌 때 kyungbun 을 찾지 못함, 작업 환경에서 재현)
 - 12/24 · 74421e0 · 16:00 마감에 13:55 선물 시세
 
 근본 원인: 마감 = 취소라는 설계, 시세 시각을 저장만 하고 보지 않음.
@@ -215,7 +235,9 @@
 
 왜 다시 났나: 12/23 요청이 커밋되지 않았는데 확인하는 단계가 없었음.
 
-이번 수정: 마감 자동 취소 없음·시간대 밖 발송 가능을 테스트로 고정. 실시간 시세 전부 30분 검사(16개 사례 점검에서 경고 → 실패, 프리마켓 포함), 글에 적힌 선물 시각 = 시세 시각(전 종류), 휴장 중 원자재에도 '휴장 전 마지막 시세'. 시간대 밖 /run 의 오늘 스냅샷은 빠진 값이 있어도 발송 가능(빠진 값은 관리자 메모). 배포마다 audit. 함께 찾은 문제: 마감 KRX 종가 조회가 인자 이름과 겹쳐 쓰이지 않고 있었음(고침).
+이번 수정: 마감 자동 취소 없음·시간대 밖 발송 가능을 테스트로 고정. 실시간 시세 전부 30분 검사(16개 사례 점검에서 경고 → 실패, 프리마켓 포함), 글에 적힌 선물 시각 = 시세 시각(코드가 쓴 제목·줄은 실패, 문장을 해석한 것은 프리뷰만 실패·나머지 경고), 휴장 중 원자재에도 '휴장 전 마지막 시세'. 시간대 밖 /run 의 오늘 스냅샷은 빠진 값이 있어도 발송 가능(빠진 값은 관리자 메모). 배포마다 audit. 함께 찾은 문제: 마감 KRX 종가 조회가 인자 이름과 겹쳐 쓰이지 않고 있었음(고침).
+
+검사: 데이터 ❌ `data.stale` `data.stale.premarket` `data.quote_time` / 데이터 ⚠️ `data.no_ts` `snap.price_warnings` `snap.source_warnings` / 문장 ❌ `text.futures_time` / 문장 ⚠️ `text.futures_time.wide`
 
 ## L. 빠진 내용
 발생
@@ -227,17 +249,30 @@
 
 왜 다시 났나: 12/23 에 섹션은 만들었지만 자료를 못 받으면 다시 조용히 사라지는 구조는 그대로였음(이유 기사 검색 오류도 버려짐).
 
-이번 수정: `coverage.py` 에 종류별(8종) 있어야 할 섹션 표. 수집이 섹션마다 받음·실패·해당 없음과 이유를 `snap["coverage"]` 에 남김. 검사: 수집 실패 → 실패, 자료가 있는데 제목이 없음 → 실패, 해당 없음(휴장·0건 등) → 통과, 기록이 없는 예전 스냅샷 → 경고. 일정 실패를 본문이 밝히면 경고만. 섹션 안에서도 지수·금리·달러·환율·선물 줄을 하나씩 봄(금리만 있고 달러인덱스가 없으면 실패), 받은 자료가 뒤에 없어져도 실패.
+이번 수정: `coverage.py` 에 종류별(8종) 있어야 할 섹션 표. 수집이 섹션마다 받음·실패·해당 없음과 이유를 `snap["coverage"]` 에 남김. 검사: 수집 실패 → 실패, 자료가 있는데 제목·줄이 글에 없음 → 경고, 해당 없음(휴장·0건 등) → 통과, 기록이 없는 예전 스냅샷 → 경고. 일정 실패를 본문이 밝히면 경고만. 섹션 안에서도 지수·금리·달러·환율·선물 줄을 하나씩 봄(금리만 있고 달러인덱스가 없으면 실패), 받은 자료가 뒤에 없어져도 실패.
+
+검사: 데이터 ❌ `coverage.collect` / 데이터 ⚠️ `coverage.said` `coverage.unknown` / 문장 ❌ `validate.check_week_review` `validate.check_week_wrap_numbers` `validate.check_us_failures` `validate.check_us_pre_movers` `validate.check_remark_week` / 문장 ⚠️ `coverage.text`
+
+## 공통: 데이터 검사와 문장 검사 (2026-12-25)
+모든 검사는 `kyungbun/checks.py` 등록부에 있고, 등급(❌/⚠️)과 명령 여부는 거기서만 정한다. 종류마다 '검사:' 줄에 id 를 적는다(`tests/test_checks_registry.py` 가 대조).
+- **데이터 검사**: 저장된 값·기준값·기준 날짜·시세 시각끼리만 다시 계산. 글에서는 코드가 만든 조각이 글자 그대로 있는지만 본다. ❌, 다시 계산한 값으로 답장 명령.
+  저장된 값은 틀렸는데 글은 고쳐 쓴 줄이면 id 뒤에 `.reworded` 가 붙은 ⚠️(명령 없음). 이름도 없으면 발송 전에는 조용하고 audit 의 '저장된 값' 열에만 나온다.
+- **문장 검사**: 사람·AI 문장을 해석. 명령은 만들지 않는다. 새로 넣거나 넓힌 것(`….wide` 등)은 ⚠️.
+- **⚠️ → ❌ 승격**: audit 가 문장 검사마다 발송본의 [경고, 의심]을 센다. 7거래일 동안 걸렸고 의심 0건이면 '❌로 올려도 됨'으로 알린다. 등급은 관리자가 승인할 때 등록부에서 고친다(자동으로 바꾸지 않음).
+- **배포 비교**: 양쪽 배포본에 다 있는 검사 id 끼리만 건수를 비교한다. 새 검사 건수는 알리기만 한다.
 
 ## 공통: 숫자의 쓰임 (오탐 막기, 2026-12-24)
 숫자 모양만 보고 판단하면 맞는 문장을 ❌ 로 막는다("지난주 EWY +4.10%", "PER 이 1.5배로 뛰었다", "21일 중 13일", "22:30 지표 결과 전까지").
-그래서 등락률·배수·거래일 수·시각은 `numuse.py` 한곳에서 앞뒤 말로 쓰임을 먼저 정한다. 그 검사가 보는 쓰임이라고 **확실할 때만 ❌ 와 수정 명령**, 다른 쓰임이면 보지 않고, 모르면 ⚠️(명령 없음).
+그래서 등락률·배수·거래일 수·시각은 `numuse.py` 한곳에서 앞뒤 말로 쓰임을 먼저 정한다. 그 검사가 보는 쓰임이라고 **확실할 때만** 원래 검사 id 로, 다른 쓰임이면 보지 않고, 모르면 `….wide`(⚠️). 때를 나타내는 말이 섞여 있으면("12/8 아침", "간밤까지 이틀간") 모름으로 본다.
+문장을 해석한 결과로는 **수정 명령을 만들지 않는다**.
 맞는 문장이 막히면 검사에 예외를 더하지 말고 `numuse` 의 판정을 고친다. 실제 문장 묶음(`tests/fixtures/real_sentences.json`, 판정과 근거 포함)에서 맞는 문장의 ❌ 는 0이어야 한다(`tests/test_real_sentences.py`).
 audit 요약 첫 줄의 "오탐 의심"은 발송본에 뜬 ❌ 가운데 저장된 값·달력으로 다시 계산해 틀렸다고 확인되지 않은 것이다. 정말 맞는 글인지는 사람이 본다.
 
 ## 남은 위험 (이번에 막지 못한 것)
-- **쓰임을 모르는 숫자 (A·B·E·J·K)**: 처음 보는 문장 틀이면 틀린 값도 ⚠️ 로만 나옴(코드가 만드는 줄과 16개 사례 원문·변형은 ❌).
-- **두 규칙이 부딪히는 표기 (H)**: "예상 1.89달러(기사 기준, 나스닥 일정 1.56달러)"는 12/15 에 정해 코드가 아직 만들지만, 12/23 규칙(본문에 '나스닥 일정' 금지)에 걸려 ❌.
+- **문장 속 틀린 숫자 (A·B·C·D·E·I·J·K)**: 새로 넣거나 넓힌 문장 검사는 ⚠️ 만 띄운다(코드가 만드는 줄의 틀린 값은 데이터 검사가 ❌). ⚠️ 를 보고도 보내면 막지 못한다.
+- **사람·AI 가 고쳐 쓴 줄**: 저장된 값이 틀렸어도 글자가 코드 조각과 다르면 `….reworded` ⚠️ 만 나옴. 기사 속 숫자 자리표시자(`{n3.1}`)로 들어온 값과 우리말 일수("열하루 연속")는 데이터 검사로 모름.
+- **두 규칙이 부딪히던 표기 (H) → 해결**: "예상 1.89달러(기사 기준, 나스닥 일정 1.56달러)"는 사용자 지시(12/25)로 "예상 1.89달러(기사 기준)"만 쓴다. 두 값이 다르다는 것은 관리자 경고에만.
+  실적 속보(`us_earnings`)의 출처 괄호 "(나스닥 실적 일정)"은 그대로 남아 있음.
 - **기사·전문가 내용의 옳고 그름 (J)**: 새 매체·새 주제, 기사 자체의 오류는 코드로 계산할 수 없음 → 경고와 사람 검수.
 - **AI 문장의 뜻**: 숫자는 막지만 '올랐다/내렸다' 같은 말이 값의 방향과 어긋나는 경우는 기존 방향 검사로 일부만 잡음. 우리말 수('두 배' 등)는 지시로만 막음(거래일 수는 막음).
 - **출처가 모두 틀리거나 빠질 때 (A·D)**: 일봉과 앞선 스냅샷이 둘 다 없으면 등락률이 빈칸으로 나감. 두 출처가 똑같이 틀린 값은 못 잡음.

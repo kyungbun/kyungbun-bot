@@ -6,7 +6,8 @@
 - 스냅샷: 저장된 값 자체의 오류 (기준 날짜·수급 합계·오래된 시세)
 - 초안·발송본: 그때 글에 있던 오류 = '수정 전'
 - 새 코드: 같은 스냅샷을 지금 코드로 다시 만든 글(숫자 줄, AI 문장 없음)에 남은 오류 = '수정 후'
-자동 배포는 새 코드 열을 항목(날짜·종류)별로 저장해 두고, 다음 커밋이 같은 항목에서 더 나빠지면 배포를 멈춘다 (worse).
+자동 배포는 새 코드 열을 항목(날짜·종류)별로 저장해 두고, 다음 커밋이 같은 항목·같은 검사에서 더 나빠지면 배포를 멈춘다 (worse).
+⚠️ 문장 검사는 발송본에서 [경고, 의심]을 따로 세어 ❌ 로 올려도 될지 관리자가 정하게 한다 (watch·promotion). 등급은 여기서 바꾸지 않는다.
 """
 from __future__ import annotations
 
@@ -17,8 +18,9 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import basis, invariants, ledger, releases, streaks
+from . import basis, checks, invariants, ledger, releases, streaks
 from .config import ALL_KINDS, DATA_DIR, KIND_LABEL, market_of
+from .market_calendar import is_trading_day
 
 START = streaks.FIRST_RECORD
 CLASSES = {"A": "기준일·기준가", "B": "앞선 값 재사용", "C": "연속·누적·수급", "D": "발표 결과", "E": "일정·날짜", "F": "반복", "G": "말투",
@@ -26,6 +28,7 @@ CLASSES = {"A": "기준일·기준가", "B": "앞선 값 재사용", "C": "연�
 BUDGET = 140                 # 초 (배포 뒤 점검은 항목당 3분 제한)
 SNAP_NAME = re.compile(r"^(\d{4}-\d\d-\d\d)_(\d{4})_(\w+)\.json$")
 CASES = 3
+PROMOTE_DAYS = 7             # ⚠️ 문장 검사를 ❌ 로 올려도 되는지 볼 거래일 수
 
 
 def _read(p) -> dict | None:
@@ -97,6 +100,12 @@ def _prev_records(data: Data, snap: dict, holidays) -> dict:
     return streaks.closing_record(prev, flows, load, holidays) if flows else {}
 
 
+def _same(f) -> tuple[str, str]:
+    """같은 오류를 '저장된 값'과 '글'에서 두 번 세지 않게 하는 열쇠."""
+    why = f.why.split(": ", 1)[-1] if f.id.endswith(checks.REWORDED) else f.why
+    return f.cls, why.split(" ← '")[0] if checks.CHECKS[f.id].group == "data" else why
+
+
 def _no_network():
     """audit 은 저장된 데이터만 본다: 실수로라도 외부 요청이 나가면 바로 실패하게."""
     import requests
@@ -108,12 +117,13 @@ def _no_network():
 
 def run(settings, since: date = START, data_dir: Path | None = None, budget: float = BUDGET, clock=time.monotonic) -> dict:
     """{"snapshots"|"drafts"|"replay": {"날짜 종류": {종류: 건수}}, "cases": {열: {종류: [사례]}}, "counts": …, "skipped": …}"""
-    from . import regen, remarks, writer
+    from . import regen, remarks, validate, writer
     from .mood import pick_mood
     t0, data = clock(), Data(data_dir or DATA_DIR, since)
     holidays = getattr(settings, "extra_holidays", ()) or ()
     out = {"snapshots": {}, "drafts": {}, "replay": {}, "cases": {k: defaultdict(list) for k in ("snapshots", "drafts", "replay")},
-           "counts": Counter(), "skipped": [], "errors": [], "sent": {"blocked": 0, "suspect": [], "phrase": 0}}
+           "counts": Counter(), "skipped": [], "errors": [], "sent": {"blocked": 0, "suspect": [], "phrase": 0},
+           "by_check": {}, "main_items": {}, "watch": {c.id: {"days": {}} for c in checks.watched()}, "holidays": list(holidays)}
     prev_cache: dict = {}
 
     def prev_of(snap):
@@ -125,10 +135,16 @@ def run(settings, since: date = START, data_dir: Path | None = None, budget: flo
     def add(col, item, found, seen):
         box = out[col].setdefault(item, {})
         for f in found:
-            if (f.cls, f.why) in seen:
+            if _same(f) in seen:
                 continue
-            seen.add((f.cls, f.why))
+            seen.add(_same(f))
             box[f.cls] = box.get(f.cls, 0) + 1
+            if col == "replay":
+                ids = out["by_check"].setdefault(item, {})
+                ids[f.id] = ids.get(f.id, 0) + 1
+                if "main" in (checks.CHECKS[f.id].origin, f.covers and checks.CHECKS[f.covers].origin):       # 12/24 배포본과 같은 것끼리 비교할 건수
+                    old = out["main_items"].setdefault(item, {})
+                    old[f.cls] = old.get(f.cls, 0) + 1
             out["cases"][col][f.cls].append(f"{item}: {'❌' if f.level == invariants.FAIL else '⚠️'} {f.why}")
 
     # 1) 스냅샷 값
@@ -138,7 +154,7 @@ def run(settings, since: date = START, data_dir: Path | None = None, budget: flo
             continue
         out["counts"]["snapshots"] += 1
         item = f"{day.isoformat()} {kind}"
-        add("snapshots", item, invariants.snapshot_findings(snap, data.close), seen_by["s", item])
+        add("snapshots", item, invariants.snapshot_findings(snap, data.close, prev_of(snap), data.scheduled(snap), data.morning(snap)), seen_by["s", item])
     # 2) 초안·발송본 (장부는 그날 앞서 발송한 것으로 다시 만듦)
     sent: dict[str, list] = defaultdict(list)
     for d in data.drafts:
@@ -152,11 +168,14 @@ def run(settings, since: date = START, data_dir: Path | None = None, budget: flo
         try:
             for text in dict.fromkeys(t for t in (d.get("original"), d.get("text")) if t):
                 found = invariants.check(text, snap, data.close, prev_of(snap), data.scheduled(snap), before, holidays, data.morning(snap))
-                add("drafts", item, found, seen_by["d", item])
+                add("drafts", item, found + validate.text_findings(text, snap), seen_by["d", item])
         except Exception as e:  # noqa: BLE001 - 한 건이 깨져도 나머지는 계속
             out["errors"].append(f"{item} 초안: {type(e).__name__}: {e}")
         if d.get("status") == "published":
-            _judge_sent(out["sent"], item, d["text"], snap, (data, prev_of(snap), before, holidays))
+            ctx = (data, prev_of(snap), before, holidays)
+            found = _sent_findings(d["text"], snap, ctx)
+            _judge_sent(out["sent"], item, found)
+            _watch(out["watch"], date.fromisoformat(day), d, snap, ctx, found)
             sent[day].append({"kind": d["kind"], "label": KIND_LABEL[d["kind"]], "entries": ledger.entries(d["text"])})
     # 3) 같은 스냅샷을 새 코드로 (숫자 줄). 한마디 기록 파일은 건드리지 않음
     items = sorted({(day, kind) for day, _, kind, _ in data.snaps.values() if day >= since}, reverse=True)
@@ -176,7 +195,9 @@ def run(settings, since: date = START, data_dir: Path | None = None, budget: flo
             finally:
                 remarks.add = add_real
             out["counts"]["replay"] += 1
-            found = [*invariants.snapshot_findings(snap, data.close),
+            out["by_check"].setdefault(item, {})
+            out["main_items"].setdefault(item, {})
+            found = [*invariants.snapshot_findings(snap, data.close, prev_of(snap), data.scheduled(snap), data.morning(snap)),
                      *invariants.check(text, snap, data.close, prev_of(snap), data.scheduled(snap), None, holidays, data.morning(snap))]
             add("replay", item, found, seen_by["r", item])
         except Exception as e:  # noqa: BLE001
@@ -186,13 +207,61 @@ def run(settings, since: date = START, data_dir: Path | None = None, budget: flo
     return out
 
 
-def _judge_sent(box: dict, item: str, text: str, snap: dict, ctx) -> None:
-    """실제로 나간 글에 지금 검사를 돌려 ❌ 가 뜨는 글과 오탐 의심을 셈.
-    오탐 의심 = 저장된 값·달력으로 다시 계산해 틀렸다고 확인되지 않은 ❌ (맞는 글인지는 기계가 정할 수 없어 '의심'). 그중 금지 문구 규칙(G·H·I)은 따로 셈."""
+def _sent_findings(text: str, snap: dict, ctx) -> list:
     from . import validate
     data, prev, before, holidays = ctx
-    found = [f for f in invariants.check(text, snap, data.close, prev, data.scheduled(snap), before, holidays, data.morning(snap)) if f.level == invariants.FAIL]
-    found += [invariants.Finding(k, invariants.FAIL, w) for k, ws in (("E", validate.check_day_scope(text)), ("K", validate.check_futures_times(text, snap))) for w in ws]
+    return [*invariants.check(text, snap, data.close, prev, data.scheduled(snap), before, holidays, data.morning(snap)), *validate.text_findings(text, snap)]
+
+
+def _watch(box: dict, day: date, d: dict, snap: dict, ctx, sent: list) -> None:
+    """발송본 하나에서 ⚠️ 문장 검사마다 [경고, 의심]을 셈 (관찰 시작일 이후, 그 검사가 적용되는 종류만).
+    경고 = 초안과 나간 글에서 걸린 문장 수(같은 문장은 한 번). 의심 = 나간 글에 그대로 남았고 저장된 값·달력으로 틀렸다고 확인되지 않은 것.
+    초안에서 걸리고 나간 글에서 사라진 것은 사람이 고친 것이라 의심이 아님. 데이터 검사가 같은 줄을 말한 것은 경고로만 셈."""
+    on = [c for c in checks.watched() if day >= date.fromisoformat(c.since) and (not c.kinds or d["kind"] in c.kinds)]
+    if not on:
+        return
+    draft = _sent_findings(d["original"], snap, ctx) if d.get("original") and d["original"] != d["text"] else []
+    for c in on:
+        got = box[c.id]["days"].setdefault(day.isoformat(), {"warn": 0, "suspect": 0})
+        got["warn"] += len({f.why for f in draft + sent if c.id in (f.id, f.covers)})
+        got["suspect"] += len({f.why for f in sent if f.id == c.id and not f.proven})
+
+
+def watch_counts(res: dict) -> dict[str, dict]:
+    """{검사 id: {warn, suspect, days}} 최근 7거래일. days = 발송본이 있던 국내 거래일 수 (주말·휴장일 발송본은 건수에만)."""
+    out = {}
+    for i, box in res["watch"].items():
+        open_days = sorted(d for d in box["days"] if is_trading_day(date.fromisoformat(d), res.get("holidays")))[-PROMOTE_DAYS:]
+        first = open_days[0] if len(open_days) == PROMOTE_DAYS else ""
+        use = [v for d, v in box["days"].items() if d >= first]
+        out[i] = {"warn": sum(v["warn"] for v in use), "suspect": sum(v["suspect"] for v in use), "days": len(open_days)}
+    return out
+
+
+def watch_lines(res: dict) -> list[str]:
+    """⚠️ 문장 검사 요약. '올려도 됨'은 알림일 뿐, 등급은 관리자가 승인하면 checks.CHECKS 를 고쳐서 바꾼다."""
+    if not res["counts"]["published"]:
+        return ["[문장 검사] 발송본 0개 → 확인 못 함"]
+    got = watch_counts(res)
+    name = lambda i: f"{checks.CHECKS[i].what}({i})"                                                       # noqa: E731
+    done = {i: v for i, v in got.items() if v["days"] >= PROMOTE_DAYS}
+    out = [f"[문장 검사] {name(i)} 경고 {v['warn']}·의심 {v['suspect']} (거래일 {v['days']}/{PROMOTE_DAYS})" for i, v in got.items() if v["warn"] or v["suspect"]]
+    out = out or ["[문장 검사] ⚠️ 문장 검사에 걸린 발송본 문장 없음"]
+    ready = [name(i) for i, v in done.items() if v["warn"] and not v["suspect"]]
+    quiet = [name(i) for i, v in done.items() if not v["warn"]]
+    if ready:
+        out.append(f"❌로 올려도 됨 ({PROMOTE_DAYS}거래일, 걸렸고 의심 0): " + ", ".join(ready))
+    if quiet:
+        out.append("오탐 0이지만 한 번도 안 걸림 → 판단 못 함: " + ", ".join(quiet))
+    if waiting := len(got) - len(done):
+        out.append(f"관찰 중 ({PROMOTE_DAYS}거래일 전): {waiting}개")
+    return out + ["(의심 = 나간 글에 그대로 남은 경고 중 저장된 값·달력으로 틀렸다고 확인되지 않은 것. 오탐인지, 못 보고 넘긴 오류인지는 사람이 봐야 함. 승격은 관리자 승인 때만)"]
+
+
+def _judge_sent(box: dict, item: str, sent: list) -> None:
+    """실제로 나간 글에 지금 검사를 돌려 ❌ 가 뜨는 글과 오탐 의심을 셈.
+    오탐 의심 = 저장된 값·달력으로 다시 계산해 틀렸다고 확인되지 않은 ❌ (맞는 글인지는 기계가 정할 수 없어 '의심'). 그중 금지 문구 규칙(G·H·I)은 따로 셈."""
+    found = [f for f in sent if f.level == checks.FAIL]
     box["blocked"] += bool(found)
     doubt = [f for f in found if not f.proven]
     box["phrase"] += sum(f.cls in "GHI" for f in doubt)
@@ -224,11 +293,16 @@ def totals(res: dict, col: str) -> Counter:
 def report(res: dict, since: date = START) -> str:
     c = res["counts"]
     s, d, r = (totals(res, k) for k in ("snapshots", "drafts", "replay"))
-    out = [*sent_line(res), f"[audit] {since.isoformat()} 이후 스냅샷 {c['snapshots']}개 · 초안 {c['drafts']}개 · 발송본 {c['published']}개 · "
+    fresh = Counter()
+    for box in res["by_check"].values():
+        fresh.update({i: n for i, n in box.items() if checks.CHECKS[i].origin != "main"})
+    out = [*sent_line(res), *watch_lines(res), f"[audit] {since.isoformat()} 이후 스냅샷 {c['snapshots']}개 · 초안 {c['drafts']}개 · 발송본 {c['published']}개 · "
            f"새 코드 재현 {c['replay']}개 ({res['seconds']}초, AI·외부 요청 없음)",
            "종류별 건수: 저장된 값 / 그때 글(수정 전) → 새 코드(수정 후)"]
     out += [f"{k} {n}: {s[k]} / {d[k]} → {r[k]}" for k, n in CLASSES.items()]
     out.append(f"합계: {sum(s.values())} / {sum(d.values())} → {sum(r.values())}")
+    if fresh:
+        out.append(f"새 검사 {sum(fresh.values())}건 (12/24 배포본에 없던 검사, 앞 배포와 비교 안 함): " + ", ".join(f"{i} {n}" for i, n in fresh.most_common(8)))
     out.append("(새 코드 열은 숫자 줄만: AI 문장(F·G·H 일부)은 다시 쓰지 않아 비교 대상이 아님. J 는 자동으로 셀 수 있는 것만)")
     for col, title in (("replay", "새 코드에 남은 사례"), ("drafts", "그때 글의 사례"), ("snapshots", "저장된 값의 사례")):
         cases = res["cases"][col]
@@ -243,25 +317,52 @@ def report(res: dict, since: date = START) -> str:
 
 
 def compact(res: dict) -> dict:
-    """배포 비교용: 새 코드 열만 {항목: {종류: 건수}} (0건 항목도 남겨 '검사했음'을 표시)."""
-    return {"commit": res.get("commit", ""), "items": res["replay"], "errors": len(res["errors"]),
+    """배포 비교용: 새 코드 열만. by_check = {항목: {검사 id: 건수}}, ids = 이 코드에 있는 검사.
+    items = {항목: {종류: 건수}} 는 12/24 배포본에 있던 검사만 (옛 형식 기록·옛 autodeploy 와 같은 것끼리 비교). 0건 항목도 남겨 '검사했음'을 표시."""
+    return {"commit": res.get("commit", ""), "items": res["main_items"], "by_check": res["by_check"], "ids": sorted(checks.CHECKS), "errors": len(res["errors"]),
             "cases": {k: v[:20] for k, v in res["cases"]["replay"].items()}}
 
 
+def _up(old: dict, new: dict, both: set, keys, label, prefix) -> list[str]:
+    """같은 항목에서 건수가 늘어난 열쇠(종류 또는 검사 id)."""
+    out = []
+    for k in keys:
+        a, b = (sum((x.get(i) or {}).get(k, 0) for i in both) for x in (old, new))
+        if b > a:
+            up = next(i for i in sorted(both, reverse=True) if (new.get(i) or {}).get(k, 0) > (old.get(i) or {}).get(k, 0))
+            out.append(f"{label(k)}: {a}건 → {b}건 (예: {prefix(k, up)[:160]})")
+    return out
+
+
 def worse(old: dict | None, new: dict) -> list[str]:
-    """앞 배포 때와 같은 항목(날짜·종류)에서 건수가 늘어난 오류 종류. 비교할 기록이 없으면 []."""
+    """앞 배포 때와 같은 항목(날짜·종류)에서 건수가 늘어난 검사. 양쪽에 다 있는 검사 id 만 비교하고 등급(❌/⚠️)은 보지 않음.
+    앞 기록이 옛 형식(종류별 합)이면 종류별로. 비교할 기록이 없으면 []."""
     if not old or "items" not in old:
         return []
-    both, out = set(old["items"]) & set(new["items"]), []
-    for k, name in CLASSES.items():
-        a, b = (sum(x["items"][i].get(k, 0) for i in both) for x in (old, new))
-        if b > a:
-            up = [i for i in sorted(both, reverse=True) if new["items"][i].get(k, 0) > old["items"][i].get(k, 0)]
-            case = next((c for c in new.get("cases", {}).get(k) or [] if c.startswith(up[0])), up[0])
-            out.append(f"{k} {name}: {a}건 → {b}건 (예: {case[:160]})")
+    case = lambda k, item: next((c for c in new.get("cases", {}).get(k) or [] if c.startswith(item)), item)               # noqa: E731
+    both = set(old["items"]) & set(new["items"])
+    if "by_check" in old and "by_check" in new:
+        ids = sorted(set(old.get("ids") or ()) & set(new.get("ids") or ()))
+        out = _up(old["by_check"], new["by_check"], both, ids, lambda i: f"{checks.CHECKS[i].cls} {checks.CHECKS[i].what}({i})", lambda i, item: case(checks.CHECKS[i].cls, item))
+    else:
+        out = _up(old["items"], new["items"], both, CLASSES, lambda k: f"{k} {CLASSES[k]}", case)
     if new.get("errors", 0) > old.get("errors", 0):
         out.append(f"검사 자체 오류: {old.get('errors', 0)}건 → {new['errors']}건")
     return out
+
+
+def changed(old: dict | None, new: dict) -> list[str]:
+    """배포를 멈추지는 않지만 알릴 것: 앞 기록에 없던 검사의 건수, 없어진 검사."""
+    if not old or "by_check" not in new:
+        return []
+    main_ids = {i for i, c in checks.CHECKS.items() if c.origin == "main"}
+    before = set(old["ids"]) if "ids" in old else main_ids                                                          # 옛 형식 기록 = 12/24 배포본의 검사
+    n: Counter = Counter()
+    for box in new["by_check"].values():
+        n.update({i: v for i, v in box.items() if i not in before})
+    out = [f"새 검사 {sum(n.values())}건(비교 안 함): " + ", ".join(f"{i} {v}" for i, v in n.most_common(8))] if n else []
+    gone = sorted(before - set(new.get("ids") or before))
+    return out + ([f"없어진 검사: {', '.join(gone[:8])}"] if gone else [])
 
 
 def main(settings, since: date | None = None, json_out: str = "") -> str:

@@ -527,6 +527,8 @@ class ClaudeWriter:
             raise RuntimeError(f"AI 문장 칸을 받지 못함: {last}")
         snap["slot_notes"] = [f"AI 문장 규칙 위반: {r}" for r in retry or []]
         text = TemplateWriter().write(snap, mood, got)
+        # 자리표시자로 넣은 값의 이름을 남김: 저장된 값이 틀렸을 때 데이터 검사가 그 문장을 찾게 (화살표·괄호 정리는 본문과 같게)
+        snap["slot_uses"] = [{**u, "text": t} for u in got.get("uses") or [] if (t := one_paren(normalize_arrows(u["text"]))) in text]
         remarks.add(remarks.extract(text), path)
         return text
 
@@ -641,6 +643,32 @@ def _fmt_usd(r: dict) -> str:
     return f"{price}{_fmt_pct(r.get('change_pct'))}".strip()
 
 
+def _row_forms(r: dict) -> list[str]:
+    """이 줄을 글에 쓰는 꼴 전부 (섹션마다 하나씩 씀)."""
+    name, pct = r.get("name") or "", _fmt_pct(r.get("change_pct"))
+    out = [f"{name} {_fmt_row(r)}"] if r.get("price") is not None else []
+    if pct:
+        out += [f"{name} {_fmt_usd(r)}", f"{name} {_fmt_level(r.get('price'))} {pct}", f"{name}({r.get('symbol')}) {pct}", f"{name} {pct}"]
+    return out
+
+
+def row_texts(r: dict, new: dict | None) -> list[tuple[str, str]]:
+    """[(지금 값으로 쓴 조각, new 로 다시 쓴 조각 | '')]. 데이터 검사가 글에서 찾을 글자 (작성기와 같은 함수로 만듦)."""
+    old = _row_forms(r)
+    fresh = _row_forms(new) if new else []
+    return list(dict.fromkeys(zip(old, fresh if len(fresh) == len(old) else [""] * len(old))))
+
+
+def semis_note(semis: dict) -> str:
+    """10:00 반도체 줄 끝 괄호: '(간밤 필라델피아 반도체 🔺+1.75%)'."""
+    return f"({semis.get('session_label') or basis_mod.OVERNIGHT} 필라델피아 반도체 {_fmt_pct(semis['sox_change_pct'])})"
+
+
+def turn_sentence(t: dict, when: str) -> str:
+    """비상용 첫 인사의 전환 문구: '외국인이 12거래일 연속 순매도 뒤 장중 순매수로 돌아섰습니다.'"""
+    return f"{t['actor']}가 {t['days']}거래일 연속 {t['prev_side']} 뒤 {when}{t['side']}로 돌아섰습니다."
+
+
 class TemplateWriter:
     """숫자 줄은 모두 여기서 씀. slots 없으면 AI 없이 숫자만으로 만드는 비상용 초안, 있으면 AI 문장 칸(slots.resolve)을 끼워 넣음."""
 
@@ -706,8 +734,7 @@ class TemplateWriter:
                       and r.get("change_pct") is not None), None)
         if snap["kind"] in ("early", "midday", "closing") and long_turn and kospi:    # 12/23 [12]
             when = "장중 " if snap["kind"] != "closing" else ""
-            greeting = (f"코스피 {_fmt_pct(kospi['change_pct'])} 속에 {long_turn['actor']}가 {long_turn['days']}거래일 연속 "
-                        f"{long_turn['prev_side']} 뒤 {when}{long_turn['side']}로 돌아섰습니다.")
+            greeting = f"코스피 {_fmt_pct(kospi['change_pct'])} 속에 {turn_sentence(long_turn, when)}"
         lines = [title, f"{m['emoji']} {self._greeting(slots_, greeting)}", ""]
         basis = snap.get("basis") or {}
         kr_prev = snap.get("kr_previous_session") or {}
@@ -766,8 +793,7 @@ class TemplateWriter:
             if lines and lines[-1] == "":
                 lines.pop()
             got = [f"{n} {_fmt_pct(watch[n]['change_pct'])}" for n in mf["semis"]["stocks"] if n in watch]
-            lines += [f"• {' · '.join(got)} ({mf['semis'].get('session_label') or basis_mod.OVERNIGHT} 필라델피아 반도체 "
-                      f"{_fmt_pct(mf['semis']['sox_change_pct'])})", ""]
+            lines += [f"• {' · '.join(got)} {semis_note(mf['semis'])}", ""]
         if (snap.get("since_morning") or {}).get("fx"):
             lines += ["🔄 아침 이후 달라진 점", f"• {snap['since_morning']['fx']['text']}"]
             if snap["since_morning"].get("signal"):
@@ -883,8 +909,9 @@ class TemplateWriter:
             lines += [f"• {r['name']} {_fmt_row(r)}" for r in snap["last_week_live"]]
         wr = snap.get("week_review") or {}
         if wr:
+            from .releases import body_line
             lines.append("\n🔁 지난주 돌아보기")
-            lines += [f"• {t}" for t in wr.get("releases") or []]
+            lines += [f"• {body_line(t)}" for t in wr.get("releases") or []]
             lines += [f"• {h['text']}" for h in wr.get("halts") or []]
             lines += [f"• {f['text']}" for f in wr.get("flows") or []]
         lines.append("\n📅 다음 주 주요 일정")

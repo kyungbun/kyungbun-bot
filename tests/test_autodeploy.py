@@ -312,6 +312,35 @@ def test_audit_same_or_first_time_deploys_and_becomes_baseline(fake, monkeypatch
     assert ad.main() == 0 and ad.AUDIT.exists() and not ad.AUDIT_NEW.exists()
 
 
+def test_gate_imports_app_when_run_as_script(tmp_path):
+    """서버처럼 `python /…/deploy/autodeploy.py` 로 실행하면 sys.path[0] 이 deploy/ 뿐 → 그래도 kyungbun 을 찾아야 함.
+    부모의 PYTHONPATH 는 지움 (서버에 임시로 넣어 둔 값이 있으면 이 검사가 옛 코드를 읽음)."""
+    import os
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    code = (f"import sys; sys.path[0] = {str(ROOT / 'deploy')!r}; import autodeploy as a; print(a.audit_worse(None, {{}}), a.audit_changed(None, {{}})); "
+            "import kyungbun; print(kyungbun.__file__)")
+    r = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr[-400:]
+    assert r.stdout.splitlines()[0] == "[] []" and str(ROOT) in r.stdout
+
+
+def test_new_check_counts_are_told_not_blocking(fake, monkeypatch):
+    """앞 배포에 없던 검사의 건수는 배포를 멈추지 않고 알림에 나옴. 같은 검사의 증가는 멈춤 (건수 [임의])."""
+    item = "2026-12-24 morning"
+    old = {"items": {item: {}}, "by_check": {item: {"data.pct": 0}}, "ids": ["data.pct"], "errors": 0}
+    new = {"items": {item: {}}, "by_check": {item: {"data.undated": 3}}, "ids": ["data.pct", "data.undated"], "errors": 0}
+    _gate(fake, monkeypatch, new, old)
+    assert ad.main() == 0 and any("새 검사 3건(비교 안 함): data.undated 3" in t for t, _ in fake["notes"])
+
+
+def test_same_check_increase_still_blocks(fake, monkeypatch):
+    item = "2026-12-24 morning"
+    old = {"items": {item: {}}, "by_check": {item: {}}, "ids": ["data.pct"], "errors": 0}
+    _gate(fake, monkeypatch, {**old, "by_check": {item: {"data.pct": 1}}}, old)
+    assert ad.main() == 1 and fake["head"] == "a" * 40 and "data.pct" in fake["notes"][-1][0]
+
+
 def test_audit_timeout_warns_but_deploys(fake, monkeypatch):
     _gate(fake, monkeypatch, None)
     assert ad.main() == 0 and any("비교 못 함" in t for t, _ in fake["notes"])

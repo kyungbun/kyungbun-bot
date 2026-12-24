@@ -2,9 +2,10 @@
 
 같은 '+4.10%'도 앞뒤 말에 따라 당일 등락률일 수도, 지난주 등락률일 수도 있다. 검사(A·B 등락률, C 수급, E 거래일 수, I 단위, J 밸류에이션, K 시각)는
 숫자를 데이터와 대조하기 전에 여기서 쓰임을 먼저 정한다. 규칙은 하나다.
-- 그 검사가 보는 쓰임(당일 등락률·지표 값·남은 거래일·시세 시각)이라고 **확실할 때만** ❌ 와 수정 명령
+- 그 검사가 보는 쓰임(당일 등락률·지표 값·남은 거래일·시세 시각)이라고 **확실할 때만** 원래 검사 id (등급은 checks.CHECKS)
 - 다른 쓰임(기간 등락률·배수·통계 일수·일정 시각)이라고 확실하면 보지 않음
-- 어느 쪽인지 모르면(UNKNOWN) ⚠️, 명령 없음
+- 어느 쪽인지 모르면(UNKNOWN) '….wide' (⚠️)
+문장을 해석한 결과로는 수정 명령을 만들지 않는다 (사용자 지시 2026-12-25).
 """
 from __future__ import annotations
 
@@ -23,6 +24,8 @@ LONG = (r"(?:이번|지난|다음|저번)\s?(?:달|분기|해)|지난\s?\d+\s?(?
 PRE = r"프리마켓|애프터마켓|시간\s?외|개장\s?전"
 SPAN = re.compile(rf"(?P<week>{WEEK})|(?P<pre>{PRE})|(?P<long>{LONG})")
 ANCHOR = re.compile(r"간밤|밤사이|아침|새벽|오늘|(?:직전|전날|어제|전일)\s?(?:미국|뉴욕)\s?(?:증시|시장|장)")
+OTHER_DAY = (r"어제|그제|그저께|엊그제|전날|전일|지난\s?[월화수목금토일]요일(?!\()|(?<![가-힣])[월화수목금]요일(?!\()|(?<![가-힣])(?:이틀|사흘|나흘|닷새)|합계|합산|\d+\s?거래일\s?전|당시")
+A_DAY_WORD = re.compile(OTHER_DAY)                 # 직전 거래일이 아닌 다른 날(또는 여러 날)일 수 있는 말 → 확실하지 않음
 A_DATE = re.compile(r"(?<![\d/.])(\d{1,2})/(\d{1,2})(?:\([월화수목금토일]\))?(?![\d/])|(?<![\d/.,])(\d{1,2})일(?!\s?(?:연속|째|만|간|새|동안))")
 AS_BASE = re.compile(r"\s?(?:(?:미국|뉴욕|서울|정규장|장)\s?)*(?:종가|마감)?\s?(?:대비|보다)")
 RANGE = re.compile(r"\s?[~∼-]\s?\d{1,2}(?:/\d{1,2}|일)")
@@ -35,7 +38,10 @@ def _is_day(m: re.Match, days) -> bool:
 
 def _markers(s: str, days, bases) -> list[tuple[int, str]]:
     """때를 나타내는 말 [(자리, 'day'|'week'|'pre'|'long')]. days = 그 값의 거래일로 볼 날짜, bases = 맞는 비교 기준 날짜."""
-    out = [(m.start(), m.lastgroup) for m in SPAN.finditer(s)] + [(m.start(), "day") for m in ANCHOR.finditer(s)]
+    anchors = [m.span() for m in ANCHOR.finditer(s)]
+    out = [(m.start(), m.lastgroup) for m in SPAN.finditer(s)] + [(a, "day") for a, _ in anchors]
+    out += [(m.start(), "other") for m in A_DAY_WORD.finditer(s) if not any(a <= m.start() < b for a, b in anchors)
+            and not AS_BASE.match(s[m.end():]) and not re.search(r"\($", s[: m.start()])]
     for m in A_DATE.finditer(s):
         rest = s[m.end():]
         if RANGE.match(rest):
@@ -56,6 +62,7 @@ _NUM = r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[+-]?\d+(?:\.\d+)?(?!\d|\.\d|%)"
 _BASE = (r"(?:(?:미국|뉴욕|서울|정규장|장|전일|전날|직전|전\s?거래일|지난\s?금요일|\d{1,2}/\d{1,2}(?:\([월화수목금토일]\))?)\s?)*(?:종가|마감)?\s?(?:대비|기준|보다)|"
          r"종가(?:는|로)?|\d{1,2}/\d{1,2}(?:\([월화수목금토일]\))?")
 PLAIN_GAP = re.compile(rf"(?:(?<=\()[A-Z]{{2,5}}(?=\))|[\s()\[\]:,·🔺🔽➖]|{_NUM}|{_BASE}|{_MOVE}|달러|포인트|원|선|지수|종합|공포지수|{_PLACE}|은|는|이|가|도|에|의|으로|로|에서|간밤|아침|오늘|등락률|ETF)*")
+THEN = re.compile(r"\s?(?:였던|이었던|이던|인|을\s기록한|를\s기록한|로\s마감한|로\s마친|오른|내린|올랐던|내렸던)\s(.*)")
 AFTER_NOTE = re.compile(r"\s?\(((?:[^()]|\([^()]*\))*)\)")
 
 
@@ -72,6 +79,10 @@ def percent(line: str, name: tuple[int, int], pct: tuple[int, int], head: str = 
     span = "pre" if "pre" in kinds else kinds[-1] if kinds else ""
     noted = [k for _, k in _markers(note[1], days, bases) if k != "day"] if note else []
     tail = after[note.end():] if note else after
+    then = THEN.match(after)                                                # '-2.65%였던 12/8에도', '+3.10%였던 지난 금요일'
+    behind = [k for p, k in _markers(then[1], days, bases) if p == 0 and k != "day"] if then else []
+    if len(set(kinds)) > 1 or "other" in kinds + noted or behind:           # 때 표시가 섞였거나 다른 날일 수 있음 (reused 여도 확실하지 않음)
+        return UNKNOWN, ""
     near = re.match(rf"\s?(?:로|의|으로)?\s?(?:{WEEK}|{LONG}|{PRE})", tail)
     if noted or (near and span != "day"):
         got = noted[0] if noted else SPAN.search(tail).lastgroup
@@ -169,6 +180,7 @@ _FUT = r"(?:나스닥100|S&P500|다우|지수|미국(?:\s?지수)?)?\s?선물"
 _STATE = r"(?:보합|상승|하락|강세|약세|오름|내림|혼조)"
 _END = rf"\s?(?:$|[)\],·|(]|[🔺🔽➖]|[+-]?\d[\d,]*\.\d|[+-]\d|→|{_STATE})"
 IS_QUOTE_AFTER = re.compile(r"\s?(?:시세|현재|대비|값)")
+FROM_HERE = re.compile(r"\s?\(?[🔺🔽➖]?\s?(?:[+-]?\d[\d,]*(?:\.\d+)?%?\)?\s?)?(?:→|->|에서(?=\s)|부터)")
 TO_FUT_AFTER = re.compile(rf"\s?{_FUT}(?:은|는|이|가)?{_END}")
 FUT_BEFORE = re.compile(r"선물(?:은|는|이|가)?\s?\(?(?:휴장 전 마지막 시세\s)?(?:\d{1,2}/\d{1,2}(?:\([월화수목금토일]\))?\s)?$")
 MOVE_BEFORE = re.compile(r"(?:%\)?|\d{1,2}:\d{2}[^→]*→)\s?[(·,]?\s?(?:\d{1,2}/\d{1,2}(?:\([월화수목금토일]\))?\s)?$")
@@ -184,6 +196,8 @@ def clock(line: str, m: re.Match) -> tuple[str, str]:
     hm = f"{h:02d}:{m[2]}"
     if re.match(r"\s?기준", after):                                             # 'HH:MM 기준'은 수집 시각
         return EVENT_TIME, hm
+    if FROM_HERE.match(after):                                                  # '09:00 -0.20%에서 플러스로', '09:00 → 지금': 지난 시각일 수 있음
+        return UNKNOWN, hm
     if IS_QUOTE_AFTER.match(after) or TO_FUT_AFTER.match(after):
         return QUOTE_TIME, hm
     if IS_EVENT_AFTER.match(after):

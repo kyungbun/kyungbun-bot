@@ -20,7 +20,7 @@ def test_right_sentences_are_never_blocked():
 
 
 # 판정 근거가 없는 문장의 ❌ (숨기지 않고 그대로 적어 둠)
-UNKNOWN_BLOCKED = {"예상 1.89달러(기사 기준, 나스닥 일정 1.56달러)"}        # 12/15 에 정한 표기인데 12/23 [2] 규칙(본문에 '나스닥 일정' 금지)과 부딪힘
+UNKNOWN_BLOCKED: set[str] = set()        # 하나 있던 '예상 1.89달러(기사 기준, 나스닥 일정 1.56달러)'는 사용자 지시(2026-12-25)로 '틀림'
 
 
 def test_unknown_sentences_blocked_are_listed():
@@ -36,4 +36,17 @@ def test_new_sentences_are_judged_before_blocking():
 
 @pytest.mark.parametrize("cls,least", [("[J]", 3), ("[B]", 2), ("거래일 수에 기간이 없음", 2), ("[I]", 10)])
 def test_wrong_sentences_still_blocked(cls, least):
-    assert sum(any(cls in g for _, g in rs.fails(r)) for r in ROWS if r["label"] == "틀림") >= least
+    """❌ 또는 ⚠️ 로 뜸 (새로 넣거나 넓힌 문장 검사는 ⚠️)."""
+    assert sum(any(cls in g for _, g in rs.fails(r) + rs.warns(r)) for r in ROWS if r["label"] == "틀림") >= least
+
+
+def test_no_command_for_any_sentence():
+    """문장 하나만으로는(저장된 값의 오류가 없으면) 어떤 문장에도 답장 명령이 나가지 않음."""
+    assert not {r["text"]: c for r in ROWS if (c := [f.command for _, f in rs.findings(r, rs.HM) if f.command])}
+
+
+@pytest.mark.parametrize("text", [                              # 세 번째 검토(문제 5)가 빠졌다고 짚은 인용: 닫는 따옴표 뒤 조사, 문장 바로 위 [실제] 주석
+    "(EWY 12/8(화) 미국 종가 · 선물 12/9 07:40)", "(12/21 22:45 기준, 12/18(금) 종가 대비)", "미국 12/21(현지) 대형주 실적: 결과 확인 못 함", "금 3,634.60달러",
+    "• 삼성전자 🔺+2.58% · SK하이닉스 🔺+1.90% (지난 금요일(12/18) 필라델피아 반도체 🔺+3.10%)"])
+def test_collector_finds_quotes_with_particles(text):
+    assert text in {t for _, t, _ in rs.collect()} and text in {r["text"] for r in ROWS}

@@ -128,7 +128,7 @@ def _shown(text: str, name: str, prices: set[str]) -> bool:
     return bool(re.search(rx, text))
 
 
-def _row_problems(snap: dict, text: str | None, quiet: set[str]) -> list[str]:
+def _row_problems(snap: dict, text: str | None, quiet: set[str]) -> list[tuple[str, str]]:
     """줄 단위. quiet: 섹션 통째로 이미 말한 것. 줄 기록이 없는 예전 스냅샷은 보지 않음."""
     from .writer import _fmt_level, price_text
     marks, out = snap.get("coverage_rows") or {}, []
@@ -138,14 +138,14 @@ def _row_problems(snap: dict, text: str | None, quiet: set[str]) -> list[str]:
         have, missed = _present(t, snap), marks[t.key]
         lost = [n for sym, n in t.want if sym not in have and n not in missed]
         if missed:
-            out.append(f"수집 실패로 빠진 줄: {', '.join(missed)}")
+            out.append(("coverage.collect", f"수집 실패로 빠진 줄: {', '.join(missed)}"))
         if lost:
-            out.append(f"받은 자료가 없어짐: {', '.join(lost)}")
+            out.append(("coverage.collect", f"받은 자료가 없어짐: {', '.join(lost)}"))
         if text is not None:
             cut = [n for sym, n in t.want if (r := have.get(sym))
                    and not _shown(text, r["name"], {price_text(r), _fmt_level(r["price"])})]
             if cut:
-                out.append(f"자료가 있는데 글에 없음: {', '.join(cut)}")
+                out.append(("coverage.text", f"자료가 있는데 글에 없음: {', '.join(cut)}"))
     return out
 
 
@@ -170,28 +170,28 @@ def record(snap: dict, known: dict[str, tuple[str, str]] | None = None, skip=())
         snap["coverage_rows"][t.key] = [n for sym, n in t.want if sym not in have]
 
 
-def problems(snap: dict, text: str | None = None) -> tuple[list[str], list[str]]:
-    """(실패, 경고). text 가 없으면 저장된 상태만."""
-    marks, fails, warns, unknown = snap.get("coverage") or {}, [], [], []
+def problems(snap: dict, text: str | None = None) -> list[tuple[str, str]]:
+    """[(검사 id, 사유)]. 등급은 checks: 저장된 상태(coverage.collect)는 ❌, 글에서 제목·줄을 찾는 것(coverage.text)은 ⚠️. text 가 없으면 저장된 상태만."""
+    marks, out, unknown = snap.get("coverage") or {}, [], []
     lines = [ln.strip() for ln in (text or "").splitlines()]
     quiet: set[str] = set()                    # 섹션 통째로 말한 것 → 줄마다 되풀이하지 않음
     for s in TABLE.get(snap.get("kind"), []):
         got, have = marks.get(s.key) or {}, s.have(snap)
         if got.get("state") == FAILED:
             said = (snap["kind"], s.key) in SAID and SAID_LINE in (text or "")
-            (warns if said else fails).append(f"수집 실패로 빠진 내용: {s.label} ({got.get('why') or '이유 모름'})")
+            out.append(("coverage.said" if said else "coverage.collect", f"수집 실패로 빠진 내용: {s.label} ({got.get('why') or '이유 모름'})"))
             quiet.add(s.key)
         elif text is not None and have and not any(re.search(s.head, ln) for ln in lines[1:]):
-            fails.append(f"자료가 있는데 글에 없음: {s.label}")
+            out.append(("coverage.text", f"자료가 있는데 글에 없음: {s.label}"))
             quiet.add(s.key)
         elif not have and got.get("state") == OK:
-            fails.append(f"받은 자료가 없어짐: {s.label}")
+            out.append(("coverage.collect", f"받은 자료가 없어짐: {s.label}"))
             quiet.add(s.key)
         elif not have and got.get("state") == NONE:
             quiet.add(s.key)
         elif not have and not got:
             unknown.append(s.label)
-    fails += _row_problems(snap, text, quiet)
+    out += _row_problems(snap, text, quiet)
     if unknown:
-        warns.append(f"빠진 내용 확인 못 함 (수집 상태 기록 없음): {', '.join(unknown)}")
-    return fails, warns
+        out.append(("coverage.unknown", f"빠진 내용 확인 못 함 (수집 상태 기록 없음): {', '.join(unknown)}"))
+    return out

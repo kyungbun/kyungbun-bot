@@ -30,6 +30,11 @@ def fixed(text, found):
     return new
 
 
+def no_command(text, found):
+    """문장 검사는 답장 명령을 만들지 않음 (사용자 지시 2026-12-25)."""
+    return invariants.commands(text, found) == ""
+
+
 def us_row(price=7378.44, base=7349.16, name="S&P500", sym="^GSPC", **kw):
     ts = datetime(2026, 12, 23, 16, 0, tzinfo=basis.ET).timestamp()
     return {"name": name, "symbol": sym, "price": price, "prev_close": base, "change_pct": (price / base - 1) * 100,
@@ -56,7 +61,8 @@ def test_A_wrong_base_date_and_label():
     line = "• 원/달러 1,309.50원 🔽-0.21% (12/22(화) 서울 종가 대비)"
     text = f"☀️ 제목\n인사입니다.\n\n💱 환율\n{line}"
     got = run(text, "A", {"fx": [fx]})
-    assert len(got) == 1 and "기준 표기" in got[0].why and "(12/23(수) 서울 종가 대비)" in fixed(text, got)
+    assert len(got) == 1 and "기준 표기" in got[0].why and "12/23(수)" in got[0].why and got[0].level == "fail" and no_command(text, got)
+    assert not run(text.replace("12/22(화)", "12/23(수)"), "A", {"fx": [fx]})
 
 
 # ---------- B ----------
@@ -65,7 +71,7 @@ def test_B_morning_value_recomputed_everywhere(kind):
     # [실제: 12/24 10:00·12:30·마감이 아침의 EWY -0.05% 를 그대로 씀, 맞는 값 +2.19%]
     text = "🔔 제목\n인사입니다.\n\n🌅 아침 신호 대비\n• 아침 EWY 🔽-0.05% → 코스피는 상승"
     got = run(text, "B", {"kind": kind, "as_of": "2026-12-24 12:30 KST"}, closes=close)
-    assert len(got) == 1 and "EWY 🔺+2.19%" in fixed(text, got)
+    assert [f.level for f in got] == ["fail"] and "+2.19%" in got[0].why and no_command(text, got)      # 저장된 값이 틀린 경우의 명령은 test_data_checks
     assert not run(text.replace("🔽-0.05", "🔺+2.19"), "B", {"kind": kind, "as_of": "2026-12-24 12:30 KST"}, closes=close)
 
 
@@ -84,7 +90,7 @@ def test_C_streak_and_total_continue_from_yesterday():
     assert not run(_flow_text(good), "C", snap)
     for bad in ("(12일 연속 순매도 · 누적 -11조 5,799억)", "(11일 연속 순매도 · 누적 -11조 1,559억)"):     # 11일/12일 [실제: 12/22]
         got = run(_flow_text(bad), "C", snap)
-        assert got and got[0].level == "fail" and good in fixed(_flow_text(bad), got)
+        assert got and got[0].level == "fail" and no_command(_flow_text(bad), got)
     # 장중 글도 같은 규칙
     live = {"kind": "midday", "as_of": "2026-12-22 12:30 KST", "investor_flows_intraday": FLOWS, "flow_records_prev": PREV}
     assert run(_flow_text("(12일 연속 순매도 흐름)"), "C", live) and not run(_flow_text("(11일 연속 순매도 흐름)"), "C", live)
@@ -127,14 +133,20 @@ def test_E_past_event_in_any_upcoming_section(line, ok):
         got = [f for f in run(text, "E", snap) if "지난 일정" in f.why]
         assert (not got) == ok, (head, line)
         if got:
-            assert line not in fixed(text, got)
+            assert got[0].level == "fail" and no_command(text, got)
+        # 같은 항목이 저장된 일정에 있으면 데이터 검사가 막고, 그 줄을 지우는 명령을 냄 (일정이 섹션 날짜 없이 저장된 꼴)
+        data = [f for f in run(text, "E", {**snap, "today_events": [line[2:]]}) if f.id == "data.past_event"]
+        assert bool(data) == (not ok)
+        if data:
+            assert line not in fixed(text, data)
 
 
 def test_E_weekday_and_dday():
     snap = {"as_of": "2026-12-23 07:45 KST"}
     text = "☀️ 제목\n인사입니다.\n\n⏳ 다가오는 주요 일정\n• 12/25(목) 🇺🇸 뉴욕증시 휴장 (D-3)"                    # 12/25(금)·D-2 가 맞음 [실제: 달력]
     got = run(text, "E", snap)
-    assert len(got) == 2 and "12/25(금) 🇺🇸 뉴욕증시 휴장 (D-2)" in fixed(text, got)
+    assert len(got) == 2 and all(f.level == "fail" for f in got) and "12/25(금)" in got[0].why and "D-2" in got[1].why and no_command(text, got)
+    assert not run(text.replace("12/25(목)", "12/25(금)").replace("D-3", "D-2"), "E", snap)
 
 
 # ---------- F·G·H·I : 자세한 것은 test_stabilize_phrases.py ----------
@@ -146,8 +158,7 @@ def test_FGHI_reach_invariants():
     got = invariants.check(text, {"kind": "midday", "as_of": "2026-12-22 12:30 KST"}, ledger_before=before)
     assert {"F", "G", "H", "I"} <= {f.cls for f in got}
     assert any("두 문장" in f.why for f in got)
-    new = fixed(text, got)
-    assert "1,309.50원" in new and "+1조 2,983억" in new
+    assert {"phrase.fx_unit", "phrase.jo"} <= {f.id for f in got} and no_command(text, got)
 
 
 # ---------- J ----------
@@ -155,7 +166,7 @@ def test_J_valuation_expert_direction_and_weak_reason():
     snap = {"kind": "midday", "as_of": "2026-12-22 12:30 KST", "kr_indexes": [{"code": "KOSPI", "name": "코스피", "price": 5100.0, "change_pct": 1.2}]}  # [임의]
     got = run("🍱 제목\n인사입니다.\n\n📰 재료\n• 코스피 PER 3.5배로 저평가 (한국경제)\n\n🎙 전문가 시각\n• 키움증권 한지영: 지수 하락 압력이 큽니다 (이데일리)",   # PER 3.5배 [실제: 12/22]
               "J", snap)
-    assert [(f.level, "PER 3.5배" in f.why) for f in got] == [("fail", True), ("warn", False)]        # 지수 배수는 실패, 방향이 반대인 전문가 줄은 경고
+    assert [(f.level, "PER 3.5배" in f.why) for f in got] == [("warn", True), ("warn", False)]        # 문장 해석이라 둘 다 ⚠️ (12/24 배포본과 같음)
     assert not run("🍱 제목\n인사입니다.\n\n📰 재료\n• 코스피 PER 10.2배 (한국경제)", "J", snap)
     # 현대차 +0.48% 를 강세 종목으로 [실제: 12/22 12:30] → 자리표시자 작성기가 +3% 미만을 뺌
     from kyungbun import slots
@@ -170,9 +181,12 @@ def test_K_stale_quote_any_live_row():
     old = datetime(2026, 12, 24, 13, 55, tzinfo=basis.KST).timestamp()                          # [실제: 12/24 16:00 마감에 13:55 시세]
     for key, kind in (("us_futures", "closing"), ("fx", "closing"), ("kr_indexes", "midday"), ("us_futures", "us_pre")):
         snap = {"kind": kind, "as_of": "2026-12-24 16:00 KST", key: [{"name": "가", "symbol": "NQ=F", "price": 1.0, "market_time": old}]}
-        assert run("🔔 제목\n인사", "K", snap), key
+        text = f"🔔 제목\n인사\n\n🌙 시세\n• 가 {writer._fmt_row(snap[key][0])}"
+        assert [f.id for f in run(text, "K", snap)] == ["data.stale"], key
+        assert not run("🔔 제목\n인사", "K", snap)                                                # 글에 없는 값은 발송을 막지 않고 audit 의 '저장된 값'에만
+        assert any(f.id == "data.stale" for f in invariants.snapshot_findings(snap))
         snap[key][0]["market_time"] = old + 110 * 60
-        assert not run("🔔 제목\n인사", "K", snap), key
+        assert not run(text, "K", snap), key
 
 
 def test_K_no_auto_cancel_anywhere():
@@ -195,8 +209,12 @@ def test_preview_message_shows_failures_first_and_commands():
     d = Draft(id="x", kind="morning", text=text, mood="flat", created_at="", deadline="")
     d.checks, d.warnings = ["원/달러 단위"], ["오래된 시세"]
     info, fixes = BriefingBot._fix_lines(d, {"kind": "morning", "as_of": "2026-12-24 07:45 KST"})
-    assert "❌ 원/달러 단위" in info[1] and "복사" in info[-1]
-    assert quickedit.is_command(fixes) and "1,309.50원" in quickedit.apply(text, fixes)[0]
+    assert "❌ 원/달러 단위" in info[1] and fixes == "" and "복사" not in "".join(info)                  # 문장 검사: 명령 없음
+    # 저장된 값이 틀린 줄(데이터 검사)만 명령: 이틀 전 종가 대비 등락률이 남은 S&P500 [실제: 12/24 아침]
+    d.text = "☀️ 제목\n인사입니다.\n\n🇺🇸 미국 증시\n• S&P500 7,378.44 🔺+0.40%"
+    row = us_row(base=7318.07, change_pct=0.40, base_date="2026-12-22")
+    info, fixes = BriefingBot._fix_lines(d, {"kind": "morning", "as_of": "2026-12-24 07:45 KST", "global_markets": [row]})
+    assert "복사" in info[-1] and quickedit.is_command(fixes) and "7,378.44 🔺+0.82%" in quickedit.apply(d.text, fixes)[0]
 
 
 def test_validate_uses_invariants_for_every_kind():
@@ -244,17 +262,99 @@ def test_audit_first_line_counts_blocked_published(tmp_path):
         f.write_text(f.read_text(encoding="utf-8").replace(json.dumps("🇺🇸 미국 증시")[1:-1], json.dumps("🇺🇸 간밤 미국장")[1:-1]), encoding="utf-8")
         return data
     wrong = first(server("a", "+0.40"))                                                             # +0.40% (맞는 값 +0.82%)
-    assert wrong[0].startswith("[발송본 오탐] 발송본 1개 중 ❌ 뜬 글 1개, 오탐 의심 0건") and wrong[1].startswith("[audit]")
+    assert wrong[0].startswith("[발송본 오탐] 발송본 1개 중 ❌ 뜬 글 1개, 오탐 의심 0건") and any(x.startswith("[audit]") for x in wrong[1:6])
+    assert wrong[1].startswith("[문장 검사]")                                                     # 바로 아래에 ⚠️ 문장 검사 요약
     data = server("b", "+0.82")
     assert first(data)[0].startswith("[발송본 오탐] 발송본 1개 중 ❌ 뜬 글 0개, 오탐 의심 0건")
     d = json.loads((data / "drafts.json").read_text(encoding="utf-8"))
-    d["a"]["text"] += "\n• 남은 거래일은 이틀입니다"                                                      # 다시 계산으로 확인되지 않는 ❌ [임의]
+    d["a"]["text"] += "\n• 수급을 살펴볼 필요가 있습니다"                                                 # 다시 계산으로 확인되지 않는 ❌ [임의]
     (data / "drafts.json").write_text(json.dumps(d), encoding="utf-8")
     got = first(data)
-    assert "❌ 뜬 글 1개, 오탐 의심 1건" in got[0] and "남은 거래일은 이틀" in got[1] and "2026-12-24 morning" in got[1]
+    assert "❌ 뜬 글 1개, 오탐 의심 1건" in got[0] and "살펴볼 필요가" in got[1] and "2026-12-24 morning" in got[1]
     d["a"]["status"] = "pending"
     (data / "drafts.json").write_text(json.dumps(d), encoding="utf-8")
     assert first(data)[0] == "[발송본 오탐] 발송본 0개 → 확인 못 함"
+
+
+# ---------- ⚠️ → ❌ 승격 집계 (발송본·건수 모두 [임의]) ----------
+WARN_LINE = "• 남은 거래일은 이틀입니다"                   # text.day_scope ⚠️
+DAYS7 = ("2026-12-28", "2026-12-29", "2026-12-30", "2027-01-04", "2027-01-05", "2027-01-06", "2027-01-07")      # 12/28 부터 7거래일 (12/31·1/1 휴장, 주말) [실제: 달력]
+
+
+def _published(tmp_path, *sent):
+    """sent = (날짜, 종류, 나간 글에 더할 줄, 초안에만 있던 줄). 스냅샷 없이 글만 있는 발송본."""
+    from kyungbun.config import load_settings
+    tmp_path.mkdir(exist_ok=True)
+    (tmp_path / "snapshots").mkdir(exist_ok=True)
+    out = {}
+    for n, (day, kind, line, draft) in enumerate(sent):
+        text = "🔔 제목\n인사입니다.\n\n📰 재료\n• 반도체 강세" + (f"\n{line}" if line else "")
+        out[str(n)] = {"id": str(n), "kind": kind, "status": "published", "created_at": f"{day}T10:00:00+09:00", "checks": [], "text": text,
+                       "original": text + (f"\n{draft}" if draft else ""), "snapshot_path": ""}
+    (tmp_path / "drafts.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    return audit.run(load_settings(), data_dir=tmp_path)
+
+
+def _scope(res):
+    return audit.watch_counts(res)["text.day_scope"]
+
+
+def test_watch_seven_day_boundary(tmp_path):
+    """거래일 수는 발송본이 있는 국내 거래일만: 6일이면 관찰 중, 7일이면 판단. 걸렸고 의심 0건이어야 '올려도 됨'."""
+    fixed_once = [(d, "early", "", WARN_LINE if d == DAYS7[0] else "") for d in DAYS7]                # 첫날 초안에서 걸리고 사람이 고침
+    six = audit.report(_published(tmp_path / "a", *fixed_once[:6]))
+    assert "(거래일 6/7)" in six and "❌로 올려도 됨" not in six and "관찰 중 (7거래일 전)" in six
+    res = _published(tmp_path / "b", *fixed_once)
+    assert _scope(res) == {"warn": 1, "suspect": 0, "days": 7}
+    lines = audit.report(res).splitlines()
+    assert lines[0].startswith("[발송본 오탐]") and lines[1].startswith("[문장 검사]")
+    ready = next(x for x in lines if x.startswith("❌로 올려도 됨"))
+    assert "text.day_scope" in ready and "승격은 관리자 승인 때만" in "".join(lines)
+    quiet = next(x for x in lines if "한 번도 안 걸림 → 판단 못 함" in x)
+    assert "text.valuation" in quiet and "text.valuation" not in ready                                   # 안 걸린 검사는 승격 목록이 아님
+
+
+def test_watch_suspect_is_not_ready(tmp_path):
+    """나간 글에 그대로 남은 경고는 의심 → 승격 목록에 없음. 초안과 나간 글의 같은 문장은 한 번만 셈."""
+    res = _published(tmp_path, *[(d, "early", WARN_LINE if d == DAYS7[2] else "", "") for d in DAYS7])
+    assert _scope(res) == {"warn": 1, "suspect": 1, "days": 7} and "❌로 올려도 됨" not in audit.report(res)
+
+
+def test_watch_calendar(tmp_path):
+    """발송본 없는 날은 건너뛰고(다음 날로), 휴장일·주말 발송본은 날짜로 세지 않되 경고는 셈, 관찰 시작 전 발송본은 아예 안 셈."""
+    from kyungbun.checks import SINCE
+    before = [("2026-12-24", "early", WARN_LINE, ""), ("2026-12-25", "us_close", WARN_LINE, ""), ("2026-12-27", "weekly", WARN_LINE, "")]
+    assert SINCE == "2026-12-28" and _scope(_published(tmp_path / "a", *before)) == {"warn": 0, "suspect": 0, "days": 0}
+    some = [("2026-12-28", "early", "", ""), ("2026-12-30", "early", "", ""), ("2026-12-31", "us_close", "", WARN_LINE), ("2027-01-02", "us_weekly", WARN_LINE, "")]
+    assert _scope(_published(tmp_path / "b", *before, *some)) == {"warn": 2, "suspect": 1, "days": 2}
+    # 적용되지 않는 종류의 발송본만 있던 날은 그 검사의 날짜가 아님 (전문가 방향은 10:00·12:30 만)
+    got = audit.watch_counts(_published(tmp_path / "c", ("2026-12-28", "morning", "", ""), ("2026-12-29", "early", "", "")))
+    assert got["text.expert_direction"]["days"] == 1 and got["text.day_scope"]["days"] == 2
+
+
+def test_watch_holiday_christmas_is_not_a_trading_day(tmp_path, monkeypatch):
+    """관찰 시작일이 더 일렀다면: 12/25(금) 성탄절 휴장 [실제: 달력] 발송본은 거래일로 세지 않음."""
+    from dataclasses import replace
+    from kyungbun import checks
+    monkeypatch.setitem(checks.CHECKS, "text.day_scope", replace(checks.CHECKS["text.day_scope"], since="2026-12-23"))
+    res = _published(tmp_path, ("2026-12-23", "early", "", ""), ("2026-12-24", "early", "", ""), ("2026-12-25", "us_close", "", WARN_LINE))
+    assert _scope(res) == {"warn": 1, "suspect": 0, "days": 2}
+
+
+def test_watch_keeps_last_seven_days(tmp_path):
+    """8번째 날이 오면 첫날의 의심은 창에서 빠짐."""
+    eight = [*DAYS7, "2027-01-08"]
+    res = _published(tmp_path, *[(d, "early", WARN_LINE if d == eight[0] else "", WARN_LINE if d == eight[3] else "") for d in eight])
+    assert _scope(res) == {"warn": 1, "suspect": 0, "days": 7}
+
+
+def test_watch_never_changes_levels(tmp_path):
+    from kyungbun import checks
+    before = dict(checks.CHECKS)
+    res = _published(tmp_path, *[(d, "early", "", WARN_LINE) for d in DAYS7])
+    assert "❌로 올려도 됨" in audit.report(res)
+    assert checks.CHECKS == before and checks.CHECKS["text.day_scope"].level == "warn"
+    assert "[문장 검사] 발송본 0개 → 확인 못 함" in audit.report(_published(tmp_path / "none"))
 
 
 def test_audit_budget_reports_what_was_not_checked(tmp_path):
@@ -270,6 +370,62 @@ def test_audit_worse_only_same_items():
            "cases": {"E": ["2026-12-23 morning: ❌ 지난 일정"]}}
     assert len(audit.worse(old, new)) == 1 and "E 일정" in audit.worse(old, new)[0]
     assert audit.worse(None, new) == [] and audit.worse(new, old) == []
+
+
+def _rec(by, ids=None, errors=0, items=None):
+    ids = ids or ["data.pct", "phrase.jo", "text.day_scope"]
+    return {"items": items if items is not None else {k: {} for k in by}, "by_check": by, "ids": ids, "errors": errors, "cases": {}}
+
+
+def test_audit_worse_compares_same_check_only():
+    """건수 [임의]. 같은 검사의 증가·검사 오류 증가는 멈춤 / 새 검사·없어진 검사는 멈추지 않고 알림."""
+    item = "2026-12-24 morning"
+    old = _rec({item: {"phrase.jo": 1}})
+    assert "phrase.jo" in audit.worse(old, _rec({item: {"phrase.jo": 2}}))[0]
+    assert audit.worse(old, _rec({item: {"phrase.jo": 1}}, errors=1)) == ["검사 자체 오류: 0건 → 1건"]
+    new = _rec({item: {"phrase.jo": 1, "text.day_scope.wide": 4}}, ids=["phrase.jo", "data.pct", "text.day_scope.wide"])
+    assert audit.worse(old, new) == []
+    assert audit.changed(old, new) == ["새 검사 4건(비교 안 함): text.day_scope.wide 4", "없어진 검사: text.day_scope"]
+    assert audit.worse(old, _rec({"2026-12-25 us_close": {"phrase.jo": 9}})) == []                        # 앞 기록에 없는 항목
+
+
+def test_audit_worse_with_old_format_record():
+    """12/24 배포본이 남긴 기록(종류별 합)과: 그때 있던 검사만 담은 items 로 비교."""
+    item = "2026-12-24 morning"
+    old = {"items": {item: {"A": 1}}, "errors": 0}
+    assert audit.worse(old, _rec({item: {"data.pct": 1, "data.undated": 3}}, items={item: {"A": 1}})) == []
+    assert audit.worse(old, _rec({item: {"data.pct": 2}}, items={item: {"A": 2}}))
+    assert "data.undated 3" in audit.changed(old, _rec({item: {"data.undated": 3}}, items={item: {}}))[0]
+
+
+def test_audit_level_change_alone_is_not_worse(tmp_path, monkeypatch):
+    """❌→⚠️ 로 등급만 바꾸면 건수가 같아 배포가 멈추지 않음."""
+    from dataclasses import replace
+    from kyungbun import checks
+    from kyungbun.config import load_settings
+    data = _server(tmp_path)
+    a = audit.compact(audit.run(load_settings(), data_dir=data))
+    for i in ("data.pct", "data.base_date", "text.base"):
+        monkeypatch.setitem(checks.CHECKS, i, replace(checks.CHECKS[i], level="warn"))
+    b = audit.compact(audit.run(load_settings(), data_dir=data))
+    assert audit.worse(a, b) == [] and a["by_check"] == b["by_check"] and set(a["items"]) == {"2026-12-23 morning", "2026-12-24 morning"}
+
+
+def test_audit_items_hold_only_checks_of_deployed_code(tmp_path, monkeypatch):
+    """items(옛 게이트가 봄)에는 12/24 배포본에 있던 검사만: 새 검사는 by_check 와 요약 '새 검사 n건'에만."""
+    from kyungbun.checks import CHECKS
+    from kyungbun.config import load_settings
+    data = _server(tmp_path)
+    for p in (data / "snapshots").glob("*.json"):                       # 기준 날짜 없는 미국 줄 → 새 검사 data.undated
+        s = json.loads(p.read_text(encoding="utf-8"))
+        s["global_markets"].append({"symbol": "NVDA", "name": "엔비디아", "price": 180.0, "change_pct": 1.0, "basis": "미국 종가"})        # [임의]
+        p.write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
+    res = audit.run(load_settings(), data_dir=data)
+    got = audit.compact(res)
+    new = {i for b in got["by_check"].values() for i in b if CHECKS[i].origin != "main"}
+    assert any(i.startswith("data.undated") for i in new) and "새 검사 " in audit.report(res)
+    for item, box in got["items"].items():
+        assert sum(box.values()) <= sum(got["by_check"][item].values()) - sum(n for i, n in got["by_check"][item].items() if i.startswith("data.undated"))
 
 
 def test_audit_whitelisted_and_planned():

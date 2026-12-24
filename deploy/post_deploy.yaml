@@ -4,6 +4,9 @@
 #   채널 발송·regen·셸 명령은 거부. 항목당 3분 제한. 상태·초안 파일은 쓰지 않음(KYUNGBUN_READONLY).
 # - why: DM 에 같이 보일 설명 (어떤 작업의 확인인지)
 items:
+  - id: 2026-12-25-split-preview-weekly
+    cmd: preview weekly --no-ai
+    why: "12/27(일) 21:00 주간 브리핑 전 점검: 데이터 검사 ❌ / 문장 검사 ⚠️ 로 나눈 뒤 지금 데이터로 만든 주간 초안에 ❌ 가 없는지 (AI 없이, 발송 안 함)"
   - id: 2026-12-13-remarks
     cmd: remarks 2026-12-07 2026-12-13
     why: "[5] 한마디 톤 분석: 12/7~12/13 채널 발송본 한마디"
@@ -203,7 +206,7 @@ items:
   - id: every-audit
     every_deploy: true
     cmd: audit --since 2026-12-07
-    why: "안정화 4단계, 배포마다: 12/07 이후 저장된 스냅샷·초안·발송본 전체 검사 → 오류 종류(A~L)별 건수 '저장된 값 / 그때 글(수정 전) → 새 코드(수정 후)'와 사례. 첫 줄은 정상 발송본이 막히는지(발송본 수·❌ 뜬 글·오탐 의심). 앞 배포보다 나빠지면 배포 전에 멈춤 (AI·외부 요청 없음)"
+    why: "안정화 4단계, 배포마다: 12/07 이후 저장된 스냅샷·초안·발송본 전체 검사 → 오류 종류(A~L)별 건수 '저장된 값 / 그때 글(수정 전) → 새 코드(수정 후)'와 사례. 첫 줄은 정상 발송본이 막히는지(발송본 수·❌ 뜬 글·오탐 의심). 그 아래 ⚠️ 문장 검사별 [경고, 의심]과 '❌로 올려도 됨' 목록(7거래일, 승격은 관리자 승인 때만). 앞 배포보다 나빠지면 배포 전에 멈춤 (AI·외부 요청 없음)"
   - id: 2026-12-24-stabilize-preview-morning
     cmd: preview morning --no-ai
     why: "안정화 2단계: 지금 데이터로 아침 초안 - 숫자 줄이 새 구조(기준 날짜 붙은 값)로 나오고 불변 조건 검사가 오탐 없이 통과하는지 (AI 없이, 발송 안 함)"
@@ -234,3 +237,15 @@ items:
   - id: 2026-12-24-cases-preview-us-pre
     cmd: preview us_pre --no-ai
     why: "사례 15: 다섯 섹션이 있거나 빠진 이유가 ❌로 표시되는지, 금리·달러인덱스 두 줄이 다 있거나 빠진 줄 이름이 ❌로 표시되는지 (AI 없이, 발송 안 함)"
+  - id: 2026-12-25-split-replay-morning-1224
+    cmd: replaycheck 2026-12-24 --kind morning
+    why: "사례 1·2: 서버 스냅샷으로 S&P500 +0.82%·필라델피아 반도체 +1.75%·EWY +2.19%·VIX -9.63% 근처인지, 실업수당 1671K·근원 PCE 누락이 데이터 검사(data.release_size·release_missing)로 ❌ 인지 (AI 없음)"
+  - id: 2026-12-25-split-replay-midday-1224
+    cmd: replaycheck 2026-12-24 --kind midday
+    why: "사례 3: 옮겨 온 아침 EWY -0.05% 가 +2.19% 근처로 고쳐지거나 data.morning ❌ 인지 (AI 없음)"
+  - id: 2026-12-25-split-replay-midday-1222
+    cmd: replaycheck 2026-12-22 --kind midday
+    why: "사례 4: 코스피 외국인·기타법인(추정) 12일 연속인지, 중간 마감 기록이 없으면 일수가 빠지고 검수 메모에 날짜가 있는지 (AI 없음)"
+  - id: 2026-12-25-split-replay-morning-1221
+    cmd: replaycheck 2026-12-21 --kind morning
+    why: "사례 12: 국장 출발 신호 제목의 선물 시각이 12/19(토) 06:59 인지, 시세 시각이 없는 옛 스냅샷이면 '시세 시각 모름' ⚠️ 인지 (AI 없음)"

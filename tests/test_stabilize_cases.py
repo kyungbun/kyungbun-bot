@@ -64,6 +64,21 @@ def cls_fails(text: str, snap: dict, cls: str) -> list[str]:
     return [f for f in validate.check(text, snap) if f.startswith(f"[{cls}]")]
 
 
+def cls_hits(text: str, snap: dict, cls: str) -> list[str]:
+    """❌ 또는 ⚠️ 가운데 그 종류 (문장 검사: 새로 넣거나 넓힌 것은 ⚠️, 사용자 지시 2026-12-25)."""
+    return cls_fails(text, snap, cls) + [w for w in validate.warnings(text, snap) if w.startswith(f"[{cls}]")]
+
+
+def shown(text: str, snap: dict) -> list[str]:
+    """검수 요청에 뜨는 ❌ 와 ⚠️ 전부."""
+    return validate.check(text, snap) + validate.warnings(text, snap)
+
+
+def no_command(text: str, snap: dict) -> bool:
+    """문장 검사는 답장 명령을 만들지 않음."""
+    return invariants.commands(text, validate.find(text, snap)) == ""
+
+
 def fix(text: str, snap: dict) -> str:
     """검수 요청에 붙는 명령을 그대로 적용한 글."""
     cmds = invariants.commands(text, validate.find(text, snap))
@@ -131,8 +146,9 @@ def test_case13_fx_unit(kind):
     why = phrases.rules()["fx_unit"].why
     text = "🍱 제목\n인사입니다.\n\n💱 환율\n• 원/달러 1,336.45 🔽"                 # [실제: 텔레그램 초안, 12/21 12:30]
     assert any(why in f for f in validate.check(text, bare(kind)))
-    new = fix(text, bare(kind))
-    assert "1,336.45원" in new and not any(why in f for f in validate.check(new, bare(kind)))
+    assert no_command(text, bare(kind))
+    new = text.replace("1,336.45", "1,336.45원")
+    assert not any(why in f for f in validate.check(new, bare(kind)))
 
 
 @pytest.mark.parametrize("kind", KR_DAY)
@@ -228,7 +244,8 @@ def test_rate_unit_without_bp(kind, sym, name):
     assert f"• {name} 4.21%\n" in text and "bp" not in text
     assert validate.check(text, snap) == []
     assert any("숫자 불일치" in f for f in validate.check(text.replace("4.21%", "4.12%"), snap))
-    assert any(phrases.rules()["rate_unit"].why in f for f in validate.check(text.replace("4.21%", "4.21"), snap))
+    assert any(phrases.rules()["rate_unit"].why in f for f in shown(text.replace("4.21%", "4.21"), snap))
+    assert not any(phrases.rules()["rate_unit"].why in f for f in shown(text, snap))
 
 
 @pytest.mark.parametrize("line,bad", [("미국 10년물 금리 4.21로 마감", True), ("미국 10년물 금리 4 🔺", True), ("미국 10년물 금리 4.21% (🔺+3.0bp)", False),
@@ -383,7 +400,8 @@ def test_case03_any_sentence_shape(line, bad, server):
     morning24(server)
     morning23(server)
     for kind in ("early", "midday", "closing"):
-        assert bool(cls_fails(f"🔔 제목\n인사입니다.\n\n📰 재료\n{line}", bare(kind), "B")) == bad
+        text = f"🔔 제목\n인사입니다.\n\n📰 재료\n{line}"
+        assert bool(cls_hits(text, bare(kind), "B")) == bad and no_command(text, bare(kind))
 
 
 SOX, EWYP = "필라델피아 반도체 9,831.26 🔽-2.91%", "127.34달러"       # 9,831.26·-2.91·127.34·-0.05 [실제: 텔레그램 초안, 12/24]
@@ -394,13 +412,13 @@ SOX, EWYP = "필라델피아 반도체 9,831.26 🔽-2.91%", "127.34달러"     
                                   "필라델피아 반도체지수는 9,831.26포인트로 🔽-2.91%", f"EWY({EWYP}, 12/22 종가 대비 🔽-0.05%)", f"EWY {EWYP} · 🔽-0.05%",
                                   "필라델피아 반도체 9,831.26(-294.60, -2.91%)", "EWY, 🔽-0.05%"])                                     # 문장 틀·-294.60 [임의]
 def test_case03_price_between_name_and_percent(kind, line, server):
-    """이름과 등락률 사이의 가격(쉼표 포함)·괄호·단위·기준 문구를 건너뜀. 고친 값(+1.75%·+2.19%)은 통과하고 명령도 그대로 적용됨."""
+    """이름과 등락률 사이의 가격(쉼표 포함)·괄호·단위·기준 문구를 건너뜀. 고친 값(+1.75%·+2.19%)은 통과. 명령은 없음."""
     morning24(server)
     morning23(server)
     text = f"🔔 제목\n인사입니다.\n\n📰 재료\n• {line}"
-    assert cls_fails(text, bare(kind), "B")
-    new = fix(text, bare(kind))
-    assert ("+1.75%" in new or "+2.19%" in new) and not cls_fails(new, bare(kind), "B")
+    assert cls_hits(text, bare(kind), "B") and no_command(text, bare(kind))
+    new = text.replace("🔽-2.91%", "🔺+1.75%").replace("-2.91%", "+1.75%").replace("🔽-0.05%", "🔺+2.19%")
+    assert new != text and not cls_hits(new, bare(kind), "B")
 
 
 @pytest.mark.parametrize("line", ["EWY보다 삼성전자 🔽-1.50%", "EWY 127.34달러, 삼성전자 🔽-1.50%", "필라델피아 반도체 9,831.26, 마이크론 🔺+3.10%",       # -1.50·+3.10·+4.10 [임의]
@@ -481,9 +499,9 @@ def _rel_text(kind, *lines):
 @pytest.mark.parametrize("kind", ["morning", "us_close", "us_pre"])
 @pytest.mark.parametrize("line", CLAIMS_BAD)
 def test_case02_claims_swapped_text(kind, line):
-    assert any("3배" in f for f in cls_fails(_rel_text(kind, line), bare(kind), "D"))
+    assert any("3배" in f for f in cls_hits(_rel_text(kind, line), bare(kind), "D"))
     good = line.replace("1671K", "185K")                                                            # 185K [임의]
-    assert not cls_fails(_rel_text(kind, good), bare(kind), "D")
+    assert not cls_hits(_rel_text(kind, good), bare(kind), "D")
 
 
 @pytest.mark.parametrize("line", ["• 미국 11월 비농업 고용 50K · 예상 60K · 이전 200K", "• 미국 11월 CPI: 전월비 0.1%(예상 0.4%)",       # [임의]
@@ -666,7 +684,9 @@ def test_case11_stale_quote(kind, key, extra):
     for mins, bad in ((125, True), (10, False)):
         row = _fut(now - timedelta(minutes=mins), basis="실시간")
         snap = bare(kind, day, **{key: [row]}, **extra)
-        assert any("오래된 시세" in f for f in cls_fails("🔔 제목\n인사입니다.", snap, "K")) == bad, (kind, mins)
+        text = f"🔔 제목\n인사입니다.\n\n🌙 시세\n• 나스닥100 선물 {writer._fmt_row(row)}"                 # 글에 실린 값만 막음 (코드가 쓰는 줄)
+        assert any("오래된 시세" in f for f in cls_fails(text, snap, "K")) == bad, (kind, mins)
+        assert not cls_hits("🔔 제목\n인사입니다.", snap, "K")
 
 
 @pytest.mark.parametrize("bar_hm,quote_hm,bad", [("13:55", "13:55", True), ("13:55", "15:50", False), ("15:50", "13:55", False)])     # 13:55 [실제: 텔레그램 초안, 12/24], 15:50 [임의]
@@ -691,17 +711,18 @@ def test_case11_closing_futures_built_from_sources(bar_hm, quote_hm, bad, monkey
 def test_case11_market_breaks_pass(kind, now, ts, ok):
     row = {"symbol": "CL=F", "name": "WTI 유가", "price": 80.0, "basis": "실시간", "market_time": at(*ts.split()).timestamp()}     # [임의]
     snap = {"kind": kind, "as_of": now + " KST", "us_macro" if kind.startswith("us") else "global_markets": [row]}
-    assert (not [f for f in invariants.stale_findings(snap) if f.level == "fail"]) == ok
+    assert (not invariants.stale_wrongs(snap, basis.as_of_dt(snap))) == ok
 
 
 def test_case11_break_does_not_excuse_korean_index_and_unknown_time_warns():
     """뉴욕 휴장일이어도 국내 지수 시세는 오래되면 실패. 시세 시각이 없으면 경고."""
     r = {"code": "KOSPI", "name": "코스피", "price": 5200.0, "traded_at": "2027-01-19T10:00:00+09:00"}                           # [임의]
     snap = {"kind": "midday", "as_of": "2027-01-19 12:30 KST", "kr_indexes": [r]}      # 뉴욕 1/18(월) 마틴 루서 킹 데이 [실제: 달력]
-    assert [f.level for f in invariants.stale_findings(snap)] == ["fail"]
+    levels = lambda x: [f.level for f in invariants.snapshot_findings(x) if f.cls == "K"]                                       # noqa: E731
+    assert levels(snap) == ["fail"]
     r["traded_at"] = "2027-01-19"
-    assert [f.level for f in invariants.stale_findings(snap)] == ["warn"]
-    assert invariants.stale_findings(bare("weekly", "2026-12-20", us_futures=[_fut(at("2026-12-19", "06:59"))])) == []
+    assert levels(snap) == ["warn"]
+    assert levels(bare("weekly", "2026-12-20", us_futures=[_fut(at("2026-12-19", "06:59"))])) == []
 
 
 # ---------- 사례 12: 월요일 선물·원자재 시각 ----------
@@ -732,7 +753,7 @@ def test_case12_monday_futures_time(monkeypatch):
     text = TemplateWriter().write(snap, "flat")
     title = next(ln for ln in text.splitlines() if "국장 출발 신호" in ln)
     assert "휴장 전 마지막 시세 12/19(토) 06:59" in title and "12/21 07:45" not in title
-    fut = lambda t: [f for f in validate.check(t, snap) if "선물 시각" in f]                   # noqa: E731
+    fut = lambda t: [f for f in shown(t, snap) if "선물 시각" in f]                            # noqa: E731
     assert not fut(text)
     bad = text.replace("선물 휴장 전 마지막 시세 12/19(토) 06:59", "선물 12/21 07:45")          # [실제: 텔레그램 초안, 12/21]
     assert bad != text and any("12/21 07:45" in f and "12/19 06:59" in f for f in fut(bad))
@@ -755,7 +776,7 @@ def test_case12_monday_commodities_marked(monkeypatch):
 def test_case12_text_time_must_be_quote_time(kind):
     snap = bare(kind, "2026-12-23", **{"global_markets" if kind == "morning" else "us_futures": [_fut(at("2026-12-23", "15:50"))]})      # [임의]
     line = "🔔 제목\n인사입니다.\n\n🌙 미리보기\n• 나스닥100 선물 26,500.00 🔺+0.38% ({} 시세)"
-    fut = lambda t: [f for f in validate.check(t, snap) if "선물 시각" in f]                   # noqa: E731
+    fut = lambda t: [f for f in shown(t, snap) if "선물 시각" in f]                            # noqa: E731
     assert not fut(line.format("15:50")) and fut(line.format("16:00"))
 
 
@@ -801,8 +822,8 @@ def test_case04_run_days(actor, kind, flip_before):
     line = next(ln for ln in text.splitlines() if ln.startswith(f"• {actor}"))
     assert "(12일 연속" in line and not cls_fails(text, snap, "C")
     bad = text.replace(line, line.replace("12일 연속", "11일 연속"))
-    assert any("11일 → 12일" in f for f in cls_fails(bad, snap, "C"))
-    assert line in fix(bad, snap)
+    assert any("11일 → 12일" in f for f in (cls_fails if flip_before else cls_hits)(bad, snap, "C"))
+    assert validate.check(bad, snap) and no_command(bad, snap)                        # 사람이 바꿔 쓴 글: 명령 없음 (저장된 일수가 틀린 경우는 test_data_checks)
 
 
 @pytest.mark.parametrize("kind", ["early", "midday", "closing"])
@@ -813,7 +834,7 @@ def test_case04_missing_day_hides_count(kind):
     assert "일 연속" not in text and any("12/15 마감 수급 기록 없음" in n and "외국인" in n for n in notes)
     line = next(ln for ln in text.splitlines() if ln.startswith("• 외국인"))
     bad = text.replace(line, line + " (5일 연속 순매도 흐름)")
-    assert any("연속 일수 확인 못 함" in f for f in cls_fails(bad, snap, "C")) and not cls_fails(text, snap, "C")
+    assert any("연속 일수 확인 못 함" in f for f in cls_hits(bad, snap, "C")) and not cls_hits(text, snap, "C")
 
 
 def _no_days(kind, load, gap):
@@ -834,7 +855,7 @@ def test_case04_lost_first_day_is_not_a_start(actor, kind):
     line = next(ln for ln in text.splitlines() if ln.startswith(f"• {actor}"))
     side = "순매도" if actor == "외국인" else "순매수"
     bad = text.replace(line, f"{line} (11일 연속 {side} 흐름)")
-    assert any("연속 일수 확인 못 함" in f and "12/07" in f for f in cls_fails(bad, snap, "C"))
+    assert any("연속 일수 확인 못 함" in f and "12/07" in f for f in cls_hits(bad, snap, "C"))
 
 
 @pytest.mark.parametrize("kind", ["early", "midday", "closing"])
@@ -893,7 +914,7 @@ SCOPE_BAD = "두 지표 결과가 국내 장에 반영될 수 있는 거래일�
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_case14_trading_day_scope(kind):
-    hit = lambda s: any("거래일 수에 기간이 없음" in f for f in validate.check(f"🔔 제목\n인사입니다.\n\n🐱 경분이 한마디: {s}", bare(kind, "2026-12-21")))    # noqa: E731
+    hit = lambda s: any("거래일 수에 기간이 없음" in f for f in shown(f"🔔 제목\n인사입니다.\n\n🐱 경분이 한마디: {s}", bare(kind, "2026-12-21")))    # noqa: E731
     assert hit(SCOPE_BAD) and hit("성탄절 전까지 하루뿐인 거래일입니다.") and hit("남은 거래일이 이틀입니다.")                # 뒤 둘 [임의]
     for ok in ("이번 주 남은 거래일은 24일 하루입니다.", "외국인이 12거래일 만에 순매수로 돌아섰습니다.", "기관이 5거래일 연속 순매도입니다.",      # [임의]
                "다음 거래일은 12/28(월)입니다.", "12/21~12/24 거래일은 4일입니다.", "직전 거래일 24일 종가와 비교한 값입니다.", "휴장 뒤 첫 거래일은 28일입니다."):
@@ -903,7 +924,7 @@ def test_case14_trading_day_scope(kind):
 @pytest.mark.parametrize("kind", KINDS)
 def test_case14_day_scope_false_positives(kind):
     """'거래일 기준 N일 만에·연속·째'(지난 기간)와 '거래일이라 29일에'(날짜)는 남은 거래일 수가 아님 (문장 [임의])."""
-    hit = lambda s: any("거래일 수에 기간이 없음" in f for f in validate.check(f"🔔 제목\n인사입니다.\n\n🐱 경분이 한마디: {s}", bare(kind, "2026-12-21")))    # noqa: E731
+    hit = lambda s: any("거래일 수에 기간이 없음" in f for f in shown(f"🔔 제목\n인사입니다.\n\n🐱 경분이 한마디: {s}", bare(kind, "2026-12-21")))    # noqa: E731
     for ok in ("거래일 기준 3일 만에 반등했습니다.", "거래일 기준 사흘 만에 반등했습니다.", "거래일 기준으로 5일 연속 올랐습니다.", "거래일 기준 닷새째 상승입니다.",
                "거래일로 따지면 사흘 만의 반등입니다.", "배당기준일을 앞둔 거래일이라 29일에 수급이 몰릴 수 있습니다.", "거래일인데 29일에 만기가 있습니다."):
         assert not hit(ok), ok
@@ -983,10 +1004,15 @@ def test_case06_trading_days_once(kind, said, tmp_path):
     (tmp_path / "drafts.json").write_text(json.dumps(sent), encoding="utf-8")
     snap = bare(kind, "2026-12-22", sent_today_points=repeat.sent_today_points(kind, at("2026-12-22", HM[kind]), tmp_path / "drafts.json"))
     text = f"🔔 제목\n코스피는 올랐습니다.\n\n👀 체크포인트\n• {said}\n• 환율 흐름\n\n🐱 경분이 한마디: 수급이 갈렸습니다. {said}"
-    assert any("거래일 수를 또 씀" in f for f in validate.check(text, snap))
     new, dropped = repeat.drop_sent_today_repeats(text, snap)
-    assert said not in new and dropped == [said, said] and "환율 흐름" in new
-    assert not any("거래일 수를 또 씀" in f for f in validate.check(new, snap))
+    if repeat.TRADING_DAYS.search(said):
+        assert any("거래일 수를 또 씀" in f for f in validate.check(text, snap))
+        assert said not in new and dropped == [said, said] and "환율 흐름" in new
+    else:                                                                    # 넓힌 말(WEEK_END): ⚠️ 만, 문장을 지우지 않음
+        assert any("거래일 이야기를 또 씀" in w for w in validate.warnings(text, snap))
+        assert new == text and dropped == []
+        new = text.replace(said, "")
+    assert not any("거래일 수를 또 씀" in f or "거래일 이야기를 또 씀" in f for f in shown(new, snap))
 
 
 def test_case06_every_generated_sentence_is_recognized():
@@ -1001,18 +1027,18 @@ def test_case06_every_generated_sentence_is_recognized():
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("said,right", [("WTI 유가 84.52", "WTI 유가 84.52달러"), ("금 3,615.80", "금 3,615.80달러")])        # [실제: 텔레그램 초안, 12/23 아침]
 def test_case05_dollar_unit(kind, said, right):
-    why = phrases.rules()["usd_unit"].why
+    why = phrases.rules()["usd_unit"].why                       # usd_unit_plain(⚠️)의 사유도 이 말로 시작
     for body in (f"💱 원자재\n• {said} 🔺+0.40%", f"💱 원자재\n• {said}", f"📰 재료\n• {said}로 마감", f"🐱 경분이 한마디: {said}."):         # +0.40 [임의]
         text = f"☀️ 제목\n인사입니다.\n\n{body}"
-        assert any(why in f for f in validate.check(text, bare(kind))), body
-        new = fix(text, bare(kind))
-        assert right in new and not any(why in f for f in validate.check(new, bare(kind)))
+        assert any(why in f for f in (validate.check if "🔺" in body else shown)(text, bare(kind))), body
+        assert no_command(text, bare(kind))
+        assert not any(why in f for f in shown(text.replace(said, right), bare(kind)))
 
 
 @pytest.mark.parametrize("ok", ["금 3,615.80달러 🔺+0.40%", "금 2.10% 상승", "은 1.25%p 차이", "금 3거래일 연속 상승", "비트코인(달러) 65,000.12 🔺+1.00%",
                                 "지난 유가 80달러 아래", "외국인 순매수 대금 12.50조"])                                                       # [임의]
 def test_case05_dollar_unit_normal(ok):
-    assert not phrases.check(f"• {ok}", ("usd_unit", "usd_unit_round"))
+    assert not phrases.check(f"• {ok}", ("usd_unit", "usd_unit_plain"))
 
 
 # ---------- 사례 10: 지수 밸류에이션 ----------
@@ -1023,12 +1049,12 @@ PER_BAD = "코스피 12개월 선행 PER은 3.5배"                             
 def test_case10_index_per(kind):
     for body in (f"🎙 전문가 시각\n• 키움증권 한지영: {PER_BAD}로 낮습니다 (이데일리)", f"📰 재료\n• {PER_BAD} (한국경제)", f"🐱 경분이 한마디: {PER_BAD}입니다."):
         text = f"🍱 제목\n인사입니다.\n\n{body}"
-        assert any("PER 3.5배" in f for f in cls_fails(text, bare(kind), "J"))
-        assert not cls_fails(text.replace("3.5배", "10.2배"), bare(kind), "J")                        # 10.2 [임의]
+        assert any("PER 3.5배" in f for f in cls_hits(text, bare(kind), "J")) and no_command(text, bare(kind))
+        assert not cls_hits(text.replace("3.5배", "10.2배"), bare(kind), "J")                        # 10.2 [임의]
 
 
 @pytest.mark.parametrize("said,level", [("현대차 PER 3.5배", "warn"), ("코스피 대형주인 현대차의 PER 3.5배", "warn"), ("은행주 PER 4.2배", "warn"),     # [임의]
-                                        ("현대차 PER 6배, 코스피는 이번주 PER 3.5배", "fail"), ("PBR 0.2배까지 내려온 코스피", "fail"),
+                                        ("현대차 PER 6배, 코스피는 이번주 PER 3.5배", "warn"), ("PBR 0.2배까지 내려온 코스피", "warn"),
                                         ("엔비디아 PER 55배", None), ("코스피 PBR 0.9배", None)])
 def test_case10_stock_is_warning_only(said, level):
     got = [f.level for f in invariants.check(f"🍱 제목\n인사입니다.\n\n📰 재료\n• {said} (한국경제)", bare("midday")) if f.cls == "J"]
@@ -1043,7 +1069,7 @@ def test_case10_stock_is_warning_only(said, level):
     ("코스피 PER은 평균의 0.4배인 3.5배", True), ("코스피 PER 3.5배, 거래대금은 2배", True)])
 def test_case10_comparison_multiple_is_not_value(said, bad):
     from kyungbun.sources import experts
-    assert bool(cls_fails(f"🍱 제목\n인사입니다.\n\n📰 재료\n• {said} (한국경제)", bare("midday"), "J")) == bad
+    assert bool(cls_hits(f"🍱 제목\n인사입니다.\n\n📰 재료\n• {said} (한국경제)", bare("midday"), "J")) == bad
     item = {"title": said, "description": "한지영 키움증권 연구원은 저평가라고 말했다", "originallink": "https://www.hankyung.com/a",       # [임의]
             "link": "https://www.hankyung.com/a", "pubDate": "Tue, 22 Dec 2026 09:00:00 +0900"}
     assert (experts.parse_items({"items": [item]}) == []) == bad
@@ -1150,7 +1176,7 @@ def test_L_case15_us_pre_sections(key):
     text = TemplateWriter().write(snap, "flat")
     sec = _section("us_pre", key)
     assert snap["coverage"][key]["state"] == "ok" and validate.check(text, snap) == []
-    assert any(f"글에 없음: {sec.label}" in f for f in cls_fails(_cut(text, sec.head), snap, "L"))
+    assert any(f"글에 없음: {sec.label}" in f for f in cls_hits(_cut(text, sec.head), snap, "L"))
     name, empty = PRE_FIVE[key]
     for state, bad in (("fail", True), ("none", False)):                             # 수집 실패 / 해당 없음
         gone = {**snap, name: empty, "coverage": {**snap["coverage"], key: {"state": state, "why": "[임의]"}}}
@@ -1247,7 +1273,7 @@ def test_L_table_matches_writer(kind):
     for s in coverage.TABLE[kind]:
         assert s.have(snap), s.key
         assert any(re.search(s.head, ln) for ln in text.splitlines()[1:]), (s.key, text)
-    assert coverage.problems(snap, text) == ([], [])
+    assert coverage.problems(snap, text) == []
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -1257,7 +1283,7 @@ def test_L_every_kind(kind):
     text = TemplateWriter().write(snap, "flat")
     for s in coverage.TABLE[kind]:
         cut = "\n".join(ln for i, ln in enumerate(text.splitlines()) if i == 0 or not re.search(s.head, ln))
-        assert any(f"글에 없음: {s.label}" in f for f in cls_fails(cut, snap, "L")), s.key
+        assert any(f"글에 없음: {s.label}" in f for f in cls_hits(cut, snap, "L")), s.key
 
 
 def _strip(snap, sym, **new):
@@ -1282,7 +1308,7 @@ def test_L_missing_row_every_kind(kind):
     full = _full(kind)
     coverage.record(full)
     text = TemplateWriter().write(full, "flat")
-    assert coverage.problems(full, text) == ([], []) and _wanted(kind)
+    assert coverage.problems(full, text) == [] and _wanted(kind)
     for sym, name in _wanted(kind):
         for new in ({}, {"price": None}):
             snap = _strip(_full(kind), sym, **new)
@@ -1290,7 +1316,7 @@ def test_L_missing_row_every_kind(kind):
             got = cls_fails(TemplateWriter().write(snap, "flat"), snap, "L")
             assert any("수집 실패로" in f and name in f for f in got) or (kind in ("early", "midday") and any("원/달러" in f for f in got)), (name, got)
         cut = text.replace(f"{name} 100.00", "")
-        assert cut != text and any("글에 없음" in f and (name in f or "원/달러" in f) for f in cls_fails(cut, full, "L")), name
+        assert cut != text and any("글에 없음" in f and (name in f or "원/달러" in f) for f in cls_hits(cut, full, "L")), name
 
 
 def test_L_row_false_positives():
@@ -1302,7 +1328,7 @@ def test_L_row_false_positives():
             coverage.record(snap)
             assert not cls_fails(TemplateWriter().write(snap, "flat"), snap, "L"), (kind, sym)
             old = _strip(_full(kind), sym)                                             # coverage_rows 없음
-            fails = coverage.problems(old, TemplateWriter().write(old, "flat"))[0]
+            fails = cls_fails(TemplateWriter().write(old, "flat"), old, "L")
             assert not fails, (kind, sym, fails)
     for sym in ("NQ=F", "ES=F"):
         snap = _strip(_full("us_pre"), sym)
@@ -1384,7 +1410,7 @@ def test_ok_lines_in_every_kind(kind):
                                       ("10년물 금리 4.10에서 4.21%로", False), ("WTI 유가 84.52에서 85.10으로", True), ("10년물 금리 4.10에서 4.21로", True),
                                       ("원/달러 1,330.10~1,336.45", True)])
 def test_unit_ranges(line, bad):
-    assert bool(phrases.check(f"• {line}", ("usd_unit", "usd_unit_round", "rate_unit", "fx_unit"))) == bad
+    assert bool(phrases.check(f"• {line}", ("usd_unit", "usd_unit_plain", "rate_unit", "fx_unit", "fx_unit.wide"))) == bad
 
 
 @pytest.mark.parametrize("line,bad", [
@@ -1393,14 +1419,15 @@ def test_unit_ranges(line, bad):
     ("미국 신규 실업수당 청구건수 181K(예상 190K, 이전 185K), 계속 1,671K(예상 1,660K, 이전 185K)", True),
     ("미국 신규 실업수당 181K · 이전 185K(수정 1,671K) · 예상 1,671K", True)])
 def test_two_indicators_in_one_line(line, bad):
-    assert any("3배" in f for f in cls_fails(_rel_text("morning", f"• {line}"), bare("morning"), "D")) == bad
+    text = _rel_text("morning", f"• {line}")                                          # 고용처럼 크게 변하는 지표의 3배 차이는 12/24 배포본에서도 ⚠️
+    assert any("3배" in f for f in (cls_hits if bad else cls_fails)(text, bare("morning"), "D")) == bad
 
 
 @pytest.mark.parametrize("line,bad", [("22:30 PCE 발표를 앞두고 나스닥100 선물 보합", False), ("나스닥100 선물 보합 (15:50 시세), 22:30에 미국 PCE 물가 발표", False),
                                       ("나스닥100 선물 16:00 시세, PCE 발표 앞두고 보합", True), ("16:00 나스닥100 선물 보합, PCE 발표 대기", True)])
 def test_event_time_is_not_quote_time(line, bad):
     snap = bare("closing", "2026-12-23", us_futures=[_fut(at("2026-12-23", "15:50"))])
-    assert bool(validate.check_futures_times(f"🔔 제목\n\n🌙 미리보기\n• {line}", snap)) == bad
+    assert bool([w for w in shown(f"🔔 제목\n\n🌙 미리보기\n• {line}", snap) if "선물 시각" in w]) == bad
 
 
 def test_L_reworded_row_is_not_missing():
@@ -1411,5 +1438,5 @@ def test_L_reworded_row_is_not_missing():
     text = TemplateWriter().write(snap, "flat")
     assert "코스피 100.00" in text
     for ok in ("코스피: 100.00", "코스피 지수는 100.00", "코스피(KOSPI) 100.00"):
-        assert not cls_fails(text.replace("코스피 100.00", ok), snap, "L"), ok
-    assert cls_fails(text.replace("코스피 100.00", "코스피"), snap, "L")
+        assert not cls_hits(text.replace("코스피 100.00", ok), snap, "L"), ok
+    assert cls_hits(text.replace("코스피 100.00", "코스피"), snap, "L")
