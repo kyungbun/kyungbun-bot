@@ -39,3 +39,8 @@
 - 안정화 작업 동안은 새 기능을 추가하지 않는다.
 - 숫자가 들어가는 줄은 코드가 쓴다(`docs/writer_slots.md`). AI 칸을 새로 만들 때도 숫자는 자리표시자로만.
 - 기준 날짜·등락률·'전일'·'간밤'은 `basis.py`, 연속·누적은 `streaks.py`, 앞 브리핑 값은 `daystate.load_snapshot` 으로만.
+
+## 역할 나눠 일하기 (.claude/, 2026-12-24)
+- 평소 초안: `/review-draft <초안 붙여넣기>` → 바로 붙여넣을 답장 명령. 코드로 고칠 점은 `docs/fix_queue.md` 에 쌓인다.
+- 16시 마감 검토 뒤: `/fix-loop` 한 번 → planner → implementer → reviewer(최대 3회), PASS 면 커밋. 큐가 없으면 `/fix-loop <고칠 내용>`.
+- `docs/fix_queue.md` 는 커밋하지 않는다. 클라우드 작업 환경이 정리되면 함께 없어지므로 같은 세션에서 `/fix-loop` 까지 돌린다.

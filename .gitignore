@@ -9,3 +9,6 @@ __pycache__/
 # 이 폴더 파일이 저장소에 들어가면 서버 자동 배포(git merge)가 '덮어쓰기' 충돌로 실패합니다.
 data/*
 !data/events.yaml
+
+# 초안 검수에서 쌓는 고칠 점 큐: 작업 사본에만 둡니다 (.claude/commands/review-draft.md)
+docs/fix_queue.md
