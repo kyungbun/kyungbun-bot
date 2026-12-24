@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from . import basis, newsclean, us_calendar as uc
+from . import basis, coverage, newsclean, us_calendar as uc
 from .config import Settings
 from .sources import news, yahoo
 
@@ -124,7 +124,10 @@ def live_rows(symbols: list[tuple[str, str]], now: datetime, errors: list[str], 
         r["basis"] = "실시간"
         r["as_of"] = datetime.fromtimestamp(r["market_time"], KST).strftime("%m/%d %H:%M") if r.get("market_time") else ""
     if quotes is None:                                    # 안정화 A: 기준가를 날짜 붙은 일봉으로
-        errors += basis.rebase_live(rows, basis.LIVE_DAILY, yahoo.daily_bars, yahoo.RATE_SYMBOLS)
+        from .collect import _prev_close_from_snapshots, mark_halted
+        errors += basis.rebase_live(rows, basis.LIVE_DAILY, yahoo.daily_bars, yahoo.RATE_SYMBOLS,
+                                    prev_close_of=_prev_close_from_snapshots)
+        mark_halted(rows, now, KST)
     return rows
 
 
@@ -263,6 +266,7 @@ def _tonight(settings: Settings, now: datetime, errors: list[str], calendar_item
     tonight = tonight_items(items, now)
     if extra is not None:
         extra["next_night"] = next_night_items(items, now)
+        extra["next_failed"] = bool(st.get("failed")) or (today + timedelta(days=1)).isoformat() in (st.get("failed_dates") or [])
     # 12/23 [3]: 지표 일정은 받았는데 실적 일정만 실패하고 남은 지표가 0건이면 전체 실패로 표시됐음
     # [실제: 12/23 22:45 us_pre 초안 '일정을 불러오지 못했습니다'] → 지표 실패일 때만 실패, 실적 실패는 DM 경고로만
     failed = econ_failed
@@ -343,15 +347,25 @@ def premarket_basis(rows: list[dict], hm: str, notes: list[str] | None = None) -
 PRE_MACRO = [("^TNX", "미국 10년물 금리"), ("DX-Y.NYB", "달러인덱스")]
 
 
-def _pre_extra(snap: dict, settings: Settings, now: datetime, errors: list[str], deps: dict) -> None:
-    """12/23 [1]~[4] 프리뷰 보강: 프리마켓 재료, 금리·달러(실시간), 16:00 대비 선물 변화, 오늘 국내 장과 연결."""
+def _pre_extra(snap: dict, settings: Settings, now: datetime, errors: list[str], deps: dict, known: dict) -> None:
+    """known 에 섹션 상태(해당 없음·실패와 이유)를 남김 (안정화 L). 12/23 [1]~[4] 프리뷰 보강: 프리마켓 재료, 금리·달러(실시간), 16:00 대비 선물 변화, 오늘 국내 장과 연결."""
     from . import uspre_extra as ux
     search = deps.get("mover_search")
     if search is None and not deps:
         def search(name):
             rows, errs = news.collect([f"{name} 주가", f"{name} 프리마켓"], 6, max_age_hours=ux.NEWS_MAX_AGE_HOURS)
+            errors.extend(errs)
+            if errs and not rows:
+                raise RuntimeError(errs[0])            # 기사가 없는 것과 검색 실패를 구분 (안정화 L)
             return rows
-    snap["us_premarket_movers"] = ux.premarket_movers(snap.get("us_premarket") or [], snap.get("news") or [], now, search)
+    failed: list[str] = []
+    snap["us_premarket_movers"] = ux.premarket_movers(snap.get("us_premarket") or [], snap.get("news") or [], now, search, failed)
+    if failed:
+        known["movers"] = (coverage.FAILED, "; ".join(failed)[:200])
+    quiet = [f"{m['name']} {m['change_pct']:+.2f}%" for m in snap["us_premarket_movers"]
+             if not m["reason"] and not any(f.startswith(f"{m['name']} ") for f in failed)]
+    if quiet:
+        snap.setdefault("review_notes", []).append(f"이유 기사 못 찾음: {', '.join(quiet)} → 본문은 숫자만")
     test = bool(deps)                     # 테스트(deps)에서는 넘긴 대체 함수만 씀 (실제 출처 호출 없음)
     snap["us_macro"] = ([] if test and "quotes_macro" not in deps
                         else live_rows(PRE_MACRO, now, errors, deps.get("quotes_macro")))
@@ -367,6 +381,41 @@ def _pre_extra(snap: dict, settings: Settings, now: datetime, errors: list[str],
     except Exception as e:  # noqa: BLE001
         errors.append(f"국내 장 연결: {type(e).__name__}: {e}")
         snap["kr_link"] = None
+        known["kr_link"] = (coverage.FAILED, f"{type(e).__name__}: {e}")
+    known.update({**_pre_states(snap, closing, kr_open), **known})
+
+
+def _pre_states(snap: dict, closing: dict | None, kr_open: bool) -> dict[str, tuple[str, str]]:
+    """프리뷰에서 비어 있는 섹션이 '해당 없음'인지 '실패'인지와 이유."""
+    from . import uspre_extra as ux
+    out: dict[str, tuple[str, str]] = {}
+    pre, fut = snap.get("us_premarket") or [], [r for r in snap.get("us_futures") or [] if r.get("change_pct") is not None]
+    if (snap.get("us_open") or {}).get("closed"):
+        why = (coverage.NONE, "미국 휴장")
+        return {k: why for k in ("futures", "since_closing", "premarket", "movers", "kr_link")}
+    if not snap.get("us_premarket_movers"):
+        out["movers"] = ((coverage.NONE, f"±{ux.MOVER_MIN_PCT:g}% 이상 종목 없음") if any(r.get("change_pct") is not None for r in pre)
+                         else (coverage.FAILED, "프리마켓 값을 못 받음"))
+    if not snap.get("futures_since_closing"):
+        then = {r.get("symbol"): r for r in (closing or {}).get("us_futures") or [] if r.get("change_pct") is not None}
+        if not kr_open:
+            out["since_closing"] = (coverage.NONE, "국내 휴장 (마감시황 없음)")
+        elif not fut:
+            out["since_closing"] = (coverage.FAILED, "선물 시세를 못 받음")
+        elif not any(r.get("symbol") in then for r in fut):
+            out["since_closing"] = (coverage.FAILED, "오늘 마감시황 스냅샷의 선물 값 없음")
+        else:
+            out["since_closing"] = (coverage.NONE, "두 시각 선물의 기준 종가가 다름")
+    if not snap.get("kr_link"):
+        if not kr_open:
+            out["kr_link"] = (coverage.NONE, "국내 휴장")
+        elif not pre:
+            out["kr_link"] = (coverage.FAILED, "프리마켓 값을 못 받음")
+        elif not ux.leading_sector(pre):
+            out["kr_link"] = (coverage.NONE, "같은 업종 종목 없음")
+        else:
+            out["kr_link"] = (coverage.FAILED, "국내 대형주 종가를 확인 못 함")
+    return out
 
 
 def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict | None = None) -> dict:
@@ -381,6 +430,8 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
                   "people": dict((getattr(settings, "raw", {}) or {}).get("people") or {})}
     hm = f"{now.month}/{now.day} {now:%H:%M} 기준"
     watch = watch_symbols(settings)
+    known: dict[str, tuple[str, str]] = {}          # 섹션 상태 (안정화 L)
+    skip: set[str] = set()                          # 테스트(deps)에서 넘기지 않아 수집하지 않은 섹션
     extra_cal: dict = {}
     tonight = deps.get("tonight") or (lambda: _tonight(settings, now, errors,
                                                        extra=extra_cal if kind == "us_pre" else None))
@@ -460,7 +511,10 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
         snap["basis"]["premarket"] = premarket_basis(rows, hm, snap.setdefault("review_notes", []))
         snap["us_premarket_top"] = [r["name"] for r in snap["us_premarket"][:3]]
         snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, 12, errors)))()
-        _pre_extra(snap, settings, now, errors, deps)
+        _pre_extra(snap, settings, now, errors, deps, known)
+        if deps:
+            skip = {k for k, need in (("macro", "quotes_macro"), ("since_closing", "closing_snapshot"), ("kr_link", "stock_of"),
+                                      ("next_night", "next_night")) if need not in deps}
         start = datetime.combine(et_day, time(0), ET).astimezone(KST)       # 오늘(뉴욕) 0시 이후: 08:30 지표 결과 포함
         snap["releases"], snap["release_warnings"] = (deps.get("releases") or (lambda: _releases(settings, now, start, errors)))()
     elif kind == "us_weekly":
@@ -484,6 +538,9 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
         snap["next_week_events"], snap["next_week_events_failed"], snap["calendar_warnings"] = nw()
         snap["tonight_events"], snap["calendar_failed"] = [], bool(snap["next_week_events_failed"])   # 검증(check_calendar_failed)은 calendar_failed 를 봄
         newsclean.clean(snap)
+        if not snap["next_week_events"]:
+            known["next_week"] = ((coverage.FAILED, "일정을 못 받음") if snap["next_week_events_failed"] else (coverage.NONE, "일정 0건"))
+        coverage.record(snap, known)
         snap["errors"] = errors
         return basis.normalize(snap)
     else:
@@ -491,6 +548,15 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
     snap["tonight_events"], snap["calendar_failed"], snap["calendar_warnings"] = tonight()
     if kind == "us_pre":
         snap["next_night_events"] = list(extra_cal.get("next_night") or deps.get("next_night") or [])
+        if snap["calendar_failed"]:
+            known["tonight"] = (coverage.FAILED, "일정을 못 받음")
+        elif not snap["tonight_events"]:
+            known["tonight"] = (coverage.NONE, "남은 일정 0건")
+        if extra_cal.get("next_failed"):
+            known["next_night"] = (coverage.FAILED, "일정을 못 받음")
+        elif not snap["next_night_events"]:
+            known["next_night"] = (coverage.NONE, "일정 0건")
     newsclean.clean(snap)
+    coverage.record(snap, known, skip)
     snap["errors"] = errors
     return basis.normalize(snap)

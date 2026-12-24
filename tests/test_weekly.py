@@ -182,14 +182,17 @@ def test_weekly_template_without_us_data():
 def test_us_last_session_collect(monkeypatch):
     from kyungbun import collect
     from kyungbun.sources import cnn
-    calls = {}
+    calls, pcts = {}, {}
 
     def fake_quotes(symbols):
         calls[symbols[0][0]] = True
+        pcts.update({s: i - 3.0 for i, (s, n) in enumerate(symbols)})
         return [{"symbol": s, "name": n, "price": 1.0, "change_pct": i - 3.0, "market_time": 1796418000}
                 for i, (s, n) in enumerate(symbols)], []
 
     monkeypatch.setattr(yahoo, "quotes", fake_quotes)
+    # 안정화 사례 1: 날짜 붙은 종가가 없으면 등락률을 비우므로 같은 등락률이 나오는 일봉을 줌 (값 [임의])
+    monkeypatch.setattr(yahoo, "daily_bars", lambda s: {date(2026, 12, 4): (1.0, 1.0), date(2026, 12, 3): (1 / (1 + pcts[s] / 100),) * 2})
     monkeypatch.setattr(cnn, "fear_greed", lambda: (_ for _ in ()).throw(RuntimeError("down")))
     errors = []
     us = collect._us_last_session(errors)

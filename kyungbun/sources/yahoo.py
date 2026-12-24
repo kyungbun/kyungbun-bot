@@ -111,6 +111,11 @@ FUTURES = [("NQ=F", "나스닥100 선물"), ("ES=F", "S&P500 선물")]   # 표�
 RATE_SYMBOLS = {"^TNX", "^TYX"}   # 값 자체가 금리(%)인 종목 (^TYX 30년물은 미국 채널만 씀)
 
 
+def is_rate(r: dict) -> bool:
+    """값 자체가 금리(%)인 줄인가. 기준을 몰라 bp 를 비운 줄도 금리다 (안정화 I)."""
+    return r.get("symbol") in RATE_SYMBOLS or r.get("change_bp") is not None
+
+
 def parse_chart(data: dict) -> dict:
     """range=1d 응답 기준: 현재가 regularMarketPrice, 전일 종가 previousClose(없으면 chartPreviousClose)."""
     result = data["chart"]["result"][0]

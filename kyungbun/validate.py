@@ -10,7 +10,7 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import phrases, writer
+from . import numuse, phrases, writer
 from .sources import yahoo
 from .freshness import MAX_AGE_HOURS
 
@@ -123,7 +123,7 @@ def check_numbers(text: str, snap: dict) -> list[str]:
                 if row is None:
                     continue
             pcts = _signed_pcts(seg)
-            if row.get("change_bp") is not None:            # 금리: '%' 숫자는 금리 수준
+            if yahoo.is_rate(row):            # 금리: '%' 숫자는 금리 수준
                 if pcts and row.get("price") is not None and abs(abs(pcts[0][0]) - row["price"]) > 0.006:
                     fails.append(f"숫자 불일치: {label} {abs(pcts[0][0]):.2f}% ≠ 데이터 {row['price']:.2f}%")
                 continue
@@ -1257,6 +1257,7 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     from . import ledger
     out += ledger.check(text, snap.get("ledger"))     # 안정화 F: 하루 문장 장부 + 섹션끼리
     out += valuation_warnings(text, snap)
+    out += check_day_scope(text, "warn") + check_futures_times(text, snap, "warn")
     out += check_us_close_base(text, snap)            # 12/24 긴급 [1]
     out += invariant_messages(text, snap, "warn")     # 안정화 3단계 (오래된 시세·발표 결과 이상 등)
     out += check_remark_week(text, snap)[1]           # 12/24 [10]
@@ -1408,17 +1409,30 @@ def _sentences(text: str) -> list[str]:
     return split_sentences(text)
 
 
+DAY_SCOPE = re.compile(r"이번\s?주|다음\s?주|이번\s?달|이달|올해|연말까지|\d{1,2}/\d{1,2}(?:\([월화수목금토일]\))?\s?[~∼-]\s?\d{1,2}/\d{1,2}")
+
+
+def check_day_scope(text: str, level: str = "fail") -> list[str]:
+    """남은 거래일 수·날짜를 말하면서 기간(이번 주 등)을 밝히지 않은 문장 → 그 뒤 거래일이 없는 것처럼 읽힘 (안정화 사례 14)
+    [실제: 12/21 아침 한마디 '두 지표 결과가 국내 장에 반영될 수 있는 거래일은 24일 하루' - 12/28~30 도 거래일].
+    '3일 만에'·'21일 중 13일' 같은 통계 일수는 보지 않고, 쓰임을 모르면 level='warn' 으로만 (numuse.trading_days)."""
+    want = numuse.DAYS_LEFT if level == "fail" else numuse.UNKNOWN
+    return [f"거래일 수에 기간이 없음: '{sent.strip()[:60]}' → '이번 주 남은 거래일은 …'처럼 범위를 밝히거나 빼기"
+            + ("" if level == "fail" else " (남은 거래일을 말하는지 확실하지 않음)")
+            for sent in _sentences(text) if "거래일" in sent and not DAY_SCOPE.search(sent) and numuse.trading_days(sent) == want]
+
+
 def check_trading_days(text: str, snap: dict) -> list[str]:
     """[K1] 글에 쓴 '이번 주 거래일' 일수·날짜를 DATA 와 대조. 아침·10:00 은 오늘 포함(trading_days_this_week),
     12:30·마감은 남은 거래일(trading_days_left_this_week). '오늘 포함'·'내일부터' 같은 말이 있으면 그 목록과 대조.
     [실제: 12/21(월) 아침 수정 후 '이번 주 국내 거래일은 12/22(화), 12/23(수), 12/24(목) 3일' - 오늘(12/21) 포함 4일]"""
     say = (snap or {}).get("trading_days_say")
     if not say:
-        return []
+        return check_day_scope(text)
     lists = {"this": (snap.get("trading_days_this_week") or {}),
              "left": (snap.get("trading_days_left_this_week") or {})}
     default = "this" if say.get("key") == "trading_days_this_week" else "left"
-    out = []
+    out = check_day_scope(text)
     for sent in _sentences(text):
         if "거래일" not in sent or not re.search(r"이번\s?주", sent) or "연속" in sent:
             continue
@@ -1427,7 +1441,7 @@ def check_trading_days(text: str, snap: dict) -> list[str]:
         want = lists[which]
         days = want.get("days") or []
         want_md = {tuple(int(x) for x in d.split("(")[0].split("/")) for d in days}
-        counts = [int(a) if a else COUNT_WORDS[b] for a, b in DAY_COUNT.findall(sent)]
+        counts = [int(a) if a else COUNT_WORDS[b] for a, b in DAY_COUNT.findall(numuse.drop_stats(sent))]
         mds = {(int(a), int(b)) for a, b in MD.findall(sent)}
         bad = any(c != len(days) for c in counts) or bool(mds - want_md) or (len(mds) >= 2 and mds != want_md)
         if bad:
@@ -1621,7 +1635,7 @@ def check_price_decimals(text: str, snap: dict) -> list[str]:
     rows = [r for k in ("global_markets", "us_futures", "kr_indexes", "fx", "kr_previous_close")
             for r in (snap or {}).get(k) or [] if isinstance(r, dict)]
     names = sorted({_short(r["name"]) for r in rows if r.get("name") and r.get("price") is not None
-                    and r.get("change_bp") is None}, key=len, reverse=True)
+                    and not yahoo.is_rate(r)}, key=len, reverse=True)
     out = []
     for ln in text.splitlines():
         for n in names:
@@ -1761,28 +1775,6 @@ def check_sp_agency(text: str) -> list[str]:
             for m in SP_AGENCY.finditer(text)][:2]
 
 
-FUT_STALE_WARN_MIN = 30
-
-
-def check_futures_stale(snap: dict) -> list[str]:
-    """12/24 [8]: 지수 선물 시세가 작성 시각보다 30분 넘게 지났으면 경고 (휴장 중 '휴장 전 마지막 시세'는 제외)
-    [실제: 사용자 전달 12/24 16:00 마감시황 🌙 '13:55 시세']."""
-    asof = str((snap or {}).get("as_of") or "")
-    try:
-        at = datetime.strptime(asof[:16], "%Y-%m-%d %H:%M").replace(tzinfo=ZoneInfo("Asia/Seoul"))
-    except ValueError:
-        return []
-    out = []
-    for k in ("us_futures", "global_markets"):
-        for r in (snap or {}).get(k) or []:
-            pts = r.get("price_ts")
-            if r.get("symbol") not in ("NQ=F", "ES=F", "YM=F") or not pts or "휴장 전" in str(r.get("vs") or ""):
-                continue
-            mins = (at.timestamp() - pts) / 60
-            if mins > FUT_STALE_WARN_MIN:
-                pt = datetime.fromtimestamp(pts, ZoneInfo("Asia/Seoul"))
-                out.append(f"{r.get('name') or r['symbol']} 시세가 {pt:%H:%M} 값({int(mins)}분 전) → 출처 지연, 직접 확인")
-    return out
 
 
 US_CLOSE_TOL = 0.05   # %p
@@ -1853,17 +1845,24 @@ def _ts_hm(ts) -> str | None:
     return datetime.fromtimestamp(float(ts), ZoneInfo("Asia/Seoul")).strftime("%H:%M")
 
 
-def check_us_pre_times(text: str, snap: dict) -> list[str]:
-    """12/23 [4]: 선물 시각은 시세 시각(DATA futures_since_closing then_hm·now_hm, 선물 price_ts)만. 본문·한마디 모두
-    [실제: 12/23 22:45 초안 시세 22:35 인데 '22:45']. 일정(📅) 섹션은 제외."""
-    if snap.get("kind") != "us_pre":
-        return []
-    allowed = set()
-    for x in snap.get("futures_since_closing") or []:
+US_FUT = re.compile(r"(?:나스닥100|S&P500|다우|지수|미국(?:\s?지수)?)\s?선물|·\s?선물\s")
+FUT_STAMP = re.compile(r"선물\s(?:휴장 전 마지막 시세\s)?(\d{1,2})/(\d{1,2})(?:\([월화수목금토일]\))?\s(\d{1,2}:\d{2})")
+
+
+def check_futures_times(text: str, snap: dict, level: str = "fail") -> list[str]:
+    """미국 지수 선물 줄·제목에 적힌 시각은 시세 시각(DATA futures_since_closing, 선물 price_ts, vs·quote_note 속 시각)만. 모든 종류.
+    [실제: 12/23 22:45 초안 시세 22:35 인데 '22:45', 12/21 아침 '선물 12/21 07:45' - 실제 12/19(토) 06:59]. 일정(📅) 섹션은 제외.
+    시각이 시세 시각으로 쓰였을 때만(numuse.clock) 실패. 일정·구간 시각은 보지 않고, 쓰임을 모르면 level='warn' 으로만."""
+    allowed, stamps, pre = set(), set(), (snap or {}).get("kind") == "us_pre"
+    for x in (snap or {}).get("futures_since_closing") or []:
         allowed |= {x.get("then_hm"), x.get("now_hm")}
-    for r in snap.get("us_futures") or []:
-        allowed.add(_ts_hm(r.get("price_ts") or r.get("market_time")))
-        allowed |= set(re.findall(r"\d{1,2}:\d{2}", str(r.get("vs") or "")))
+    for r in [*(snap.get("us_futures") or []), *(r for r in snap.get("global_markets") or [] if r.get("symbol") in ("NQ=F", "ES=F", "YM=F"))]:
+        ts = r.get("price_ts") or r.get("market_time")
+        allowed.add(_ts_hm(ts))
+        if ts:
+            t = datetime.fromtimestamp(float(ts), ZoneInfo("Asia/Seoul"))
+            stamps.add((t.month, t.day, f"{t:%H:%M}"))
+        allowed |= set(re.findall(r"\d{1,2}:\d{2}", f"{r.get('vs') or ''} {r.get('quote_note') or ''}"))
     allowed.discard(None)
     if not allowed:
         return []
@@ -1873,12 +1872,23 @@ def check_us_pre_times(text: str, snap: dict) -> list[str]:
         st = ln.strip()
         if st and not st.startswith(("•", "-", "·")):
             head = st
-        if head.startswith("📅") or "선물" not in st:
+        if head.startswith("📅") or not ("선물" in st if pre else US_FUT.search(st)):
             continue
-        for hm in re.findall(r"(?<![\d/])(\d{1,2}:\d{2})(?!\d)(?!\s?기준)", st):     # 'HH:MM 기준'(수집 시각 제목)은 제외
-            if hm not in allowed and f"0{hm}" not in allowed:
-                out.append(f"선물 시각 '{hm}'이 시세 시각({', '.join(sorted(allowed))})과 다름: '{st[:50]}'")
+        for s in FUT_STAMP.finditer(st):
+            mo, dd, hm = s.groups()
+            if numuse.clock(st, numuse.HM.search(st, s.start(3)))[0] != numuse.QUOTE_TIME:       # '선물 12/24 22:30 발표' 같은 일정
+                continue
+            if level == "fail" and stamps and (int(mo), int(dd), hm.zfill(5)) not in stamps:
+                want = ", ".join(f"{a}/{b} {c}" for a, b, c in sorted(stamps))
+                out.append(f"선물 시각 '{mo}/{dd} {hm}'이 시세 시각({want})과 다름: '{st[:50]}'")
+        for m in numuse.HM.finditer(st):
+            use, hm = numuse.clock(st, m)
+            if use == (numuse.QUOTE_TIME if level == "fail" else numuse.UNKNOWN) and hm not in allowed:
+                out.append(f"선물 시각 '{hm}'이 시세 시각({', '.join(sorted(allowed))})과 다름: '{st[:50]}'" + ("" if level == "fail" else " (시세 시각인지 확실하지 않음)"))
     return out
+
+
+check_us_pre_times = check_futures_times           # 예전 이름 (us_pre 전용이던 때)
 
 
 def check_us_pre_movers(text: str, snap: dict) -> list[str]:
@@ -1984,14 +1994,33 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     from . import attribution, sentlog
     fails += attribution.check(text, snap, attribution_judge)
     fails += sentlog.check(text, snap)[0]
+    fails += check_futures_times(text, snap)          # 안정화 사례 12
     fails += check_time_words(text, snap.get("kind"))
     return list(dict.fromkeys(fails + invariant_messages(text, snap, "fail")))
 
 
 def find(text: str, snap: dict) -> list:
-    """발송 전 불변 조건 (안정화 3단계): 저장된 스냅샷의 종가를 함께 넘겨 invariants.check 실행."""
-    from . import collect, invariants
-    return invariants.check(text, snap, closes=collect._prev_close_from_snapshots)
+    """발송 전 불변 조건 (안정화 3단계): 저장된 스냅샷의 종가·아침 값을 함께 넘겨 invariants.check 실행."""
+    from . import basis, collect, daystate, invariants, releases
+    now, morning = basis.as_of_dt(snap), None
+    if now and snap.get("kind") in ("early", "midday", "closing"):
+        morning = daystate.load_snapshot(now.date(), "morning")
+    return invariants.check(text, snap, closes=collect._prev_close_from_snapshots, morning=morning,
+                            scheduled=releases.scheduled(_earlier_snapshots(snap), snap))
+
+
+def _earlier_snapshots(snap: dict) -> list[dict]:
+    """발표 결과 섹션이 있는 종류: 직전 거래일부터 오늘까지 같은 채널의 앞 브리핑 스냅샷 (일정 대조용)."""
+    from . import basis, daystate, releases
+    from .config import market_of
+    now, kind = basis.as_of_dt(snap), snap.get("kind")
+    if not now or kind not in releases.SECTION_KINDS:
+        return []
+    kr = market_of(kind) == "kr"
+    first = basis.previous_trading_day(now.date()) if kr else now.date() - timedelta(days=1)
+    kinds = ("morning", "early", "midday", "closing") if kr else ("us_close", "us_pre")
+    days = [first] if kr else [first, now.date()]
+    return [s for d in days for k in kinds if (s := daystate.load_snapshot(d, k))]
 
 
 def invariant_messages(text: str, snap: dict, level: str) -> list[str]:
@@ -2038,6 +2067,7 @@ def check_us_kind(text: str, snap: dict, judge=None, attribution_judge=None) -> 
     fails += check_us_failures(text, snap)            # 12/21 [U1][U2][U4]
     fails += check_us_pre_movers(text, snap)          # 12/23 [1]
     fails += check_us_pre_paths(text, snap)           # 12/23 [3][4]
-    fails += check_us_pre_times(text, snap)           # 12/23 저녁 [4]
+    fails += check_futures_times(text, snap)          # 12/23 저녁 [4], 안정화 사례 12
     fails += check_sp_agency(text)
+    fails += check_day_scope(text)                    # 안정화 사례 14
     return list(dict.fromkeys(fails + invariant_messages(text, snap, "fail")))

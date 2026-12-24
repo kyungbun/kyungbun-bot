@@ -13,6 +13,7 @@ from datetime import date
 import anthropic
 
 from . import basis as basis_mod, phrases, remarks, slots, usage
+from .sources import yahoo
 from .mood import MONDAY_WORD, MOODS, WEEKLY_LINES
 
 log = logging.getLogger(__name__)
@@ -616,15 +617,17 @@ DOLLAR_SYMBOLS = {"EWY"} | COMMODITY_SYMBOLS
 
 def price_text(r: dict) -> str:
     """가격만 (단위 포함): '1,332.58원', '84.52달러', '4.88%'."""
-    if r.get("change_bp") is not None:
+    if yahoo.is_rate(r):
         return f"{_fmt_num(r.get('price'))}%"
     return _fmt_num(r.get("price")) + ("원" if r.get("symbol") == "KRW=X" else "달러" if r.get("symbol") in DOLLAR_SYMBOLS else "")
 
 
 def _fmt_row(r: dict) -> str:
     """가격 + 등락. 금리는 bp(0.01%p) 단위."""
-    if r.get("change_bp") is not None:
-        bp = r["change_bp"]
+    if yahoo.is_rate(r):
+        bp = r.get("change_bp")
+        if bp is None:                       # 기준을 몰라 비운 변화 → 수준만
+            return price_text(r)
         mark = "🔺" if bp > 0 else "🔽" if bp < 0 else ""
         return f"{_fmt_num(r.get('price'))}% ({mark}{bp:+.1f}bp)"
     # 12/21 [6]: 원/달러 값엔 모든 섹션에서 '원'. 12/21 regen [K7]②: EWY 는 '125.38달러' [실제: 12/21 아침 수정 전 발송본]

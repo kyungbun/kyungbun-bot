@@ -12,10 +12,11 @@
 from __future__ import annotations
 
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as dtime, timedelta
+from functools import lru_cache
 
+from . import basis, phrases
 from .basis import is_trading_day
-from . import phrases
 from .sources import econcal, ffcal, req_timeout, yahoo
 
 # 대상 지표 (econcal 한국어 이름) → 표시 이름
@@ -651,16 +652,28 @@ def backup_articles(items: list[dict], settings, hours: float) -> list[dict]:
 
 
 def backup_fill(it: dict, disp: str, k: datetime, ff_rows: list[dict], now: datetime, settings=None,
-                st: dict | None = None, articles_of=None) -> tuple[dict | None, str]:
-    """(발표 결과 dict | None, 설명). 1) 자동 속보 발송값(게이트 통과) 2) 공식 출처 + 기사, 행마다 서로 다른 출처 2곳 일치."""
+                st: dict | None = None, articles_of=None, doubted: bool = False) -> tuple[dict | None, str]:
+    """(발표 결과 dict | None, 설명). 1) 자동 속보 발송값(게이트 통과) 2) 공식 출처 + 기사, 행마다 서로 다른 출처 2곳 일치.
+    doubted: 앞 출처의 값이 의심돼 다시 확인하는 중 → 실제치가 일정의 이전치와 같으면 공식 출처 + 다른 출처 1곳이 있어야 함."""
     from . import flash
     if st is None:
         st = flash.load_state()
+    raw_rows = it.get("rows") or []
+
+    def sched_of(rows):
+        if it["name"] == CLAIMS:
+            return [next((x for x in raw_rows if (x.get("event") == flash.CONT_EVENT) == (r.get("label") == flash.CONT)), {}) for r in rows]
+        labs = [lab or _ff_label(x, disp) for x, lab in zip(raw_rows, _labels(it, disp, ff_rows))]
+        if any(labs):                                       # 나스닥 행 순서와 표시 순서가 다름 → 전년비·전월비로 짝지음
+            return [next((x for x, lab in zip(raw_rows, labs) if lab == r.get("label")), {}) for r in rows]
+        return [raw_rows[i] if i < len(raw_rows) else {} for i in range(len(rows))]
     rows = flash_sent_rows(it["name"], k, st)
-    how = "자동 속보 발송값(게이트 통과)"
+    how, note, confirmed = "자동 속보 발송값(게이트 통과)", "", []
+    if rows is not None and (doubt := suspect(it["name"], rows, sched_of(rows))):
+        rows, doubted, note = None, True, f"값 의심: {doubt} ({how}) → "       # 거기서 끝내지 않고 공식 출처 + 기사로 (안정화 사례 2)
     if rows is None:
         if it["name"] not in flash.INDICATORS:
-            return None, "공식 출처·기사 대조 대상 아님"
+            return None, note + "공식 출처·기사 대조 대상 아님"
         hours = max(2.0, (now - k).total_seconds() / 3600 + 1)
         arts = (articles_of or (lambda items: backup_articles(items, settings, hours)))([it]) or []
         official = [a for a in arts if a.get("official")]
@@ -687,21 +700,21 @@ def backup_fill(it: dict, disp: str, k: datetime, ff_rows: list[dict], now: date
         if not main or not all(r["actual"] and ss for r, ss in main):
             miss = [f"{r['label'] or disp} {'값 없음' if not r['actual'] else r['actual'] + ' 두 번째 출처 없음'}" for r, ss in main
                     if not (r["actual"] and ss)]
-            return None, "공식 출처·기사 2곳 일치 없음 (" + "; ".join(miss) + f", 기사·공식 {len(arts)}건)"
+            return None, note + "공식 출처·기사 2곳 일치 없음 (" + "; ".join(miss) + f", 기사·공식 {len(arts)}건)"
         good = [(r, ss) for r, ss in zip(frows, srcs) if r["actual"] and ss]
         if len(good) > 1 and not all(r["label"] for r, _ in good):
-            return None, "전년비·전월비 구분 못 함"
+            return None, note + "전년비·전월비 구분 못 함"
         rows = [r for r, _ in good]
+        for r, ss in good:                                  # 공식 출처 값과 같고 다른 출처(나스닥 제외)도 같은 행
+            names = {a["source"] for a in official if a.get("indicator") == it["name"]
+                     and flash.same_value(str((a.get("values") or {}).get(r["label"]) or ""), r["actual"])}
+            confirmed.append(bool(names) and bool(({r.get("filled_from"), *(r.get("filled_by") or []), *ss} - {None, "나스닥"}) - names))
         how = "출처 " + ", ".join(dict.fromkeys([r.get("filled_from") or "나스닥" for r in rows] + [s for _, ss in good for s in ss]))
-    raw_rows = it.get("rows") or []
-    sched = [next((x for x in raw_rows if (x.get("label") or "") == (r.get("label") or "")), raw_rows[i] if i < len(raw_rows) else {})
-             for i, r in enumerate(rows)] if it["name"] != CLAIMS else \
-        [next((x for x in raw_rows if (x.get("event") == flash.CONT_EVENT) == (r.get("label") == flash.CONT)), {}) for r in rows]
+    sched = sched_of(rows)
+    doubt = suspect(it["name"], rows, sched, confirmed, doubted)                 # 이전치만 일정 값으로 바꿔 끼우면 틀렸을 수 있는 실제치가 남음 → 통째로 '확인 못 함'
+    if doubt:
+        return None, f"{note}값 의심: {doubt} ({how})"
     sanity = value_warnings(title(disp, k), rows, sched)
-    for r, sr in zip(rows, sched):                           # 이전치가 3배 넘게 벗어나면 일정의 이전치로
-        a, p = _mag(r.get("actual")), _mag(r.get("previous"))
-        if a and p and abs(p) / abs(a) > PREV_RATIO_MAX and sr.get("previous"):
-            r["previous"] = sr["previous"]
     order = PAIR.get(disp)
     if order and all(r.get("label") for r in rows):          # 표시 순서 고정 (전년비 → 전월비)
         rows = sorted(rows, key=lambda r: order.index(r["label"]) if r["label"] in order else 9)
@@ -713,11 +726,11 @@ def backup_fill(it: dict, disp: str, k: datetime, ff_rows: list[dict], now: date
         item["_labels"] = labels
     lines, missing, sups = lines_for(item, ff_rows, k)
     if missing or not lines:
-        return None, how + " → 줄 만들기 실패(구분 못 함)"
+        return None, note + how + " → 줄 만들기 실패(구분 못 함)"
     return {"name": it["name"], "display": disp, "title": title(disp, k), "kst": k.isoformat(),
             "time": f"{k.month}/{k.day} {k:%H:%M}", "lines": lines, "reaction": "", "session": "", "surprise": sups,
             "actuals": [r["actual"] for r in rows], "fomc": False, "source": how, "sanity": sanity,
-            "results": structured(it["name"], disp, k, rows, labels, how)}, how
+            "results": structured(it["name"], disp, k, rows, labels, how)}, note + how
 
 
 PREV_RATIO_MAX = 3.0
@@ -728,6 +741,127 @@ def _mag(v: str) -> float | None:
     v = str(v or "").strip()
     return _kval(v) if re.search(r"[KkMm]$", v) else num(v)
 
+
+CHANGE_KIND = re.compile(r"비농업|ADP|무역수지|수지|재고|증감|고용|일자리|취업자|감원")     # 증감·수지 지표: 크기가 몇 배씩 달라도 정상
+
+
+def is_level(name: str, *vals) -> bool:
+    """수준 지표(실업수당 청구건수처럼 K·M 단위로 비슷한 크기가 이어지는 값)인가."""
+    return not CHANGE_KIND.search(name) and any(re.search(r"\d\s?[KkMm]$", str(v or "").strip()) for v in vals)
+
+
+def far_apart(a: float | None, b: float | None) -> bool:
+    return bool(a and b) and max(abs(a), abs(b)) / min(abs(a), abs(b)) > PREV_RATIO_MAX
+
+
+def suspect(name: str, rows: list[dict], sched: list[dict], confirmed=(), strict: bool = False) -> str:
+    """본문에 쓰면 안 되는 값이면 이유, 아니면 '' (안정화 사례 2). rows·sched 는 같은 순서.
+    1) 수준 지표의 실제·예상·이전 크기가 3배 넘게 차이 (신규와 계속 청구가 섞임)
+    2) 실제치가 일정의 이전치인데 결과의 이전치는 다른 값 (이전치를 실제치로 잡음).
+       이전치가 수정되고 실제치가 우연히 같은 정상 주도 이 모양 → confirmed[i](공식 출처 + 다른 출처 1곳이 같은 값)면 통과.
+       strict(의심된 값을 다시 확인하는 중)면 이전치가 일정 값 그대로여도 confirmed 가 있어야 함."""
+    for i, r in enumerate(rows):
+        act, cons, prev = (r.get(f) or "" for f in ("actual", "consensus", "previous"))
+        a, s = _mag(act), _mag((sched[i] if i < len(sched) else {}).get("previous"))
+        if is_level(name, act):
+            for what, v in (("예상", cons), ("이전", prev)):
+                if far_apart(a, _mag(v)):
+                    return f"실제 {act} · {what} {v} 크기가 3배 넘게 차이"
+        if i < len(confirmed) and confirmed[i]:
+            continue
+        if "금리" not in name and a is not None and a == s:
+            if prev and _mag(prev) != s:
+                return f"실제 {act} 가 일정의 이전치와 같은데 결과의 이전치는 {prev}"
+            if strict:
+                return f"실제 {act} 가 일정의 이전치와 같은데 공식 출처로 확인 못 함"
+    return ""
+
+
+def _sched_rows(ff_rows: list[dict], start: datetime, now: datetime) -> dict[str, list[dict]]:
+    """기간 안 ForexFactory 일정 {지표 이름: 행들}."""
+    out: dict[str, list[dict]] = {}
+    d = start.astimezone(econcal.ET).date()
+    while ff_rows and d <= now.astimezone(econcal.ET).date():
+        for it in econcal.parse_econ(ffcal.to_nasdaq_rows(ff_rows, d), econcal.econ_query_day(d)):
+            if it.get("kst") and start < it["kst"] <= now:
+                out.setdefault(it["name"], []).extend(it.get("rows") or [])
+        d += timedelta(days=1)
+    return out
+
+
+def _bare(s: str) -> str:
+    """지표 줄에서 시각·국기·괄호·기간을 뺀 글: '22:30 🇺🇸 미국 11월 근원 PCE 물가 (예상 0.2%)' → '미국 근원 PCE 물가'."""
+    s = re.sub(r"\([^()]*\)", " ", s or "")
+    s = re.sub(r"\d{1,2}/\d{1,2}|\d{1,2}:\d{2}|\d{1,2}월\s?\d{1,2}일(?:\s?주간)?|(?<!\d)\d{1,2}월|\d분기|[\U0001F1E6-\U0001F1FF•]", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+@lru_cache(maxsize=1)
+def _indicator_names() -> list[tuple[str, str]]:
+    """[(표기, 지표 이름)] 긴 것부터. 미국 지표는 나라 이름을 뺀 표기도."""
+    out: dict[str, str] = {}
+    for name, disp in TARGETS.items():
+        for s in (_bare(name), _bare(disp)):
+            out.setdefault(s, name)
+            if s.startswith("미국 "):
+                out.setdefault(s[3:], name)
+    out["신규 실업수당 청구"] = CLAIMS
+    return sorted(out.items(), key=lambda x: -len(x[0]))
+
+
+def indicators_in(line: str) -> set[str]:
+    """글 한 줄에 나온 지표 이름들. 이름 전체로만 봄 ('PCE 물가'가 있다고 '근원 PCE 물가'가 있는 것은 아님)."""
+    rest, out = _bare(line), set()
+    for s, name in _indicator_names():
+        rx = re.compile((r"" if s[:2] in ("미국", "한국", "중국", "유럽", "일본") else r"(?<![가-힣A-Za-z])(?<![가-힣] )") + re.escape(s))
+        if rx.search(rest):
+            out.add(name)
+            rest = rx.sub("|", rest)
+    return out
+
+
+SECTION_KINDS = ("morning", "us_close", "us_pre")            # 발표 결과 섹션이 있는 종류
+
+
+def scheduled(snaps: list[dict], snap: dict) -> list[tuple[datetime, str]]:
+    """앞 브리핑들(snaps) 일정에 있었고, 이 브리핑의 발표 결과 기간 안에 이미 발표된 핵심 지표 [(시각, 지표 이름)].
+    기간 시작: 아침은 직전 국내 브리핑, 미국 마감·프리뷰는 그 세션 날짜(뉴욕) 0시 (us_collect 와 같음)."""
+    from .config import market_of
+    now, kind = basis.as_of_dt(snap), snap.get("kind")
+    if not now or kind not in SECTION_KINDS:
+        return []
+    prior = [(basis.as_of_dt(s), s) for s in snaps if s and market_of(s.get("kind", "")) == market_of(kind) and "weekly" not in s.get("kind", "")]
+    prior = [(at0, s) for at0, s in prior if at0 and at0 < now and not (s.get("kind") == kind and at0.date() == now.date())]
+    if not prior:
+        return []
+    start = max(at0 for at0, _ in prior)
+    if kind != "morning":
+        et = (snap.get("us_session") or {}).get("et_date")
+        start = datetime.combine(date.fromisoformat(et) if et else now.astimezone(basis.ET).date(), dtime(0), basis.ET).astimezone(basis.KST)
+    out: dict[str, tuple[datetime, str]] = {}
+    for at0, s in prior:
+        if at0 < start - timedelta(hours=30):
+            continue
+        lines = [(str(x), at0.date()) for k in ("today_events", "tonight_events", "tonight_us") for x in s.get(k) or []]
+        lines += [(str(x), date.fromisoformat(d["date"])) for d in s.get("this_week_events") or [] for x in d.get("items") or []]
+        last = None
+        for line, day in lines:
+            m = EVENT_AT.match(line)
+            if not m or int(m["h"]) > 23 or "내일" in line[:4]:
+                continue
+            if m["md"]:
+                day = last = basis.label_date(line, at0.date()) or day
+            elif last and line in (s.get("tonight_us") or []):       # 앞 항목과 날짜가 같으면 시각만 적힘 (collect.tonight_us)
+                day = last
+            at = datetime.combine(day, dtime(int(m["h"]), int(m["m"])), basis.KST)
+            if start < at < now - timedelta(minutes=10):
+                for name in indicators_in(line):
+                    if KEY_RESULTS.search(name):
+                        out[name] = (at, name)
+    return sorted(out.values())
+
+
+EVENT_AT = re.compile(r"^(?P<md>\d{1,2}/\d{1,2}(?:\([월화수목금토일]\))?\s*)?(?P<h>\d{1,2}):(?P<m>\d{2})(?!\d)")
 
 KEY_RESULTS = re.compile(r"CPI|PCE|비농업 고용|실업률|미국 GDP|FOMC 금리 결정|신규 실업수당")     # 빠지면 경고할 핵심 지표
 
@@ -744,13 +878,7 @@ def structured(name: str, disp: str, k: datetime, rows: list[dict], labels: list
 def result_warnings(rels: list[dict], ff_rows: list[dict], start: datetime, now: datetime, targets=None) -> list[str]:
     """구조화 결과 전체를 일정과 대조 (어느 경로로 채웠든 같은 검사):
     1) 실제치가 일정의 이전치와 같음 2) 실제·예상·이전 크기가 3배 넘게 차이 3) 그날 일정의 핵심 지표 결과가 없음 4) 두 값에 라벨 없음."""
-    out, sched = [], {}
-    d = start.astimezone(econcal.ET).date()
-    while ff_rows and d <= now.astimezone(econcal.ET).date():
-        for it in econcal.parse_econ(ffcal.to_nasdaq_rows(ff_rows, d), econcal.econ_query_day(d)):
-            if it.get("kst") and start < it["kst"] <= now:
-                sched.setdefault(it["name"], []).extend(it.get("rows") or [])
-        d += timedelta(days=1)
+    out, sched = [], _sched_rows(ff_rows, start, now)
     for r in rels:
         rows, ttl = r.get("results") or [], r.get("title") or r.get("name", "")
         for x in rows:
@@ -762,7 +890,7 @@ def result_warnings(rels: list[dict], ff_rows: list[dict], start: datetime, now:
                     out.append(f"발표 결과 이상: {what} {n} {x['consensus' if n == '예상치' else 'previous']} 와 실제치 "
                                f"{x['actual']} 의 크기가 3배 넘게 차이 → 직접 확인")
             same = [s for s in sched.get(r.get("name"), []) if not (s.get("label") and x["label"]) or s["label"] == x["label"]]
-            # 결과의 이전치와도 같으면 동결 등 정상일 수 있어, 일정의 이전치와 같을 때 결과가 바뀐 이전치를 말하는지로 가름
+            # 결과의 이전치가 바뀐 값이면 suspect() 가 이미 '확인 못 함'으로 돌림. 여기 남는 것은 가를 근거가 없는 경우 → 경고
             if x["actual"] and any(_norm(s.get("previous")) == _norm(x["actual"]) for s in same) and "금리" not in ttl:
                 out.append(f"발표 결과 확인 필요: {what} 실제치 {x['actual']} 가 일정의 이전치와 똑같음 "
                            "(이전치를 실제치로 잡았을 수 있음) → 직접 확인")
@@ -857,12 +985,12 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
         ff_rows = []
     st = None
 
-    def fill(it, disp, k):
+    def fill(it, disp, k, doubted=False):
         nonlocal st
         if st is None:
             from . import flash
             st = flash.load_state()
-        return backup_fill(it, disp, k, ff_rows, now, settings, st, articles_of)
+        return backup_fill(it, disp, k, ff_rows, now, settings, st, articles_of, doubted)
     gap_warns: list[str] = []
     gaps = schedule_gaps(econ_failed, ff_rows, targets, start, now, {k[0] for k in items}, fill, gap_warns)
     # 12/24 긴급 [2]: 나스닥 응답은 왔는데 그날 일정(ForexFactory)에 있던 대상 지표가 빠졌으면 '결과 확인 못 함'
@@ -874,7 +1002,7 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
         gap_warns += g.pop("sanity", None) or []
     if not items:
         return earn + gaps, list(dict.fromkeys(earn_warns + gap_warns + result_warnings(gaps, ff_rows, start, now, targets)))
-    out, warns, reactions = [], [], {}
+    out, warns, reactions, ff_sched = [], [], {}, _sched_rows(ff_rows, start, now)
     for it in sorted(items.values(), key=lambda i: i["kst"]):
         disp, k = targets[it["name"]], it["kst"]
         when = f"{k.month}/{k.day} {k:%H:%M}"
@@ -898,6 +1026,24 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
                 continue
             warns.append(f"발표치 수집 실패: {title(disp, k)} ({when} 발표) - 나스닥 일정 미갱신, 기사 2곳 일치 없음"
                          + (f", {why}" if why else "") + " → 본문엔 '결과 확인 못 함'")
+            out.append(unconfirmed(it["name"], title(disp, k), when, REASON_SOURCES))
+            continue
+        labs = _labels(it, disp, ff_rows)
+        lab_of = lambda s: s.get("label") or _ff_label(s, disp)                            # noqa: E731 - 전월비 일정 값을 전년비 줄에 대지 않게
+        near = [next((s for s in ff_sched.get(it["name"], []) if not (lab_of(s) and lab) or lab_of(s) == lab), {}) for lab in labs]
+        doubt = suspect(it["name"], it.get("rows") or [], near)
+        if doubt:                                         # 안정화 사례 2: 뒤바뀐 값은 본문에 쓰지 않고 관리자에게만
+            # 실제치를 비우고 이전치를 일정 값으로 바꾼 복사본으로 공식 출처 + 기사를 한 번 확인 (이전치가 수정된 정상 주를 살림)
+            again = [{**r, "actual": "", "previous": s.get("previous") or ("" if is_level(it["name"], r.get("actual")) else r.get("previous") or ""),
+                      **({"label": lab} if lab else {}), **({"ff_title": s["ff_title"]} if s.get("ff_title") else {})}
+                     for r, s, lab in zip(it.get("rows") or [], near, labs)]
+            got, why = fill({**it, "rows": again}, disp, k, True)
+            if got:
+                warns.append(f"발표 결과 값 의심: {title(disp, k)} ({when} 발표) - 나스닥 {doubt} → 다시 확인한 값을 본문에: {why}")
+                warns += got.pop("sanity", None) or []
+                out.append(got)
+                continue
+            warns.append(f"발표 결과 값 의심: {title(disp, k)} ({when} 발표) - {doubt}, {why} → 본문엔 '결과 확인 못 함', 직접 확인")
             out.append(unconfirmed(it["name"], title(disp, k), when, REASON_SOURCES))
             continue
         extra = []

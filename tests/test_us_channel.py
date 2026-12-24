@@ -150,6 +150,14 @@ def quotes(symbols):
     return rows, []
 
 
+def quotes_at(when):
+    """같은 시세를 when 에 찍힌 것으로 (안정화 사례 11: 30분 넘게 지난 시세는 발송 전 실패)."""
+    def get(symbols):
+        rows, errs = quotes(symbols)
+        return [{**r, "market_time": when.timestamp()} for r in rows], errs
+    return get
+
+
 def premarket(sym, et_day):
     return {"AAPL": {"price": 252.5, "prev_close": 250.0, "change": 2.5, "change_pct": 1.0},       # [임의]
             "NVDA": {"price": 176.4, "prev_close": 180.0, "change": -3.6, "change_pct": -2.0}}.get(sym)  # TSLA 없음 → 줄 생략
@@ -187,7 +195,7 @@ def test_us_close_after_weekend_is_not_ganbam():
 
 def test_us_pre_snapshot_and_template():
     now = _k(2026, 12, 18, 22, 45)                  # 뉴욕 08:45
-    snap = us_collect.build("us_pre", make_settings(), now, DEPS)
+    snap = us_collect.build("us_pre", make_settings(), now, {**DEPS, "quotes": quotes_at(_k(2026, 12, 18, 22, 35))})
     assert [r["symbol"] for r in snap["us_premarket"]] == ["NVDA", "AAPL"]      # 값 없는 TSLA 는 줄 없음
     text = TemplateWriter().write(snap, mood.pick_mood(snap))
     assert "프리마켓" in text and "엔비디아 176.40달러 🔽-2.00%" in text and "테슬라" not in text

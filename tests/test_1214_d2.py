@@ -12,7 +12,8 @@ DAY = date(2026, 12, 14)
 def test_other_streak_estimated_label():
     today = {"KOSPI": {"개인(억원)": -6000.0, "외국인(억원)": -3000.0, "기관(억원)": 1000.0}}          # [임의] 기타법인 없음 → 추정
     prev = {"KOSPI": {"개인(억원)": -5000.0, "외국인(억원)": -2000.0, "기관(억원)": 500.0}}            # [임의]
-    out = cc.other_streak(DAY, today, load=lambda d: prev if d == date(2026, 12, 11) else None)
+    flip = {"KOSPI": {"개인(억원)": 5000.0, "외국인(억원)": 2000.0, "기관(억원)": -500.0}}             # [임의] 그 앞날은 반대 방향 (비면 일수를 못 정함)
+    out = cc.other_streak(DAY, today, load={date(2026, 12, 11): prev, date(2026, 12, 10): flip}.get)
     t = out["KOSPI"]["text"]
     assert t.startswith("코스피 기타법인(추정) 2거래일 연속 순매수") and "큰" not in t and out["KOSPI"]["estimated"]
 

@@ -12,6 +12,8 @@ from pathlib import Path
 
 import yaml
 
+from . import numuse
+
 FILE = Path(__file__).with_name("phrases.yaml")
 REPORTED = re.compile(r"^(?:습니다|다)?\s?[\"'”’]?(?:고|며|는|면서|라고|라며)")      # 남의 말을 옮긴 꼴: '볼 필요가 있|다고'
 SKIP = re.compile(r"^(?:🧪 스냅샷 재현|⚠️ 정보 제공 목적)")
@@ -28,6 +30,7 @@ class Rule:
     bullet_only: bool = False
     need: re.Pattern | None = None
     allow: re.Pattern | None = None
+    owner: re.Pattern | None = None          # 숫자 바로 앞 이름이 이것일 때만 (numuse.owner)
 
 
 @dataclass(frozen=True)
@@ -49,7 +52,7 @@ def rules() -> dict[str, Rule]:
     c = lambda p: re.compile(p) if p else None                                            # noqa: E731
     out = {r["id"]: Rule(r["id"], r["class"], re.compile(r["pattern"], re.I if r["id"] == "domain" else 0), r["why"],
                          bool(r.get("quote_ok")), bool(r.get("drop")), bool(r.get("bullet_only")), c(r.get("need")),
-                         c(r.get("except"))) for r in raw}
+                         c(r.get("except")), c(r.get("owner"))) for r in raw}
     assert len(out) == len(raw), "phrases.yaml id 중복"
     return out
 
@@ -70,6 +73,8 @@ def line_hits(line: str, only: tuple[str, ...] = ()) -> list[Hit]:
             if r.quote_ok and REPORTED.match(flat[m.end():m.end() + 8]):
                 continue
             if r.allow and r.allow.search(flat[max(0, m.start() - 3):m.end()]):
+                continue
+            if r.owner and not r.owner.search(numuse.owner(flat, m.start())):
                 continue
             out.append(Hit(r.id, r.cls, m.group(0).strip(), st, r.why))
             break

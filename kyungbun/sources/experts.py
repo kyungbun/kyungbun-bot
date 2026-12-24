@@ -17,7 +17,7 @@ from urllib.parse import urlparse
 
 import requests
 
-from .. import freshness
+from .. import freshness, numuse
 from . import req_timeout, sleep as budget_sleep
 
 URL = "https://naverapihub.apigw.ntruss.com/search/v1/news"
@@ -65,21 +65,53 @@ def press_name(url: str) -> str:
 
 
 # 12/22 [10]: 밸류에이션 숫자 상식 범위 [실제: 사용자 전달 12/22 전문가 시각 '코스피 12개월 선행 PER 3.5배']
-# 지수·대형주 기준 대략: PER 5~40배, PBR 0.3~5배 (벗어나면 기사 오기·단위 착오 가능성 → 쓰지 않거나 검수 경고)
-VALUATION_RANGE = {"PER": (5.0, 40.0), "PBR": (0.3, 5.0)}
-VALUATION = re.compile(r"(?P<kind>P/?E(?:R)?|P/?B(?:R)?|주가수익비율|주가순자산비율)[^.\n%]{0,20}?(?P<v>\d+(?:\.\d+)?)\s?배")
+# 범위 표는 저장소에 이것 하나 (안정화 사례 10). 지수는 벗어나면 기사 오기·단위 착오, 개별 종목은 3~4배도 있을 수 있어 넓게
+VALUATION_RANGE = {"지수": {"PER": (5.0, 40.0), "PBR": (0.3, 5.0)}, "종목": {"PER": (5.0, 100.0), "PBR": (0.2, 30.0)}}
+VALUATION = re.compile(r"(?<![A-Za-z])(?P<kind>P/?E(?:R)?|P/?B(?:R)?|주가수익비율|주가순자산비율)(?P<gap>[^.\n%]{0,20}?)(?P<v>\d+(?:\.\d+)?)\s?배")
+INDEX_WORD = re.compile(r"코스피|코스닥|(?:국내|한국|미국)\s?증시|S&P\s?500|나스닥|다우|지수")
+SECTOR_WORD = re.compile(r"종목|상장사|기업|업종|[가-힣]+(?<!이번)(?<!다음)(?<!지난)(?<!전)주(?=[\s은는이가의도])")
 
 
-def valuation_problems(text: str) -> list[str]:
+def _scope(before: str, after: str) -> str:
+    """배수 앞에서 가장 가까운 말이 지수면 '지수', 종목·업종이면 '종목'. 앞에 없으면 뒤에 나온 지수 이름으로."""
+    from .. import usnews
+    from ..collect import KR_STOCK_CODES
+    names = [m.end() for m in INDEX_WORD.finditer(before)]
+    stocks = [m.end() for m in SECTOR_WORD.finditer(before)] + [before.rfind(n) + len(n) for n in [*KR_STOCK_CODES, *usnews.us_names()] if n in before]
+    if names or stocks:
+        return "지수" if max(names, default=-1) > max(stocks, default=-1) else "종목"
+    return "지수" if INDEX_WORD.search(after) else "종목"
+
+
+def _values(sent: str):
+    """(지표, 값, 쓰임, 앞 문맥, 뒤 문맥): 지표 이름 뒤 첫 배수. 비교 배수가 값을 꾸미면 그 값도 봄 ('평균의 0.4배인 3.5배')."""
+    for m in VALUATION.finditer(sent):
+        use, v, after = numuse.multiple(m["gap"], sent[m.end():]), m["v"], sent[m.end():]
+        yield m["kind"], v, use, sent[: m.start()], after
+        n = re.match(r"인\s(\d+(?:\.\d+)?)\s?배", after)
+        if use == numuse.MULTIPLE and n:
+            yield m["kind"], n[1], numuse.multiple("", after[n.end():]), sent[: m.start()], after[n.end():]
+
+
+def valuation_checks(text: str) -> list[tuple[str, str]]:
+    """[(지수|종목|쓰임 모름, 'PER 3.5배 (상식 범위 5~40배 밖)')] 범위를 벗어난 배수만. 문장마다 무엇의 배수인지 가름.
+    비교·증가 배수('평균보다 1.2배', '1.5배로 뛰었다')는 보지 않고, 지표 값인지 확실하지 않으면 '쓰임 모름' → 경고만 (numuse.multiple)."""
     out = []
-    for m in VALUATION.finditer(text or ""):
-        k = m["kind"].replace("/", "").upper()
-        kind = "PER" if k.startswith("PE") or k == "주가수익비율" else "PBR"
-        lo, hi = VALUATION_RANGE[kind]
-        v = float(m["v"])
-        if not lo <= v <= hi:
-            out.append(f"{kind} {m['v']}배 (상식 범위 {lo:g}~{hi:g}배 밖)")
+    for sent in re.split(r"(?<=[다요])\.\s*|\n", text or ""):
+        for name, v, use, before, after in _values(sent):
+            if use == numuse.MULTIPLE:
+                continue
+            k = name.replace("/", "").upper()
+            kind = "PER" if k.startswith("PE") or k == "주가수익비율" else "PBR"
+            scope = _scope(before, after)
+            lo, hi = VALUATION_RANGE[scope][kind]
+            if not lo <= float(v) <= hi:
+                out.append((scope if use == numuse.VALUE else "쓰임 모름", f"{kind} {v}배 (상식 범위 {lo:g}~{hi:g}배 밖)"))
     return out
+
+
+def valuation_problems(text: str, scope: str | None = None) -> list[str]:
+    return [why for s, why in valuation_checks(text) if scope in (None, s)]
 
 
 def known_press(source: str) -> bool:
@@ -129,7 +161,9 @@ def parse_items(data: dict) -> list[dict]:
         link = it.get("link", "")
         if not known_press(press_name(it.get("originallink") or link)):
             continue                     # 12/22 [8]: 매체명을 모르는 출처(도메인)는 전문가 코멘트로 쓰지 않음
-        val = valuation_problems(f"{title} {desc}")
+        if valuation_problems(f"{title}\n{desc}", "지수"):
+            continue                     # 지수 PER 3.5배 같은 이상값이 든 발언은 쓰지 않음 (안정화 사례 10)
+        val = valuation_problems(f"{title}\n{desc}")
         rows.append({**expert, "headline": title, "summary": desc,
                      **({"valuation_warnings": val} if val else {}),
                      "source": press_name(it.get("originallink") or link),

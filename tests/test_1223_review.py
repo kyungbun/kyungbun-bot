@@ -8,7 +8,7 @@ from kyungbun import phrases, collect, newsclean, regen, remarks, repeat, us_col
 from kyungbun.writer import TemplateWriter
 from tests.test_bot_flow import make_settings as kr_settings
 from tests.test_morning_events import item
-from tests.test_us_channel import DEPS, _k, make_settings, quotes
+from tests.test_us_channel import DEPS, _k, make_settings, quotes, quotes_at
 
 KST = ZoneInfo("Asia/Seoul")
 NOW_PRE = _k(2026, 12, 18, 22, 45)                     # 금 22:45 = 뉴욕 08:45 [실제: 달력]
@@ -37,7 +37,7 @@ def kr_bars_of(sym):                                   # 12/23 [1]: KRX 일봉 (
 
 def _pre_snap(news=NEWS):
     deps = dict(DEPS, premarket=premarket, news=lambda: news, quotes_macro=quotes, closing_snapshot=CLOSING,
-                stock_of=stock_of, kr_bars_of=kr_bars_of, next_night=["12/21(월) 22:30 🇺🇸 미국 PCE"])
+                quotes=quotes_at(_k(2026, 12, 18, 22, 35)), stock_of=stock_of, kr_bars_of=kr_bars_of, next_night=["12/21(월) 22:30 🇺🇸 미국 PCE"])
     return us_collect.build("us_pre", make_settings(), NOW_PRE, deps)
 
 
@@ -47,8 +47,8 @@ def test_us_pre_enriched_sections_pass_validation():
     assert [m["name"] for m in snap["us_premarket_movers"]] == ["엔비디아"]             # ±3% 이상만
     assert snap["us_premarket_movers"][0]["source"] == "한국경제"
     assert [r["name"] for r in snap["us_macro"]] == ["미국 10년물 금리", "달러인덱스"]
-    # 12/23 [4]: 지금 쪽 시각은 수집 시각(22:45)이 아니라 시세 시각 (quotes 의 market_time 06:29 [임의])
-    assert snap["futures_since_closing"][0]["text"] == "나스닥100 선물 16:00 -0.64% → 06:29 +1.01%"
+    # 12/23 [4]: 지금 쪽 시각은 수집 시각(22:45)이 아니라 시세 시각 (quotes_at 의 22:35 [임의])
+    assert snap["futures_since_closing"][0]["text"] == "나스닥100 선물 16:00 -0.64% → 22:35 +1.01%"
     assert snap["kr_link"]["sector"] == "반도체" and [k["name"] for k in snap["kr_link"]["kr"]] == ["삼성전자", "SK하이닉스"]
     text = TemplateWriter().write(snap, "flat")
     for head in ("🔄 국내 마감 때 대비", "📰 프리마켓 재료", "💵 금리·달러", "🇰🇷 오늘 국내 장과 연결", "📅 내일 밤 일정"):

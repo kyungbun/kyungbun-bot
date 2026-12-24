@@ -17,12 +17,12 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import basis, invariants, ledger, releases
+from . import basis, invariants, ledger, releases, streaks
 from .config import ALL_KINDS, DATA_DIR, KIND_LABEL, market_of
 
-START = date(2026, 12, 7)
+START = streaks.FIRST_RECORD
 CLASSES = {"A": "기준일·기준가", "B": "앞선 값 재사용", "C": "연속·누적·수급", "D": "발표 결과", "E": "일정·날짜", "F": "반복", "G": "말투",
-           "H": "내부 문구", "I": "형식", "J": "출처·내용", "K": "운영(시세 시각)"}
+           "H": "내부 문구", "I": "형식", "J": "출처·내용", "K": "운영(시세 시각)", "L": "빠진 내용"}
 BUDGET = 140                 # 초 (배포 뒤 점검은 항목당 3분 제한)
 SNAP_NAME = re.compile(r"^(\d{4}-\d\d-\d\d)_(\d{4})_(\w+)\.json$")
 CASES = 3
@@ -66,25 +66,15 @@ class Data:
         got = self.snaps.get(Path(d.get("snapshot_path") or "").name)
         return got[3] if got else _read(d.get("snapshot_path"))
 
+    def morning(self, snap: dict) -> dict | None:
+        """같은 날 아침 스냅샷 (장중·마감이 옮긴 아침 값 대조용)."""
+        if snap.get("kind") not in ("early", "midday", "closing"):
+            return None
+        return next((s for day, _, k, s in reversed(self.snaps.values()) if k == "morning" and day.isoformat() == str(snap.get("as_of"))[:10]), None)
+
     def scheduled(self, snap: dict) -> list[tuple[datetime, str]]:
-        """앞 브리핑 일정에 있었고, 그 뒤 이 브리핑 전에 발표된 핵심 지표 (아침·미국 마감만: 발표 결과를 싣는 브리핑)."""
-        now, kind = basis.as_of_dt(snap), snap.get("kind")
-        if not now or kind not in ("morning", "us_close"):
-            return []
-        out = {}
-        for day, _, k, s in self.snaps.values():
-            at0 = basis.as_of_dt(s)
-            if not at0 or market_of(k) != market_of(kind) or not (now - timedelta(hours=30) <= at0 < now):
-                continue
-            for line in [*(s.get("today_events") or []), *(s.get("tonight_events") or [])]:
-                m = invariants.HHMM.match(str(line))
-                if not m or not releases.KEY_RESULTS.search(str(line)) or int(m[1]) > 23 or "내일" in str(line)[:4]:
-                    continue
-                d = (basis.label_date(str(line), at0.date()) if invariants.DATED.match(str(line)) else None) or at0.date()
-                at = datetime(d.year, d.month, d.day, int(m[1]), int(m[2]), tzinfo=basis.KST)
-                if at0 < at < now - timedelta(minutes=10):
-                    out[releases.KEY_RESULTS.search(str(line)).group(0)] = (at, str(line))
-        return list(out.values())
+        """앞 브리핑 일정에 있었고 이 브리핑 전에 발표된 핵심 지표 (발송 전 검사와 같은 releases.scheduled)."""
+        return releases.scheduled([s for _, _, _, s in self.snaps.values()], snap)
 
 
 us_day = invariants.us_day
@@ -92,7 +82,7 @@ us_day = invariants.us_day
 
 def _prev_records(data: Data, snap: dict, holidays) -> dict:
     """전날 마감 수급 기록: 상태 파일에 있으면 그것, 없으면(12/24 이전) 스냅샷들로 다시 셈."""
-    from . import closingctx, state, streaks
+    from . import closingctx, state
     if snap.get("flow_records_prev"):
         return snap["flow_records_prev"]
     now = basis.as_of_dt(snap)
@@ -123,7 +113,7 @@ def run(settings, since: date = START, data_dir: Path | None = None, budget: flo
     t0, data = clock(), Data(data_dir or DATA_DIR, since)
     holidays = getattr(settings, "extra_holidays", ()) or ()
     out = {"snapshots": {}, "drafts": {}, "replay": {}, "cases": {k: defaultdict(list) for k in ("snapshots", "drafts", "replay")},
-           "counts": Counter(), "skipped": [], "errors": []}
+           "counts": Counter(), "skipped": [], "errors": [], "sent": {"blocked": 0, "suspect": [], "phrase": 0}}
     prev_cache: dict = {}
 
     def prev_of(snap):
@@ -161,11 +151,12 @@ def run(settings, since: date = START, data_dir: Path | None = None, budget: flo
         before = [x for x in sent[day] if market_of(x["kind"]) == market_of(d["kind"]) and x["kind"] != d["kind"]]
         try:
             for text in dict.fromkeys(t for t in (d.get("original"), d.get("text")) if t):
-                found = invariants.check(text, snap, data.close, prev_of(snap), data.scheduled(snap), before, holidays)
+                found = invariants.check(text, snap, data.close, prev_of(snap), data.scheduled(snap), before, holidays, data.morning(snap))
                 add("drafts", item, found, seen_by["d", item])
         except Exception as e:  # noqa: BLE001 - 한 건이 깨져도 나머지는 계속
             out["errors"].append(f"{item} 초안: {type(e).__name__}: {e}")
         if d.get("status") == "published":
+            _judge_sent(out["sent"], item, d["text"], snap, (data, prev_of(snap), before, holidays))
             sent[day].append({"kind": d["kind"], "label": KIND_LABEL[d["kind"]], "entries": ledger.entries(d["text"])})
     # 3) 같은 스냅샷을 새 코드로 (숫자 줄). 한마디 기록 파일은 건드리지 않음
     items = sorted({(day, kind) for day, _, kind, _ in data.snaps.values() if day >= since}, reverse=True)
@@ -186,13 +177,36 @@ def run(settings, since: date = START, data_dir: Path | None = None, budget: flo
                 remarks.add = add_real
             out["counts"]["replay"] += 1
             found = [*invariants.snapshot_findings(snap, data.close),
-                     *invariants.check(text, snap, data.close, prev_of(snap), data.scheduled(snap), None, holidays)]
+                     *invariants.check(text, snap, data.close, prev_of(snap), data.scheduled(snap), None, holidays, data.morning(snap))]
             add("replay", item, found, seen_by["r", item])
         except Exception as e:  # noqa: BLE001
             out["errors"].append(f"{item} 재현: {type(e).__name__}: {e}")
     out["seconds"] = round(clock() - t0, 1)
     out["commit"] = _commit()
     return out
+
+
+def _judge_sent(box: dict, item: str, text: str, snap: dict, ctx) -> None:
+    """실제로 나간 글에 지금 검사를 돌려 ❌ 가 뜨는 글과 오탐 의심을 셈.
+    오탐 의심 = 저장된 값·달력으로 다시 계산해 틀렸다고 확인되지 않은 ❌ (맞는 글인지는 기계가 정할 수 없어 '의심'). 그중 금지 문구 규칙(G·H·I)은 따로 셈."""
+    from . import validate
+    data, prev, before, holidays = ctx
+    found = [f for f in invariants.check(text, snap, data.close, prev, data.scheduled(snap), before, holidays, data.morning(snap)) if f.level == invariants.FAIL]
+    found += [invariants.Finding(k, invariants.FAIL, w) for k, ws in (("E", validate.check_day_scope(text)), ("K", validate.check_futures_times(text, snap))) for w in ws]
+    box["blocked"] += bool(found)
+    doubt = [f for f in found if not f.proven]
+    box["phrase"] += sum(f.cls in "GHI" for f in doubt)
+    box["suspect"] += [(f.cls in "GHI", f"{item}: [{f.cls}] {f.why}") for f in doubt]
+
+
+def sent_line(res: dict) -> list[str]:
+    """요약 맨 위: 정상 발송본이 막히는지 (DM 이 잘려도 첫 줄은 남음)."""
+    n, box = res["counts"]["published"], res["sent"]
+    if not n:
+        return ["[발송본 오탐] 발송본 0개 → 확인 못 함"]
+    k = len(box["suspect"])
+    out = [f"[발송본 오탐] 발송본 {n}개 중 ❌ 뜬 글 {box['blocked']}개, 오탐 의심 {k}건 (다시 계산해 틀렸다고 확인되지 않은 ❌, 그중 금지 문구 {box['phrase']}건)"]
+    return out + [f"  의심 {w[:170]}" for _, w in sorted(box["suspect"], key=lambda x: x[0])[:CASES]]
 
 
 def _commit() -> str:
@@ -210,7 +224,7 @@ def totals(res: dict, col: str) -> Counter:
 def report(res: dict, since: date = START) -> str:
     c = res["counts"]
     s, d, r = (totals(res, k) for k in ("snapshots", "drafts", "replay"))
-    out = [f"[audit] {since.isoformat()} 이후 스냅샷 {c['snapshots']}개 · 초안 {c['drafts']}개 · 발송본 {c['published']}개 · "
+    out = [*sent_line(res), f"[audit] {since.isoformat()} 이후 스냅샷 {c['snapshots']}개 · 초안 {c['drafts']}개 · 발송본 {c['published']}개 · "
            f"새 코드 재현 {c['replay']}개 ({res['seconds']}초, AI·외부 요청 없음)",
            "종류별 건수: 저장된 값 / 그때 글(수정 전) → 새 코드(수정 후)"]
     out += [f"{k} {n}: {s[k]} / {d[k]} → {r[k]}" for k, n in CLASSES.items()]

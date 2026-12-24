@@ -23,6 +23,8 @@ def _history(days, value):
     for _ in range(days):
         d = previous_trading_day(d)
         prev[d] = {"KOSPI": {"외국인(억원)": value, "기관(억원)": 1, "개인(억원)": -1}}
+    # 그 앞은 반대 방향인 하루 [임의]: 기록이 비면 일수를 확정할 수 없어 쓰지 않으므로 (안정화 사례 4)
+    prev[previous_trading_day(d)] = {"KOSPI": {"외국인(억원)": -value, "기관(억원)": 1, "개인(억원)": -1}}
     return lambda day: prev.get(day)
 
 

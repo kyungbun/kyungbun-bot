@@ -254,8 +254,10 @@ def test_run_outside_window_is_test_mode(setup, tmp_path, monkeypatch):
     assert kb[0].callback_data == f"okl:{d.id}:{d.version}"
     q.data = kb[0].callback_data                                       # 한 번 더 누르면 발송 시도
     asyncio.run(b.on_button(update_for(ADMIN, callback_query=q), SimpleNamespace(bot=fbot)))
-    # 이 예전 스냅샷 재현엔 '[실제 값 없음]' 블록이 있어 발송은 막힘 (발송 가능 경로는 live 테스트에서)
-    assert "실제 값 없음" in fbot.sent[-1].text and not [m for m in fbot.sent if m.chat_id == CHANNEL]
+    # 안정화 사례 16: 오늘 스냅샷은 빠진 값이 있어도 발송됨 (본문에 '[실제 값 없음]' 블록 없이, 빠진 값은 관리자 메모로)
+    sent = [m.text for m in fbot.sent if m.chat_id == CHANNEL and hasattr(m, "text")]
+    assert b.store.get(d.id).status == PUBLISHED and sent and not any("실제 값 없음" in t for t in sent)
+    assert any("그날 기록에 없는 값 (본문에 쓰지 않음)" in t for t in info)
     assert b.in_window("morning", IN_WINDOW) and not b.in_window("morning", datetime(2026, 12, 6, 7, 50, tzinfo=ZoneInfo("Asia/Seoul")))
 
 
@@ -530,9 +532,12 @@ def test_morning_at_0745_still_close(monkeypatch):
     assert snap["basis"]["us_close"] == "12/7(월) 미국 종가 기준" and rows[0]["basis"] == "미국 종가"
 
 
-def test_repeat_warning_shown_but_not_blocking(setup):
+def test_repeat_warning_shown_but_not_blocking(setup, monkeypatch):
     """직전 발송본과 같은 첫 문장 → 검수 요청에 ⚠️ 경고로만 (검증 통과 유지, 자동 발송 조건에 안 들어감). 문장 [임의]"""
     b, fbot, jq = setup
+    make = botmod.build_snapshot                     # 이 예전 스냅샷엔 섹션 상태 기록이 없어 '확인 못 함' 경고(L)가 하나 더 생김 → 해당 없음으로 [임의]
+    monkeypatch.setattr(botmod, "build_snapshot", lambda *a: {**make(*a), "coverage": {
+        k: {"state": "none", "why": "[임의]"} for k in ("flows", "morning_signal", "tonight")}})
     first = TemplateWriter().write(json.loads((FIX / "snapshot_closing.json").read_text(encoding="utf-8")), "up")
     old = b.store.new("closing", first, "up", "2026-12-04T16:00:00+09:00", "2026-12-04T17:30:00+09:00")
     old.status = PUBLISHED

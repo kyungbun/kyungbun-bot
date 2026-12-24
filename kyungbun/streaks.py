@@ -11,6 +11,7 @@ from datetime import date
 
 from .basis import previous_trading_day
 
+FIRST_RECORD = date(2026, 12, 7)   # 서버에 마감 수급이 저장되기 시작한 날. 이보다 앞은 기록이 없는 게 정상
 LOOKBACK = 60                 # 거슬러 보는 거래일 (기록이 끊기면 바로 멈춤)
 ACTORS = (("외국인", "외국인(억원)"), ("기관", "기관(억원)"), ("개인", "개인(억원)"), ("기타법인", None))
 INVESTORS3 = ACTORS[:3]
@@ -40,15 +41,17 @@ def side_of(v: float) -> str:
 
 def count(today_value: float | None, prev, include_today: bool) -> dict | None:
     """prev: 최근 → 과거 순서의 (날짜, 값, 수급 dict). 반환 {days, side, sign, amounts:[(날짜, 값)], total, ended}.
-    ended: 'flip'(반대 방향·0 으로 끊김) / 'missing'(그날 값 없음 → 일수는 최소값) / 'cap'(LOOKBACK 까지 이어짐)."""
-    amounts, sign, ended, used = [], 0, "cap", []
+    ended: 'flip'(반대 방향·0 으로 끊김) / 'missing'(그날 값 없음 → 일수는 최소값) / 'cap'(LOOKBACK 까지 이어짐).
+    (records() 는 값 없는 날이 FIRST_RECORD 보다 앞이면 'start' = 기록을 시작한 날까지 빠짐없이 이어짐으로 바꿈.
+    그 뒤의 빈 날은 몇 개가 비었든, 앞에 기록이 있든 없든 'missing')"""
+    amounts, sign, ended, used, gap = [], 0, "cap", [], None
     if include_today:
         if not today_value:
             return None
         sign = 1 if today_value > 0 else -1
     for d, v, f in prev:
         if v is None:
-            ended = "missing"
+            ended, gap = "missing", d.isoformat()
             break
         if not v or (sign and v * sign < 0):
             ended = "flip"
@@ -59,7 +62,7 @@ def count(today_value: float | None, prev, include_today: bool) -> dict | None:
     if not include_today and not amounts:
         return None
     return {"days": len(amounts) + (1 if include_today else 0), "sign": sign, "side": side_of(sign), "past": amounts,
-            "used": used, "ended": ended}
+            "used": used, "ended": ended, "gap": gap}
 
 
 class _Days:
@@ -87,11 +90,28 @@ def records(today: date, flows: dict, load, holidays=(), *, include_today: bool,
             r = count(now, ((d, value(pf.get(code), key), pf.get(code)) for d, pf in days), include_today)
             if not r:
                 continue
+            if r["ended"] == "missing" and date.fromisoformat(r["gap"]) < FIRST_RECORD:
+                r["ended"] = "start"
             est = key is None and (estimated(f) or any(estimated(x) for x in r["used"]))
             amounts = ([(today.isoformat(), float(now))] if include_today else []) + r["past"]
             out.append({"code": code, "actor": actor, "label": actor + ("(추정)" if est else ""), "days": r["days"],
                         "side": r["side"], "sign": r["sign"], "amounts": amounts, "total": round(sum(a for _, a in amounts), 1),
-                        "amount": now, "estimated": est, "ended": r["ended"]})
+                        "amount": now, "estimated": est, "ended": r["ended"], "gap": r["gap"]})
+    return out
+
+
+def known(recs: list[dict], min_days: int, notes: list[str] | None = None, index_name=None) -> list[dict]:
+    """일수를 확정할 수 있는 기록만. 중간 날 마감 수급이 없으면 일수·누적은 최소값일 뿐이라 본문에 쓰지 않고 검수 메모로 (안정화 사례 4).
+    메모는 최소값이 min_days 보다 짧아도 남김 (실제로는 길 수 있음)."""
+    out = []
+    for r in recs:
+        if r["ended"] != "missing":
+            if r["days"] >= min_days:
+                out.append(r)
+        elif notes is not None:
+            d = date.fromisoformat(r["gap"])
+            notes.append(f"{(index_name or {}).get(r['code'], r['code'])} {r['label']} 연속 {r['side']} 일수 확인 못 함: "
+                         f"{d.month}/{d.day} 마감 수급 기록 없음 (최소 {r['days']}일) → 본문에 쓰지 않음")
     return out
 
 
@@ -111,10 +131,10 @@ def turn_tail(days: int, prev_side: str, side: str) -> str:
 
 # ---- 하루 기록 (마감 뒤 저장 → 다음 날 이어지는지 검사) ----
 def closing_record(today: date, flows: dict, load, holidays=()) -> dict:
-    """{code: {actor: {days, side, total, ended}}} 마감 확정치 기준 (상태 파일 flow_records)."""
+    """{code: {actor: {days, side, total, ended, gap}}} 마감 확정치 기준 (상태 파일 flow_records)."""
     out: dict = {}
     for r in records(today, flows, load, holidays, include_today=True):
-        out.setdefault(r["code"], {})[r["actor"]] = {k: r[k] for k in ("days", "side", "total", "ended")}
+        out.setdefault(r["code"], {})[r["actor"]] = {k: r[k] for k in ("days", "side", "total", "ended", "gap")}
     return out
 
 

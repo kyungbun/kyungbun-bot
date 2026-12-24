@@ -14,7 +14,7 @@ from .config import DATA_DIR, Settings
 from .basis import is_trading_day, next_trading_day, previous_trading_day
 from zoneinfo import ZoneInfo
 
-from . import basis, freshness, newsclean, relevance, state
+from . import basis, coverage, freshness, newsclean, relevance, state
 from .sources import cnn, dart, econcal, experts, fed, naver, news, yahoo, halts
 
 KR_INDEXES = ["KOSPI", "KOSDAQ"]
@@ -125,6 +125,8 @@ def recheck_morning_us(m: dict, day: date, folder: Path | None = None, bars_of=N
         if not us_day:
             continue
         want = previous_us_trading_day(us_day)
+        if r.get("base_date") == want.isoformat():
+            continue                                  # 기준 날짜가 맞는 값은 분배금까지 반영됨 → 종가끼리 다시 계산하면 오히려 틀림
         prev = _prev_close_from_snapshots(r["symbol"], want, folder)
         if prev is None and bars_of is not None:
             try:
@@ -132,13 +134,16 @@ def recheck_morning_us(m: dict, day: date, folder: Path | None = None, bars_of=N
                 prev = bar[0] if bar else None
             except Exception:  # noqa: BLE001
                 prev = None
-        if not prev:
+        old = r["change_pct"]
+        if not prev:                                  # 맞는지 알 수 없는 값은 옮겨 쓰지 않음 (안정화 사례 3)
+            notes.append(f"아침 {r.get('name') or r['symbol']} {old:+.2f}%: {want:%m/%d} 종가를 못 찾아 확인 못 함 → 이 브리핑에서 쓰지 않음")
+            basis.drop_change(r, f"{want:%m/%d} 종가 없음")
             continue
         new = (r["price"] / prev - 1) * 100
-        old = r["change_pct"]
         if abs(new - old) <= 0.05:
+            r["base_date"] = want.isoformat()         # 기준 날짜를 확인함
             continue
-        r.update(change_pct=new, prev_close=prev, change=r["price"] - prev, prev_close_date=want.isoformat(),
+        r.update(change_pct=new, prev_close=prev, change=r["price"] - prev, prev_close_date=want.isoformat(), base_date=want.isoformat(),
                  rechecked_from=round(old, 2))
         name = r.get("name") or r["symbol"]
         shown = f"{old:+.2f}%" in (sent_text or "")
@@ -349,6 +354,31 @@ def _flows(errors):
     return out
 
 
+def _section_states(snap: dict, day: date, settings: Settings) -> dict[str, tuple[str, str]]:
+    """비어 있는 섹션이 '해당 없음'인 경우와 실패 이유 (나머지 빈 섹션은 coverage 가 '값을 못 받음'으로 봄)."""
+    kind, out = snap["kind"], {}
+    if kind == "weekly":
+        if snap.get("next_week_events_failed"):
+            out["next_week"] = (coverage.FAILED, "일정을 못 받음")
+        elif not snap.get("next_week_events"):
+            out["next_week"] = (coverage.NONE, "일정 0건")
+        return out
+    if kind == "morning":
+        return out
+    if not is_trading_day(day, settings.extra_holidays):
+        return {k: (coverage.NONE, "국내 휴장") for k in ("kr_indexes", "flows", "since_morning", "morning_signal")}
+    if kind == "midday" and not snap.get("since_morning"):
+        out["since_morning"] = (coverage.FAILED, "오늘 아침 스냅샷 없음")
+    if kind == "closing" and not snap.get("morning_vs_close"):
+        out["morning_signal"] = (coverage.FAILED, "아침 신호 값(EWY·필라델피아 반도체) 또는 코스피 종가 없음")
+    return out
+
+
+def _prev_flow_records(day: date, settings: Settings) -> dict:
+    """전 거래일 마감 때 저장한 연속·누적 기록. 불변 조건이 장중·마감 글의 일수가 이 기록에서 이어지는지 봄 (안정화 사례 4)."""
+    return state.load(previous_trading_day(day, settings.extra_holidays)).get("flow_records") or {}
+
+
 def _same_prev_close(day: date, rows: list[dict]) -> list[str]:
     """아침에 저장한 전일 종가가 있으면 그 기준으로 등락을 맞추고, 없으면 지금 값으로 저장."""
     prev = state.load(day).get("prev_close") or {}
@@ -401,6 +431,21 @@ def _fut_halted(r: dict, now: datetime) -> bool:
     return bool(pts) and now.timestamp() - pts > FUT_STALE_SEC
 
 
+def halted_label(ts: float, tz) -> str:
+    t = datetime.fromtimestamp(ts, tz)
+    return f"휴장 전 마지막 시세 {_day_label(t.date())} {t:%H:%M}"
+
+
+def mark_halted(rows: list[dict], now: datetime, tz) -> None:
+    """원자재(WTI·금 등)도 선물이라 주말·휴장 중에는 멈춘 값: 줄 괄호에 시세 시각 (안정화 사례 12).
+    전에는 블록 제목의 수집 시각만 있어 [실제: 12/21(월) 아침 '12/21 07:45 기준'] 방금 시세처럼 보였음."""
+    for r in rows:
+        ts = r.get("market_time")
+        if r.get("symbol") in basis.COMMODITY and r.get("price") is not None and ts and now.timestamp() - ts > FUT_STALE_SEC:
+            tail = re.sub(r"^\d{1,2}/\d{1,2}\([월화수목금토일]\) 마감, ", "", r.get("vs") or "")
+            r["vs"] = halted_label(ts, tz) + (f", {tail}" if tail else "")
+
+
 def kr_open_basis(us_date: str, now: datetime, rows: list[dict] | None = None) -> str:
     """국장 출발 신호 블록 기준: EWY 는 미국 종가, 선물은 실시간 → 둘 다 밝힘 ('종가 기준' 블록으로 오인되지 않게).
     12/21: 선물은 실행 시각이 아니라 실제 시세 시각. 월요일·휴장 다음 날 07:45는 선물 재개(08:00) 전이라
@@ -412,7 +457,7 @@ def kr_open_basis(us_date: str, now: datetime, rows: list[dict] | None = None) -
         return f"EWY {us_date} 미국 종가 · 선물 {now.month}/{now.day} {now:%H:%M}"
     t = datetime.fromtimestamp(max(r["price_ts"] for r in fut), now.tzinfo)
     if any(_fut_halted(r, now) for r in fut):
-        return f"EWY {us_date} 미국 종가 · 선물 휴장 전 마지막 시세 {_day_label(t.date())} {t:%H:%M}"
+        return f"EWY {us_date} 미국 종가 · 선물 {halted_label(t.timestamp(), now.tzinfo)}"
     return f"EWY {us_date} 미국 종가 · 선물 {t.month}/{t.day} {t:%H:%M}"
 
 
@@ -466,8 +511,7 @@ def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors, since
                  f"{basis.us_session_label(base_day, today)} 미국 정규장 마감 이후")
         pts = s.get("price_ts")
         if pts and now.timestamp() - pts > FUT_STALE_SEC:  # 12/21 [1]: 선물 휴장 중(재개 08:00 전) → 마지막 시세 시각
-            pt = datetime.fromtimestamp(pts, tz)
-            label = f"휴장 전 마지막 시세 {_day_label(pt.date())} {pt:%H:%M}, " + label
+            label = f"{halted_label(pts, tz)}, " + label
         elif pts and now.timestamp() - pts > 5 * 60:   # 야후 선물 5분봉은 10분쯤 늦음 (12/10 확인) → 시세 시각을 밝힘
             label += f" · {datetime.fromtimestamp(pts, tz):%H:%M} 시세"
         r.update({"price": s["price"], "prev_close": s["base"], "change": s["change"], "change_pct": s["change_pct"],
@@ -857,6 +901,7 @@ def _us_last_session(errors) -> dict:
         pin_us_close(rows, d, errors)
         out["sectors"] = sorted([r for r in sectors if r.get("change_pct") is not None],
                                 key=lambda r: r["change_pct"], reverse=True)
+        out["bigtech"] = [r for r in big if r.get("change_pct") is not None]
     out["fear_greed"] = _try(errors, "cnn fear&greed", cnn.fear_greed)
     return out
 
@@ -968,7 +1013,7 @@ def _prev_close_from_snapshots(symbol: str, day: date, folder: Path | None = Non
             continue
         for k in ("global_markets", "us_indexes", "us_sectors"):
             for r in snap.get(k) or []:
-                if r.get("symbol") == symbol and r.get("price") and (
+                if r.get("symbol") == symbol and r.get("price") and r.get("basis") != "미국 장중" and (
                         r.get("pinned_to") == day.isoformat() or _et_date(r) == day):
                     return float(r["price"])
     return None
@@ -991,24 +1036,41 @@ def pin_us_close(rows: list[dict], us_day: date, errors: list[str], bars_of=None
             bars = {}
         if us_day not in bars:                        # 그날 일봉이 아직 없음 → 1일 시세의 가격 + 앞선 스냅샷의 직전 종가
             prev = (prev_close_of or _prev_close_from_snapshots)(r["symbol"], want)
-            if prev and r.get("price") and r["symbol"] not in yahoo.RATE_SYMBOLS:
-                basis.set_change(r, r["price"], prev, want)
+            if prev and r.get("price"):
+                basis.set_change(r, r["price"], prev, want, rate=r["symbol"] in yahoo.RATE_SYMBOLS)
                 r["prev_close_source"] = "앞선 스냅샷"
-            continue                                  # base_date 가 없으면 invariants 가 '기준 날짜 모름' 경고
+            else:                                     # 야후 등락률은 무엇과 비교한 것인지 모름 → 비움 (12/24 사례 1)
+                errors.append(f"미국 종가 기준 {r['symbol']}: {want:%m/%d} 종가 없음 → 등락률을 쓰지 않음")
+                basis.drop_change(r, f"{want:%m/%d} 종가 없음")
+            continue
         try:
             # 12/24 긴급: 야후 일봉에 직전 거래일이 빠지면 그 전날과 비교해 등락률이 하루 밀렸음
             # [실제: 12/24 작업 환경 야후 ^GSPC 1개월 일봉 12/18·12/21·12/23 (12/22 없음) → S&P500 +0.40%(12/21 7,349.16 대비)]
             c, base, base_day, src = basis.dated_base(r["symbol"], bars, us_day, prev_close_of or _prev_close_from_snapshots)
         except basis.BaseMissing as e:
             errors.append(f"미국 종가 기준 {r['symbol']}: {e} → 등락률을 쓰지 않음")
-            r["prev_unverified"] = f"{e.want:%m/%d} 종가 없음"
-            # 안정화 A: 기준을 모르는 등락률은 내보내지 않음 (틀린 +0.40% 보다 빈칸이 낫다)
-            r.update(change_pct=None, change=None, prev_close=None, **({"change_bp": None} if "change_bp" in r else {}))
+            basis.drop_change(r, f"{e.want:%m/%d} 종가 없음")       # 안정화 A: 틀린 +0.40% 보다 빈칸이 낫다
             continue
         if src != "일봉":
             r["prev_close_source"] = src
         basis.set_change(r, c, base, base_day, rate=r["symbol"] in yahoo.RATE_SYMBOLS)
         r["pinned_to"] = us_day.isoformat()
+
+
+def _us_stock_quotes(rows: list[dict], us_day: date, session: dict, errors: list[str], bars_of=None, prev_close_of=None) -> dict:
+    """기사에 나온 미국 종목 {이름: 줄}: 다른 미국 종가와 같은 규칙으로 기준 날짜를 고정 (안정화 사례 1)."""
+    for r in rows:
+        r["basis"] = "미국 종가" if _et_date(r) == us_day else "실시간"
+    pin_us_close(rows, us_day, errors, bars_of, prev_close_of)
+    live = [r for r in rows if r["basis"] == "실시간"]
+    errors += basis.rebase_live(live, {r.get("symbol") for r in live}, bars_of or yahoo.daily_bars,
+                                prev_close_of=prev_close_of or _prev_close_from_snapshots)
+    if session.get("intraday"):
+        for r in rows:
+            r["basis"] = "미국 장중"
+    keep = ("symbol", "name", "price", "prev_close", "change", "change_pct", "base_date", "pinned_to", "market_time", "basis",
+            "prev_unverified")
+    return {r["name"]: {**{k: r[k] for k in keep if k in r}, "session": session.get("date", "")} for r in rows}
 
 
 def mark_basis(rows: list[dict], us_day: date, tz) -> None:
@@ -1270,9 +1332,10 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["basis"] = {"us_close": f"{snap['us_session']['date']} 미국 종가 기준", "live": _hm(now),
                          "kr_previous": f"{snap['kr_previous_session']['date']} 종가 기준"}
         apply_us_intraday(snap, rows, now, settings.tz)       # 미국 장중 실행이면 '미국 장중 (HH:MM 기준)'
-        notes = basis.rebase_live([r for r in rows if r.get("basis") == "실시간" and not r.get("vs")], basis.LIVE_DAILY,
-                                  yahoo.daily_bars, yahoo.RATE_SYMBOLS)
+        notes = basis.rebase_live([r for r in rows if r.get("basis") == "실시간"], basis.LIVE_DAILY | US_CLOSE_SYMBOLS,
+                                  yahoo.daily_bars, yahoo.RATE_SYMBOLS, prev_close_of=_prev_close_from_snapshots)
         errors += notes
+        mark_halted(rows, now, settings.tz)
         rows = snap["global_markets"] = apply_futures_since_close(rows, now, settings.tz, errors)
         apply_seoul_fx(rows, today, kind, now, settings, errors)
         apply_btc_24h(rows, now, errors)
@@ -1317,8 +1380,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         if names:
             q, errs = yahoo.quotes([(usnews.us_names()[n], n) for n in names])
             errors += errs
-            snap["us_stock_quotes"] = {r["name"]: {"symbol": r.get("symbol"), "change_pct": r.get("change_pct"),
-                                                   "session": snap["us_session"]["date"]} for r in q}
+            snap["us_stock_quotes"] = _us_stock_quotes(q, us_day, snap["us_session"], errors)
         snap["disclosures"] = _dart(settings, errors, (now - timedelta(days=1)).date(), now.date())
         snap["expert_views"] = _experts(settings, kind, errors, now, max_age_hours=16, snap=snap)
     elif kind in ("early", "midday"):
@@ -1331,12 +1393,14 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
                                            if str(f.get("date") or "").replace("-", "")[:8] == today}
         from .closingctx import flow_lead, flow_runs, flow_turns
         snap["flow_lead"] = flow_lead(snap["investor_flows_intraday"])     # 수급 해석: 순매수 1위 주체 중심
+        snap["flow_records_prev"] = _prev_flow_records(now.date(), settings)
+        run_notes: list[str] = []
         try:                                       # 연속 순매수·순매도 기록이 장중에 깨졌으면 첫 문장의 중심으로
-            snap["flow_turns"] = flow_turns(now.date(), snap["investor_flows_intraday"], settings.extra_holidays)
+            snap["flow_turns"] = flow_turns(now.date(), snap["investor_flows_intraday"], settings.extra_holidays, notes=run_notes)
         except Exception as e:  # noqa: BLE001
             errors.append(f"수급 연속 기록 전환: {type(e).__name__}: {e}")
         try:                                       # 연속 기록이 이어지는 주체: 'N거래일 연속 흐름' (12/11)
-            snap["flow_runs"] = flow_runs(now.date(), snap["investor_flows_intraday"], settings.extra_holidays)
+            snap["flow_runs"] = flow_runs(now.date(), snap["investor_flows_intraday"], settings.extra_holidays, notes=run_notes)
         except Exception as e:  # noqa: BLE001
             errors.append(f"수급 연속 흐름: {type(e).__name__}: {e}")
         from .closingctx import flow_blocks             # 12/21 [16]: 시장별 수급 블록 (장중 잠정)
@@ -1370,7 +1434,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
                     pcts[n] = q["change_pct"]
         views, dropped = freshness.intraday_filter(views, kospi, pcts, now.timestamp())
         snap["expert_views"] = views
-        snap["review_notes"] = dropped + freshness.direction_warnings(views, kospi)
+        snap["review_notes"] = run_notes + dropped + freshness.direction_warnings(views, kospi)
         if kind == "early":
             snap["morning_followup"] = morning_followup(now.date(), settings, errors)
             snap.setdefault("review_notes", []).extend((snap["morning_followup"] or {}).pop("review_notes", []))
@@ -1411,8 +1475,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         # P1-4: 수급 1위 주체, 기타법인 연속, 장중 흐름, 테마의 결말, 아침 신호 대비, 속보 결말
         from . import closingctx
         if snap["investor_flows"]:
-            prev_rec = state.load(previous_trading_day(now.date(), settings.extra_holidays)).get("flow_records") or {}
-            snap["flow_records_prev"] = prev_rec         # 불변 조건: 오늘 연속·누적이 전날 마감 기록과 이어지는지
+            snap["flow_records_prev"] = _prev_flow_records(now.date(), settings)
             state.update(now.date(), closing_flows=snap["investor_flows"],     # 다음 날 'N일 연속' 판단용
                          flow_records=closingctx.streaks.closing_record(
                              now.date(), snap["investor_flows"], closingctx._load(None, None), settings.extra_holidays))
@@ -1421,6 +1484,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
                                      close_of=lambda code, d: naver.krx_close(code, d)))
         snap.setdefault("review_notes", []).extend(krx_rank_check(snap, now.date()))
         snap["review_notes"] += snap.pop("review_notes_morning", None) or []      # 12/24 [3]
+        snap["review_notes"] += snap.pop("review_notes_flow", None) or []         # 안정화 사례 4
         snap["bigcap"] = closingctx.bigcap_pool(snap)     # 대형주 흐름: 다른 섹션에 나온 종목 빼고 (already_sent 는 아래에서 다시)
         # 내일 체크포인트: 아침과 같은 일정 데이터 (다음 거래일 일정 + 다가오는 주요 일정 D-N)
         nxt = next_trading_day(now.date(), settings.extra_holidays)
@@ -1482,6 +1546,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
 
     if kind != "weekly":           # 12/21 [12]: 한마디가 휴장·남은 거래일을 말할 때 쓸 실제 값
         snap.update(trading_context(now.date(), settings.extra_holidays, kind))
+    else:                          # 안정화 사례 14: 일요일 글도 휴장 이름·날짜를 대조 (거래일 문장은 평일 글에만)
+        snap["kr_market_closures"] = trading_context(now.date(), settings.extra_holidays)["kr_market_closures"]
     if kind in ("early", "midday", "closing"):      # 12/24 [10]: 그 주 마지막 거래일 한마디는 주간 정리
         try:
             snap["week_wrap"] = week_wrap(now.date(), snap, settings.extra_holidays, fetch_close=naver_close_on)
@@ -1516,6 +1582,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
             from .closingctx import bigcap_pool
             snap["bigcap"] = bigcap_pool(snap)
     newsclean.clean(snap)          # 같은 언론사·주제 합치기, 데이터와 다른 기사 속 시세 숫자 삭제
+    coverage.record(snap, _section_states(snap, now.date(), settings))         # 섹션마다 받음·실패·해당 없음 (안정화 L)
     basis.normalize(snap, settings.extra_holidays)       # 모든 시세 줄에 (값, 기준값, 기준 날짜, 시세 시각)
     snap["errors"] = errors
     return snap

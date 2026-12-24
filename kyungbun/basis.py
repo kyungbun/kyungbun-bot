@@ -129,35 +129,58 @@ def set_change(r: dict, value: float, base: float, base_day: date | None, rate: 
     return r
 
 
-LIVE_DAILY = {"CL=F", "BZ=F", "GC=F", "SI=F", "HG=F", "NG=F", "^TNX", "^TYX", "^VIX", "DX-Y.NYB"}
-NO_REBASE_ET_HOUR = 18              # 뉴욕 18:00 뒤엔 선물 일봉 날짜가 바뀌어 '직전 거래일'이 모호 → 다시 계산하지 않음
+def drop_change(r: dict, why: str) -> dict:
+    """기준을 확인하지 못한 줄: 값은 두고 등락(%, bp, 기준가)만 비움 (틀린 등락률보다 빈칸이 낫다)."""
+    r["prev_unverified"] = why
+    r.update(change_pct=None, change=None, prev_close=None, **({"change_bp": None} if "change_bp" in r else {}))
+    r.pop("vs", None)
+    return r
 
 
-def rebase_live(rows: list[dict], symbols, bars_of, rates=(), extra=None) -> list[str]:
-    """실시간 값(유가·금·금리·달러인덱스)의 기준가를 날짜 붙은 일봉의 직전 거래일 종가로 바꿈. 못 바꾸면 이유를 돌려줌."""
+COMMODITY = {"CL=F", "BZ=F", "GC=F", "SI=F", "HG=F", "NG=F"}
+LIVE_DAILY = COMMODITY | {"^TNX", "^TYX", "^VIX", "DX-Y.NYB"}
+ROLL_ET_HOUR = 18                   # 선물 원자재는 뉴욕 18:00 에 거래일이 바뀜 (지수·금리·달러인덱스는 안 바뀜)
+
+
+def live_base_day(symbol: str, ts: float, extra=None, bars=None) -> date | None:
+    """실시간 값의 기준 거래일 = 시세 날짜의 직전 미국 거래일. 선물 원자재의 뉴욕 18시 이후 시세는 다음 거래일 것이라
+    일봉에 새 거래일이 이미 있을 때만 '그날'로 정하고, 모르면 None."""
+    t = datetime.fromtimestamp(ts, ET)
+    if symbol in COMMODITY and t.hour >= ROLL_ET_HOUR and is_us_trading_day(t.date(), extra):
+        return t.date() if bars and t.date() in bars and max(bars) > t.date() else None
+    return previous_us_trading_day(t.date(), extra)
+
+
+def rebase_live(rows: list[dict], symbols, bars_of, rates=(), extra=None, prev_close_of=None) -> list[str]:
+    """실시간 값(유가·금·금리·VIX·달러인덱스)의 기준가를 날짜 붙은 일봉의 직전 거래일 종가로 바꿈. 일봉에 없으면 앞선 스냅샷
+    종가(prev_close_of), 그래도 없으면 등락을 비움. 바꾸거나 비운 이유를 돌려줌."""
     notes = []
     for r in rows:
-        if r.get("symbol") not in symbols or r.get("base_date") or r.get("price") is None or not r.get("market_time"):
+        if r.get("symbol") not in symbols or r.get("base_date") or r.get("price") is None:
             continue
-        t = datetime.fromtimestamp(r["market_time"], ET)
-        if t.hour >= NO_REBASE_ET_HOUR or not is_us_trading_day(t.date(), extra):
-            continue
-        want = previous_us_trading_day(t.date(), extra)
+        name, rate, bars, err = r.get("name") or r["symbol"], r["symbol"] in rates, {}, ""
         try:
-            bars = bars_of(r["symbol"])
+            bars = bars_of(r["symbol"]) or {}
         except Exception as e:  # noqa: BLE001
-            notes.append(f"{r.get('name') or r['symbol']} 기준 날짜 확인 못 함({type(e).__name__})")
+            err = type(e).__name__
+        want = live_base_day(r["symbol"], r["market_time"], extra, bars) if r.get("market_time") else None
+        base = bars[want][0] if want in bars else None
+        if base is None and want and prev_close_of:
+            base = prev_close_of(r["symbol"], want)
+            if base:
+                r["prev_close_source"] = "앞선 스냅샷"
+        if not base:
+            why = err or (f"{want:%m/%d} 종가 없음" if want else "기준 거래일 모름" if r.get("market_time") else "시세 시각 없음")
+            notes.append(f"{name} 기준 날짜 확인 못 함({why}) → 등락률을 쓰지 않음")
+            drop_change(r, why)
             continue
-        if want not in bars:
-            notes.append(f"{r.get('name') or r['symbol']} 기준 날짜 확인 못 함(일봉에 {want:%m/%d} 없음)")
-            continue
-        old, base = r.get("change_pct"), bars[want][0]
-        if r["symbol"] in rates:
+        old = r.get("change_pct")
+        if rate:
             r.update(prev_close=round(base, 2), change=r["price"] - base, change_bp=round((r["price"] - base) * 100, 1))
         else:
             set_change(r, r["price"], base, want)
             if old is not None and abs(old - r["change_pct"]) > TOL:
-                notes.append(f"{r.get('name') or r['symbol']} 기준가 보정: 출처 {old:+.2f}% → {want:%m/%d} 종가 대비 {r['change_pct']:+.2f}%")
+                notes.append(f"{name} 기준가 보정: 출처 {old:+.2f}% → {want:%m/%d} 종가 대비 {r['change_pct']:+.2f}%")
         r["base_date"] = want.isoformat()
     return notes
 
@@ -174,6 +197,10 @@ def rows_of(snap: dict):
         for r in (snap or {}).get(k) or []:
             if isinstance(r, dict):
                 yield k, r
+    for name, r in ((snap or {}).get("us_stock_quotes") or {}).items():       # {이름: 줄} 꼴 (아침 기사 속 미국 종목)
+        if isinstance(r, dict):
+            r.setdefault("name", name)
+            yield "us_stock_quotes", r
     us = (snap or {}).get("us_last_session") or {}
     for k in ("indexes", "sectors", "bigtech"):
         for r in us.get(k) or []:
@@ -193,7 +220,7 @@ def quote_of(r: dict) -> dict:
     if base is None and r.get("price") is not None and r.get("change") is not None:
         base = round(r["price"] - r["change"], 6)
     ts = r.get("price_ts") or r.get("market_time")
-    if not ts and r.get("traded_at"):
+    if not ts and len(str(r.get("traded_at") or "")) > 10:          # 날짜만 있으면 시각은 모름
         try:
             t = datetime.fromisoformat(str(r["traded_at"]))
             ts = (t if t.tzinfo else t.replace(tzinfo=KST)).timestamp()

@@ -92,12 +92,11 @@ def _load(load, snap_dir):
     return load or (lambda d: _closing_flows(d, snap_dir))
 
 
-def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holidays=(), load=None) -> dict:
+def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holidays=(), load=None, notes=None) -> dict:
     """마감 {code: {days, side, amounts, total, estimated, text}}: 기타법인 연속 기록 (오늘 포함, 2거래일 이상, 금액 기준 없음)."""
     out = {}
-    for r in streaks.records(today, flows, _load(load, snap_dir), holidays, include_today=True, actors=streaks.ACTORS[3:]):
-        if r["days"] < 2:
-            continue
+    for r in streaks.known(streaks.records(today, flows, _load(load, snap_dir), holidays, include_today=True, actors=streaks.ACTORS[3:]),
+                           2, notes, INDEX_NAME):
         more = " 이상" if r["ended"] == "cap" else ""      # 거슬러 본 기간 끝까지 이어지면 'N거래일 이상'
         out[r["code"]] = {"days": r["days"], "side": r["side"], "amounts": r["amounts"], "total": r["total"],
                           "estimated": r["estimated"], "ended": r["ended"],
@@ -106,23 +105,22 @@ def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holiday
     return out
 
 
-def flow_streaks(today: date, flows: dict, holidays=(), load=None, snap_dir: Path | None = None) -> list[dict]:
+def flow_streaks(today: date, flows: dict, holidays=(), load=None, snap_dir: Path | None = None, notes=None) -> list[dict]:
     """마감 [{code, actor, days, side, amounts, total, text}]: 외국인·기관·개인 연속 기록 (오늘 마감 확정치 포함, 3거래일 이상)."""
     return [{**{k: r[k] for k in ("code", "actor", "days", "side", "amounts", "total", "ended")},
              "text": f"{INDEX_NAME.get(r['code'], r['code'])} {r['actor']} {r['days']}거래일 연속 {r['side']}, "
                      f"누적 {fmt_eok(r['total'])} ({_amounts_text(r['amounts'])})"}
-            for r in streaks.records(today, flows, _load(load, snap_dir), holidays, include_today=True,
-                                     actors=streaks.INVESTORS3) if r["days"] >= ACTOR_STREAK_MIN_DAYS]
+            for r in streaks.known(streaks.records(today, flows, _load(load, snap_dir), holidays, include_today=True,
+                                                   actors=streaks.INVESTORS3), ACTOR_STREAK_MIN_DAYS, notes, INDEX_NAME)]
 
 
 def flow_turns(today: date, flows: dict, holidays=(), load=None, snap_dir: Path | None = None,
-               live: bool = True) -> list[dict]:
+               live: bool = True, notes=None) -> list[dict]:
     """[{code, actor, days, prev_side, side, amount, text}]: 전 거래일 마감까지 이어진 기록(오늘 제외)이 오늘 반대로 바뀐 주체."""
     when = "오늘 장중" if live else "오늘"
     out = []
-    for r in streaks.records(today, flows, _load(load, snap_dir), holidays, include_today=False):
-        if r["days"] < TURN_MIN or not streaks.turned(r):
-            continue
+    recs = [r for r in streaks.records(today, flows, _load(load, snap_dir), holidays, include_today=False) if streaks.turned(r)]
+    for r in streaks.known(recs, TURN_MIN, notes, INDEX_NAME):
         side = streaks.side_of(r["amount"])
         out.append({"code": r["code"], "actor": r["actor"], "days": r["days"], "prev_side": r["side"], "side": side,
                     "amount": r["amount"], "ended": r["ended"],
@@ -131,15 +129,14 @@ def flow_turns(today: date, flows: dict, holidays=(), load=None, snap_dir: Path 
     return out
 
 
-def flow_runs(today: date, flows: dict, holidays=(), load=None, snap_dir: Path | None = None) -> list[dict]:
+def flow_runs(today: date, flows: dict, holidays=(), load=None, snap_dir: Path | None = None, notes=None) -> list[dict]:
     """장중 [{code, actor, days, side, amount, text}]: 전 거래일까지 기록 + 오늘 장중 같은 방향 (오늘 포함, 3거래일 이상).
     오늘 값은 장중 잠정이라 '흐름'으로만, 확정은 마감 기준."""
     return [{"code": r["code"], "actor": r["actor"], "days": r["days"], "side": r["side"], "amount": r["amount"],
              "ended": r["ended"],
              "text": f"{INDEX_NAME.get(r['code'], r['code'])} {r['label']} {r['days']}거래일 연속 {r['side']} 흐름 "
                      f"(오늘 장중 {fmt_eok(r['amount'])})"}
-            for r in streaks.records(today, flows, _load(load, snap_dir), holidays, include_today=True)
-            if r["days"] >= RUN_MIN]
+            for r in streaks.known(streaks.records(today, flows, _load(load, snap_dir), holidays, include_today=True), RUN_MIN, notes, INDEX_NAME)]
 
 
 def _slot_pct(day: date, kind: str, code: str, snap_dir: Path | None, settings) -> float | None:
@@ -324,18 +321,21 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
     out: dict = {}
     flows = snap.get("investor_flows") or {}
     out["flow_lead"] = flow_lead(flows)
+    run_notes: list[str] = []                 # 중간 날 기록이 없어 일수를 쓰지 않은 주체 (검수 메모)
     try:
-        out["other_streak"] = other_streak(day, flows, snap_dir, getattr(settings, "extra_holidays", ()))
+        out["other_streak"] = other_streak(day, flows, snap_dir, getattr(settings, "extra_holidays", ()), notes=run_notes)
     except Exception as e:  # noqa: BLE001
         errors.append(f"기타법인 연속: {type(e).__name__}: {e}")
     try:
-        out["flow_streaks"] = flow_streaks(day, flows, getattr(settings, "extra_holidays", ()), snap_dir=snap_dir)
+        out["flow_streaks"] = flow_streaks(day, flows, getattr(settings, "extra_holidays", ()), snap_dir=snap_dir, notes=run_notes)
     except Exception as e:  # noqa: BLE001
         errors.append(f"수급 연속 기록: {type(e).__name__}: {e}")
     try:
-        out["flow_turns"] = flow_turns(day, flows, getattr(settings, "extra_holidays", ()), snap_dir=snap_dir, live=False)
+        out["flow_turns"] = flow_turns(day, flows, getattr(settings, "extra_holidays", ()), snap_dir=snap_dir, live=False, notes=run_notes)
     except Exception as e:  # noqa: BLE001
         errors.append(f"수급 연속 기록 전환: {type(e).__name__}: {e}")
+    if run_notes:
+        out["review_notes_flow"] = list(dict.fromkeys(run_notes))
     out["flow_blocks"] = flow_blocks(flows, live=False, streaks=out.get("flow_streaks") or [],
                                      other=out.get("other_streak") or {}, turns=out.get("flow_turns") or [])
     ranges = {}

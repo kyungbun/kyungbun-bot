@@ -31,9 +31,11 @@ def _aliases(row: dict) -> list[str]:
     return [a for a in out if a]
 
 
-def premarket_movers(rows: list[dict], news_rows: list[dict], now: datetime, search=None) -> list[dict]:
+def premarket_movers(rows: list[dict], news_rows: list[dict], now: datetime, search=None,
+                      failed: list[str] | None = None) -> list[dict]:
     """±3% 이상 프리마켓 종목. 이유는 제목에 그 종목이 나온 최근 기사(언론사 포함) 하나, 없으면 reason=None.
-    search(name) -> 기사 목록: 종목별로 한 번 더 찾음 (일반 기사 목록에 없을 때)."""
+    search(name) -> 기사 목록: 종목별로 한 번 더 찾음 (일반 기사 목록에 없을 때).
+    검색 자체가 실패한 종목은 failed 에 이유를 남김 (기사가 없는 것과 구분, 안정화 L)."""
     out = []
     cutoff = now.timestamp() - NEWS_MAX_AGE_HOURS * 3600
     for r in rows or []:
@@ -46,8 +48,10 @@ def premarket_movers(rows: list[dict], news_rows: list[dict], now: datetime, sea
         if not art and search:
             try:
                 art = _pick_article(search(r.get("name") or r.get("symbol")), names, cutoff)
-            except Exception:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001
                 art = None
+                if failed is not None:
+                    failed.append(f"{r.get('name')} {pct:+.2f}% 이유 기사 검색 실패: {type(e).__name__}: {e}")
         m = {"name": r.get("name"), "symbol": r.get("symbol"), "price": r.get("price"), "change_pct": pct,
              "reason": None, "source": None}
         if art:

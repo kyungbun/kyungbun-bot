@@ -155,7 +155,7 @@ def test_J_valuation_expert_direction_and_weak_reason():
     snap = {"kind": "midday", "as_of": "2026-12-22 12:30 KST", "kr_indexes": [{"code": "KOSPI", "name": "코스피", "price": 5100.0, "change_pct": 1.2}]}  # [임의]
     got = run("🍱 제목\n인사입니다.\n\n📰 재료\n• 코스피 PER 3.5배로 저평가 (한국경제)\n\n🎙 전문가 시각\n• 키움증권 한지영: 지수 하락 압력이 큽니다 (이데일리)",   # PER 3.5배 [실제: 12/22]
               "J", snap)
-    assert len(got) == 2 and all(f.level == "warn" for f in got)
+    assert [(f.level, "PER 3.5배" in f.why) for f in got] == [("fail", True), ("warn", False)]        # 지수 배수는 실패, 방향이 반대인 전문가 줄은 경고
     assert not run("🍱 제목\n인사입니다.\n\n📰 재료\n• 코스피 PER 10.2배 (한국경제)", "J", snap)
     # 현대차 +0.48% 를 강세 종목으로 [실제: 12/22 12:30] → 자리표시자 작성기가 +3% 미만을 뺌
     from kyungbun import slots
@@ -211,6 +211,8 @@ def _server(tmp_path, pct="+0.40"):
     fx = json.loads((ROOT / "tests" / "fixtures" / "snapshot_morning.json").read_text(encoding="utf-8"))
     for day, price, base, ts in (("2026-12-23", 7318.07, 7349.16, 22), ("2026-12-24", 7378.44, 7349.16, 23)):      # [실제: 12/24 야후 일봉]
         r = us_row(price, base, market_time=datetime(2026, 12, ts, 16, tzinfo=basis.ET).timestamp())
+        if day == "2026-12-23":
+            r["base_date"] = "2026-12-21"             # 7,349.16 은 12/21 종가 [실제: 같음] (날짜 없는 줄은 '기준 날짜 모름')
         s = {**fx, "as_of": f"{day} 07:45 KST", "global_markets": [r], "kr_previous_close": []}
         (tmp_path / "snapshots" / f"{day}_0745_morning.json").write_text(json.dumps(s), encoding="utf-8")
     d = {"id": "a", "kind": "morning", "status": "published", "created_at": "2026-12-24T07:45:00+09:00", "checks": [],
@@ -229,6 +231,30 @@ def test_audit_counts_before_and_after(tmp_path):
     text = audit.report(res)
     assert "A 기준일·기준가: 1 / 1 →" in text and "7,378.44" in text
     assert {p: p.read_bytes() for p in data.rglob("*") if p.is_file()} == before                      # 읽기만
+
+
+def test_audit_first_line_counts_blocked_published(tmp_path):
+    """요약 첫 줄 = 발송본 수·❌ 뜬 글·오탐 의심. 다시 계산해 틀렸다고 확인된 ❌ 는 의심이 아님. 발송본이 없으면 확인 못 함."""
+    from kyungbun.config import load_settings
+    first = lambda d: audit.report(audit.run(load_settings(), data_dir=d)).splitlines()                 # noqa: E731
+
+    def server(sub, pct):                                      # 제목을 실제 글과 같게 (다른 제목이면 L '글에 없음'도 의심으로 셈)
+        data = _server(tmp_path / sub, pct)
+        f = data / "drafts.json"
+        f.write_text(f.read_text(encoding="utf-8").replace(json.dumps("🇺🇸 미국 증시")[1:-1], json.dumps("🇺🇸 간밤 미국장")[1:-1]), encoding="utf-8")
+        return data
+    wrong = first(server("a", "+0.40"))                                                             # +0.40% (맞는 값 +0.82%)
+    assert wrong[0].startswith("[발송본 오탐] 발송본 1개 중 ❌ 뜬 글 1개, 오탐 의심 0건") and wrong[1].startswith("[audit]")
+    data = server("b", "+0.82")
+    assert first(data)[0].startswith("[발송본 오탐] 발송본 1개 중 ❌ 뜬 글 0개, 오탐 의심 0건")
+    d = json.loads((data / "drafts.json").read_text(encoding="utf-8"))
+    d["a"]["text"] += "\n• 남은 거래일은 이틀입니다"                                                      # 다시 계산으로 확인되지 않는 ❌ [임의]
+    (data / "drafts.json").write_text(json.dumps(d), encoding="utf-8")
+    got = first(data)
+    assert "❌ 뜬 글 1개, 오탐 의심 1건" in got[0] and "남은 거래일은 이틀" in got[1] and "2026-12-24 morning" in got[1]
+    d["a"]["status"] = "pending"
+    (data / "drafts.json").write_text(json.dumps(d), encoding="utf-8")
+    assert first(data)[0] == "[발송본 오탐] 발송본 0개 → 확인 못 함"
 
 
 def test_audit_budget_reports_what_was_not_checked(tmp_path):

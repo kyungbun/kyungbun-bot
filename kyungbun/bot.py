@@ -533,7 +533,14 @@ class BriefingBot:
                          f"다른 날짜: /run {kind} 12/4 · 지금 데이터로 테스트: /run {kind} live")
                 return
             snap, src = got
-            await self._tell_admin(bot, f"🧪 테스트 모드: {src.name} 스냅샷({snap.get('as_of', '?')})으로 재현합니다…")
+            if test:
+                await self._tell_admin(bot, f"🧪 테스트 모드: {src.name} 스냅샷({snap.get('as_of', '?')})으로 재현합니다…")
+            else:                                   # 안정화 사례 16: 오늘 스냅샷 → 발송 가능한 초안
+                gone = snap.pop("missing_values", None) or []         # 본문 '[실제 값 없음]' 블록 대신 관리자 메모로
+                snap.pop("reproduction", None)
+                if gone:
+                    snap["review_notes"] = (snap.get("review_notes") or []) + [f"그날 기록에 없는 값 (본문에 쓰지 않음): {m}" for m in gone]
+                await self._tell_admin(bot, f"🕘 시간대 밖: 오늘 {str(snap.get('as_of') or '?')[11:16] or '?'} 스냅샷으로 만듭니다 (발송 가능)")
         else:
             await self._tell_admin(bot, f"⏳ {KIND_LABEL[kind]} 데이터 수집·작성 중이다옹… (1~3분)")
             snap = await asyncio.to_thread(build_snapshot, kind, self.s, now)

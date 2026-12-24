@@ -328,13 +328,19 @@ def _upgrade_1224(snap: dict, settings, now: datetime, snap_dir: Path | None) ->
         if m:
             sox = next((r for r in m.get("global_markets") or [] if r.get("symbol") == "^SOX"), None)
             semis = (snap.get("morning_followup") or {}).get("semis")
+            gone = lambda what: snap.setdefault("missing_values", []).append(f"{what} (직전 거래일 종가를 확인 못 함 → 그날 값도 쓰지 않음)")    # noqa: E731
             if semis and sox and sox.get("change_pct") is not None:
                 semis["sox_change_pct"] = round(sox["change_pct"], 2)
+            elif semis:                       # 안정화 사례 3: 기준을 모르는 옛 값(-2.91%)을 남기지 않음
+                snap["morning_followup"].pop("semis")
+                gone("아침 필라델피아 반도체 등락률")
             sm = snap.get("since_morning")
             if sm:
                 sig = _c.morning_signal(m, snap)
                 if sig:
                     sm["signal"] = sig
+                elif sm.pop("signal", None):
+                    gone("아침 국장 출발 신호 등락률")
                 early = _load_snap(today, "early", settings, snap_dir) if kind == "midday" else None
                 if early:
                     sm["flow_changes"] = _c.flow_changes_since(early, snap)
@@ -342,6 +348,8 @@ def _upgrade_1224(snap: dict, settings, now: datetime, snap_dir: Path | None) ->
                 from .closingctx import morning_vs_close
                 semis_close = (snap["morning_vs_close"] or {}).get("semis") or {}
                 snap["morning_vs_close"] = morning_vs_close(m.get("global_markets") or [], snap.get("kr_indexes"), semis_close)
+                if not snap["morning_vs_close"]:
+                    gone("아침 신호 등락률")
     if kind in ("early", "midday") and snap.get("news"):
         from .newsclean import mark_stock_only
         notes = mark_stock_only(snap["news"])
@@ -424,21 +432,27 @@ def _upgrade_1222(snap: dict, settings, now: datetime, snap_dir: Path | None) ->
         if dropped:
             snap["expert_views"] = keep
             notes += [f"전문가 출처 매체명 없음 → 뺌: {d}" for d in dropped]
+        said = lambda v: f"{v.get('headline', '')}\n{v.get('summary', '')}"                    # noqa: E731
+        odd = [v for v in keep if _ex.valuation_problems(said(v), "지수")]
+        if odd:                                    # 안정화 사례 10: 수집과 같은 규칙
+            keep = [v for v in keep if v not in odd]
+            snap["expert_views"] = keep
+            notes += [f"지수 밸류에이션 이상값이 든 전문가 발언 뺌: {v.get('firm', '')} {v.get('name', '')} {_ex.valuation_problems(said(v), '지수')[0]}" for v in odd]
         for v in keep:
-            val = _ex.valuation_problems(f"{v.get('headline', '')} {v.get('summary', '')}")
+            val = _ex.valuation_problems(said(v))
             if val:
                 v["valuation_warnings"] = val
     flows = snap.get("investor_flows_intraday")
-    if kind in ("early", "midday") and flows and not closingctx._closing_flows(
-            previous_trading_day(today, settings.extra_holidays), snap_dir):
-        snap.setdefault("missing_values", []).append("전 거래일 마감 수급 (장중 연속 흐름을 다시 셀 수 없어 그날 값 그대로)")
-    elif kind in ("early", "midday") and flows:
+    if kind in ("early", "midday") and flows:
+        if not closingctx._closing_flows(previous_trading_day(today, settings.extra_holidays), snap_dir):
+            snap.setdefault("missing_values", []).append("전 거래일 마감 수급 (장중 연속 흐름을 셀 수 없어 일수는 쓰지 않음)")
+        snap["flow_turns"], snap["flow_runs"] = [], []        # 그날 저장된 옛 일수는 쓰지 않음 (안정화 사례 4)
         try:
-            snap["flow_turns"] = closingctx.flow_turns(today, flows, settings.extra_holidays, snap_dir=snap_dir)
-            snap["flow_runs"] = closingctx.flow_runs(today, flows, settings.extra_holidays, snap_dir=snap_dir)
-            snap["flow_blocks"] = closingctx.flow_blocks(flows, live=True, turns=snap["flow_turns"], runs=snap["flow_runs"])
+            snap["flow_turns"] = closingctx.flow_turns(today, flows, settings.extra_holidays, snap_dir=snap_dir, notes=notes)
+            snap["flow_runs"] = closingctx.flow_runs(today, flows, settings.extra_holidays, snap_dir=snap_dir, notes=notes)
         except Exception as e:  # noqa: BLE001
             notes.append(f"장중 연속 흐름 다시 세기 실패: {type(e).__name__}: {e}")
+        snap["flow_blocks"] = closingctx.flow_blocks(flows, live=True, turns=snap["flow_turns"], runs=snap["flow_runs"])
     if kind in ("morning", "closing") and not snap.get("week_start"):
         _restore_week_econ(snap, settings, today, snap_dir, kind)
 

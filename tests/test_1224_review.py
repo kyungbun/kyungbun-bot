@@ -118,7 +118,7 @@ def test_other_day_replay_stays_test(tmp_path, monkeypatch):
 import json  # noqa: E402
 from datetime import date  # noqa: E402
 
-from kyungbun import collect, newsclean, regen, validate, writer  # noqa: E402
+from kyungbun import collect, invariants, newsclean, regen, validate, writer  # noqa: E402
 
 
 def _morning_files(folder):
@@ -211,9 +211,9 @@ def test_futures_uses_newer_quote(monkeypatch):
 def test_futures_stale_warning():
     snap = {"as_of": "2026-12-24 16:00 KST", "us_futures": [{"symbol": "NQ=F", "name": "나스닥100 선물", "vs": "x",
                                                               "price_ts": datetime(2026, 12, 24, 13, 55, tzinfo=KST).timestamp()}]}
-    assert "13:55" in validate.check_futures_stale(snap)[0]
+    assert "13:55" in invariants.stale_findings(snap)[0].why
     snap["us_futures"][0]["price_ts"] = datetime(2026, 12, 24, 15, 50, tzinfo=KST).timestamp()
-    assert validate.check_futures_stale(snap) == []
+    assert invariants.stale_findings(snap) == []
 
 
 def test_time_first_schedule():

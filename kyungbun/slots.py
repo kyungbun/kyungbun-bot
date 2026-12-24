@@ -229,12 +229,18 @@ def digits_outside(text: str, names=()) -> list[str]:
     return re.findall(r"\d[\d,.:/]*", NAMES.sub(" ", t))
 
 
+KOR_COUNT = re.compile(r"하루|이틀|사흘|나흘|닷새")
+
+
 def fill(text: str, table: dict[str, str], names=()) -> tuple[str, str]:
     """(채운 글, 실패 사유). 실패면 글은 ''."""
     text = re.sub(r"\s+", " ", str(text or "")).strip()
     bad = digits_outside(text, names)
     if bad:
         return "", f"자리표시자 밖 숫자 {', '.join(bad[:3])}: '{text[:60]}'"
+    plain = HOLE.sub(" ", text)
+    if "거래일" in plain and KOR_COUNT.search(plain) and not re.search(r"연속|만에|째", plain):
+        return "", f"거래일 수를 직접 씀 (기간 없이 쓰거나 틀림 → {{tradingdays}} 문장으로): '{text[:60]}'"
     unknown = [k for k in HOLE.findall(text) if k.strip() not in table]
     if unknown:
         return "", f"모르는 자리표시자 {', '.join(unknown[:3])}: '{text[:60]}'"

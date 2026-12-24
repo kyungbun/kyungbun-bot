@@ -327,9 +327,9 @@ def test_u4_premarket_basis():
 
 
 def test_us_pre_and_close_template_pass_validation_with_new_checks():
-    from tests.test_us_channel import DEPS, make_settings, _k
+    from tests.test_us_channel import DEPS, make_settings, quotes_at, _k
     for kind, now in (("us_close", _k(2026, 12, 18, 6, 30)), ("us_pre", _k(2026, 12, 21, 22, 45))):
-        snap = us_collect.build(kind, make_settings(), now, DEPS)
+        snap = us_collect.build(kind, make_settings(), now, {**DEPS, "quotes": quotes_at(now)})
         text = TemplateWriter().write(snap, "flat")
         assert validate.check(text, snap) == [], (kind, validate.check(text, snap))
     snap = us_collect.build("us_pre", make_settings(), _k(2026, 12, 21, 22, 45), DEPS)

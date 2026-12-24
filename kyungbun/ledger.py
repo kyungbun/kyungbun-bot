@@ -46,7 +46,7 @@ def entries(text: str) -> list[dict]:
 
 def facts(s: str) -> list[str]:
     out = []
-    if repeat.TRADING_DAYS.search(s) or re.search(r"이번\s?주\s?(?:의\s?)?마지막\s?거래일", s):
+    if repeat.is_trading_days_fact(s):
         out.append("이번 주 거래일 수")
     out += [f"{m[0]} {m[1]}일 연속" for m in STREAK.findall(s)]
     out += [f"{a or b} 휴장" for a, b in CLOSED.findall(s)]
