@@ -213,3 +213,9 @@ items:
   - id: 2026-12-24-stabilize-replay-closing
     cmd: replaycheck 2026-12-24 --kind closing
     why: "안정화 B·C·K: 12/24 마감 재현 - EWY·필라델피아 반도체가 고친 값(+2.19%·+1.75% 근처), 연속·누적이 12/23 기록과 이어지는지, 오래된 선물 시세 경고 (AI 없음)"
+  - id: 2026-12-24-stabilize-preview-us-close
+    cmd: preview us_close --no-ai
+    why: "안정화: 작업 환경에서 야후 요청 제한으로 확인 못 한 미국 마감 초안 - 지금 데이터로 불변 조건을 통과하는지 (AI 없이, 발송 안 함)"
+  - id: 2026-12-24-stabilize-preview-us-weekly
+    cmd: preview us_weekly --no-ai
+    why: "안정화: 작업 환경에서 야후 요청 제한으로 확인 못 한 미국 주간 초안 - 지금 데이터로 불변 조건을 통과하는지 (AI 없이, 발송 안 함)"

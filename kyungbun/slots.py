@@ -248,6 +248,9 @@ def resolve(raw: dict, snap: dict, table: dict[str, str]) -> tuple[dict, list[st
     """AI 칸 → 채워진 칸 {headline, remark, issues/…: [본문 줄], …}, 실패 목록."""
     from .writer import _fmt_pct, _fmt_usd
     kind, fails, out = snap["kind"], [], {}
+    num = lambda x: int(x) if isinstance(x, str) and x.strip().isdigit() else x      # noqa: E731 - 번호를 "3" 으로 줘도 받음
+    raw = {k: [{**x, **{f: num(x[f]) for f in ("news", "i") if f in x}} if isinstance(x, dict) else num(x) if k == "reads" else x for x in v]
+           if isinstance(v, list) else v for k, v in raw.items()}
     known, news, views = stocks(snap), news_list(snap), snap.get("expert_views") or []
     names = [*known, *(d.get("company", "") for d in snap.get("disclosures") or [])]
 
