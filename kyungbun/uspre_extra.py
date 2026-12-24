@@ -8,7 +8,6 @@
 """
 from __future__ import annotations
 
-import json
 import re
 from datetime import date, datetime
 from pathlib import Path
@@ -71,14 +70,8 @@ def _pick_article(rows: list[dict], names: list[str], cutoff: float) -> dict | N
 
 
 def closing_snapshot(day: date, settings=None, folder: Path | None = None) -> dict | None:
-    from . import regen
-    sp = regen.find_snapshot(day, "closing", None, folder=folder, settings=settings)
-    if not sp:
-        return None
-    try:
-        return json.loads(sp.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
+    from . import daystate
+    return daystate.load_snapshot(day, "closing", settings, folder)
 
 
 def _hm(ts, fallback: str) -> str:

@@ -149,16 +149,18 @@ def recheck_morning_us(m: dict, day: date, folder: Path | None = None, bars_of=N
 
 def load_morning(day: date, settings, folder: Path | None = None, bars_of=None) -> tuple[dict | None, list[str]]:
     """오늘 아침 스냅샷 + 미국 종가 등락률 재계산 (recheck_morning_us)."""
-    from . import regen
-    sp = regen.find_snapshot(day, "morning", None, folder=folder, settings=settings)
-    if not sp:
+    from . import daystate
+    m = daystate.load_snapshot(day, "morning", settings, folder)
+    if m is None:
         return None, []
     try:
-        m = json.loads(sp.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        return None, []
-    try:
-        notes = recheck_morning_us(m, day, folder or sp.parent, bars_of)
+        before = {r.get("symbol"): r.get("change_pct") for r in m.get("global_markets") or []}
+        notes = recheck_morning_us(m, day, folder, bars_of)
+        for r in m.get("global_markets") or []:          # 고친 값을 저장소에 → 뒤 브리핑은 모두 고친 값
+            old = before.get(r.get("symbol"))
+            if r.get("rechecked_from") is not None and old is not None and old != r["change_pct"]:
+                daystate.correct(day, "morning", r, old, f"{r.get('prev_close_date', '')} 종가 대비 재계산",
+                                 folder.parent / "state" if folder else None)
     except Exception as e:  # noqa: BLE001
         notes = [f"아침 미국 종가 재계산 실패: {type(e).__name__}"]
     return m, notes
@@ -166,7 +168,7 @@ def load_morning(day: date, settings, folder: Path | None = None, bars_of=None) 
 
 def since_morning(day: date, snap: dict, settings: Settings) -> dict | None:
     """12:30 '아침 이후 달라진 점': 오늘 아침 브리핑 스냅샷의 값과 지금 값, 아침에 이미 다룬 주제(반복 금지용)."""
-    from . import regen      # 순환 import 방지
+    from . import daystate      # 순환 import 방지
     m, notes = load_morning(day, settings, bars_of=yahoo.daily_bars)
     if m is None:
         return None
@@ -185,12 +187,8 @@ def since_morning(day: date, snap: dict, settings: Settings) -> dict | None:
     sig = morning_signal(m, snap)
     if sig:
         out["signal"] = sig
-    ep = regen.find_snapshot(day, "early", None, settings=settings)     # 12/23 [16]: 10:00 이후 주체별 수급 방향 전환
-    if ep:
-        try:
-            early = json.loads(ep.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
-            early = {}
+    early = daystate.load_snapshot(day, "early", settings)     # 12/23 [16]: 10:00 이후 주체별 수급 방향 전환
+    if early:
         turns = flow_changes_since(early, snap)
         if turns:
             out["flow_changes"] = turns
@@ -300,7 +298,7 @@ def morning_followup(day: date, settings: Settings, errors, drafts_file: Path | 
     """10:00 '그날의 핵심 테마' 재료.
     - semis: 아침 스냅샷의 필라델피아 반도체가 ±SEMI_MOVE% 넘게 움직였으면 삼성전자·SK하이닉스 현재가 (10:00 필수 한 줄)
     - checkpoints: 오늘 발송된 아침 브리핑의 체크포인트 항목, 그 안에 나온 국내 종목의 현재가(watch)"""
-    from . import regen, repeat      # 순환 import 방지
+    from . import repeat      # 순환 import 방지
     quote = quote or naver.stock_basic
     out: dict = {}
     m, notes = load_morning(day, settings, bars_of=yahoo.daily_bars)        # 12/24 [3]: 고친 계산으로 다시
@@ -1413,7 +1411,11 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         # P1-4: 수급 1위 주체, 기타법인 연속, 장중 흐름, 테마의 결말, 아침 신호 대비, 속보 결말
         from . import closingctx
         if snap["investor_flows"]:
-            state.update(now.date(), closing_flows=snap["investor_flows"])     # 다음 날 'N일 연속' 판단용
+            prev_rec = state.load(previous_trading_day(now.date(), settings.extra_holidays)).get("flow_records") or {}
+            snap["flow_records_prev"] = prev_rec         # 불변 조건: 오늘 연속·누적이 전날 마감 기록과 이어지는지
+            state.update(now.date(), closing_flows=snap["investor_flows"],     # 다음 날 'N일 연속' 판단용
+                         flow_records=closingctx.streaks.closing_record(
+                             now.date(), snap["investor_flows"], closingctx._load(None, None), settings.extra_holidays))
         snap.update(closingctx.build(now.date(), snap, settings, fetch_range=naver.index_range,
                                      fetch_stock=naver.stock_basic, errors=errors,
                                      close_of=lambda code, d: naver.krx_close(code, d)))

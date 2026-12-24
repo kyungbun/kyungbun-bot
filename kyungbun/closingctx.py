@@ -10,19 +10,19 @@
 """
 from __future__ import annotations
 
-import json
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
-from . import state
+from . import state, streaks
+from .streaks import run_tail, turn_tail
 from .sources import yahoo
 
 INDEX_NAME = {"KOSPI": "코스피", "KOSDAQ": "코스닥"}
-FLOW_ACTORS = (("외국인", "외국인(억원)"), ("기관", "기관(억원)"), ("개인", "개인(억원)"))
+FLOW_ACTORS = streaks.INVESTORS3
 # 12/17 [G]6: 기타법인 연속 기록은 금액 기준 없이 방향(순매수/순매도)만으로 센다.
 # 전엔 하루 5,000억 이상일 때만 이어져(OTHER_BIG, '큰 순매수' 표현의 남은 기준) 12/17 +216억에서 끊겼음
 # [실제: 12/16 8거래일 연속, 12/17 기타법인(추정) +216억, 12/17 마감에 줄 없음]
-STREAK_LOOKBACK = 20            # 12/15 [E]: 기타법인은 5일만 거슬러 6거래일에서 끊겼음 (12/07 누락) → 외국인 등과 같게 20일
+STREAK_LOOKBACK = streaks.LOOKBACK      # 연속 일수는 streaks.records 한곳에서만 셈 (안정화 C)
 SEMIS = ("삼성전자", "SK하이닉스")
 SLOT_LABEL = {"early": "10:00", "midday": "12:30", "morning": "아침", "closing": "마감", "alert": "속보"}
 # 테마로 묶을 종목 (그날 다룬 종목 중 2개 이상 같은 테마면 한 줄로)
@@ -39,25 +39,10 @@ THEMES = {
 
 
 def _other(f: dict) -> float | None:
-    """기타법인(실제 값, 없으면 3주체 합의 반대로 추정)."""
-    if f.get("기타법인(억원)") is not None:
-        return f["기타법인(억원)"]
-    if f.get("기타법인 등(억원, 추정)") is not None:
-        return f["기타법인 등(억원, 추정)"]
-    vals = [f.get(k) for _, k in FLOW_ACTORS]
-    return None if any(v is None for v in vals) else round(-sum(vals))
+    return streaks.value(f, None)
 
 
-def _other_est(f: dict | None) -> bool:
-    """기타법인 값이 실제가 아니라 3주체 합의 반대로 추정한 값인가 (네이버는 3주체만 줌)."""
-    return bool(f) and f.get("기타법인(억원)") is None
-
-
-def _actor_label(actor: str, key, f: dict | None, prev_fs=()) -> str:
-    """기타법인이 추정 값이면 '기타법인(추정)' (12/14 [D]: 10:00·12:30·마감 연속 기록 줄에 (추정) 누락)."""
-    if key is None and (_other_est(f) or any(_other_est(p) for p in prev_fs)):
-        return f"{actor}(추정)"
-    return actor
+_other_est = streaks.estimated
 
 
 def flow_lead(flows: dict) -> dict:
@@ -79,28 +64,13 @@ def flow_lead(flows: dict) -> dict:
     return out
 
 
-def _prev_days(today: date, n: int, holidays=()) -> list[date]:
-    from .basis import previous_trading_day
-    out, d = [], today
-    for _ in range(n):
-        d = previous_trading_day(d, holidays)
-        out.append(d)
-    return out
-
-
 def _closing_flows(day: date, snap_dir: Path | None) -> dict | None:
     """그날 마감 수급: 상태 파일(closing_flows) → 없으면 그날 마감 스냅샷."""
     st = state.load(day).get("closing_flows")
     if st:
         return st
-    from . import regen
-    sp = regen.find_snapshot(day, "closing", None, folder=snap_dir)
-    if not sp:
-        return None
-    try:
-        return json.loads(sp.read_text(encoding="utf-8")).get("investor_flows") or None
-    except Exception:  # noqa: BLE001
-        return None
+    from . import daystate
+    return (daystate.load_snapshot(day, "closing", None, snap_dir) or {}).get("investor_flows") or None
 
 
 def fmt_eok(v: float) -> str:
@@ -113,154 +83,68 @@ def fmt_eok(v: float) -> str:
     return f"{sign}{eok:,}억"
 
 
-def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holidays=(),
-                 load=None) -> dict:
-    """{code: {"days": N, "side": 순매수|순매도, "amounts": [(날짜, 억원), ...], "total": 누적}}
-    기타법인 순매수(또는 순매도)가 오늘까지 N거래일 연속 (N>=2만, 금액 기준 없음). 누적 합계와 날짜별 값을 함께."""
-    load = load or (lambda d: _closing_flows(d, snap_dir))
-    out = {}
-    for code, f in (flows or {}).items():
-        v = _other(f)
-        if not v:
-            continue
-        sign = 1 if v > 0 else -1
-        amounts = [(today.isoformat(), v)]
-        used = [f]
-        capped = True                            # 거슬러 본 기간 끝까지 이어지면 'N거래일 이상'
-        for d in _prev_days(today, STREAK_LOOKBACK, holidays):
-            pf = (load(d) or {}).get(code)
-            pv = _other(pf) if pf else None
-            if pv is None or pv * sign <= 0:
-                capped = False
-                break
-            amounts.append((d.isoformat(), pv))
-            used.append(pf)
-        if len(amounts) >= 2:
-            side = "순매수" if sign > 0 else "순매도"
-            total = round(sum(a for _, a in amounts), 1)
-            days = " · ".join(f"{d[5:].replace('-', '/')} {fmt_eok(a)}" for d, a in reversed(amounts))
-            est = any(_other_est(x) for x in used)
-            # 12/14 [D]: '큰' 삭제 (기준 없는 수식어), 추정 값이 섞이면 '기타법인(추정)'
-            out[code] = {"days": len(amounts), "side": side, "amounts": amounts, "total": total, "estimated": est,
-                         "text": f"{INDEX_NAME.get(code, code)} 기타법인{'(추정)' if est else ''} {len(amounts)}거래일{' 이상' if capped else ''} 연속 {side}, "
-                                 f"누적 {fmt_eok(total)} ({days})"}
-    return out
-
-
 ACTOR_STREAK_MIN_DAYS = 3     # 외국인·기관·개인: 3거래일 이상 같은 방향일 때만 (매일 나오는 소음 방지)
+TURN_MIN = 2                  # 이 거래일 이상 같은 방향이었을 때만 '연속 기록'
+RUN_MIN = 3                   # 오늘 포함 이 거래일 이상 같은 방향이면 장중에도 'N거래일 연속 흐름'
+
+
+def _load(load, snap_dir):
+    return load or (lambda d: _closing_flows(d, snap_dir))
+
+
+def other_streak(today: date, flows: dict, snap_dir: Path | None = None, holidays=(), load=None) -> dict:
+    """마감 {code: {days, side, amounts, total, estimated, text}}: 기타법인 연속 기록 (오늘 포함, 2거래일 이상, 금액 기준 없음)."""
+    out = {}
+    for r in streaks.records(today, flows, _load(load, snap_dir), holidays, include_today=True, actors=streaks.ACTORS[3:]):
+        if r["days"] < 2:
+            continue
+        more = " 이상" if r["ended"] == "cap" else ""      # 거슬러 본 기간 끝까지 이어지면 'N거래일 이상'
+        out[r["code"]] = {"days": r["days"], "side": r["side"], "amounts": r["amounts"], "total": r["total"],
+                          "estimated": r["estimated"], "ended": r["ended"],
+                          "text": f"{INDEX_NAME.get(r['code'], r['code'])} {r['label']} {r['days']}거래일{more} 연속 {r['side']}, "
+                                  f"누적 {fmt_eok(r['total'])} ({_amounts_text(r['amounts'])})"}
+    return out
 
 
 def flow_streaks(today: date, flows: dict, holidays=(), load=None, snap_dir: Path | None = None) -> list[dict]:
-    """외국인·기관·개인 연속 순매수·순매도 기록 (하루 확정치 = 마감 수급 기준, 장중 값은 쓰지 않음. 12/10 요청).
-    [{code, actor, days, side, amounts, total, text}]
-    text: '코스피 외국인 4거래일 연속 순매도, 누적 -2조 9,758억 (12/07 -5,863억 · 12/08 -10,048억 · ...)'"""
-    load = load or (lambda d: _closing_flows(d, snap_dir))
-    prev = [(d, load(d) or {}) for d in _prev_days(today, STREAK_LOOKBACK, holidays)]
-    out = []
-    for code, f in (flows or {}).items():
-        for actor, key in FLOW_ACTORS:
-            v = f.get(key)
-            if not v:
-                continue
-            sign = 1 if v > 0 else -1
-            amounts = [(today.isoformat(), float(v))]
-            for d, pf in prev:
-                pv = (pf.get(code) or {}).get(key)
-                if not pv or pv * sign <= 0:
-                    break
-                amounts.append((d.isoformat(), float(pv)))
-            if len(amounts) < ACTOR_STREAK_MIN_DAYS:
-                continue
-            side = "순매수" if sign > 0 else "순매도"
-            total = round(sum(a for _, a in amounts), 1)
-            days = " · ".join(f"{d[5:].replace('-', '/')} {fmt_eok(a)}" for d, a in reversed(amounts))
-            out.append({"code": code, "actor": actor, "days": len(amounts), "side": side, "amounts": amounts,
-                        "total": total,
-                        "text": f"{INDEX_NAME.get(code, code)} {actor} {len(amounts)}거래일 연속 {side}, "
-                                f"누적 {fmt_eok(total)} ({days})"})
-    return out
-
-
-KOR_DAYS = {2: "이틀", 3: "사흘", 4: "나흘", 5: "닷새", 6: "엿새", 7: "이레", 8: "여드레", 9: "아흐레", 10: "열흘"}
-# 12/22 [1]: 장중 연속 흐름·전환이 10거래일만 거슬러 봐 11일에서 막힘(오늘 포함 최대 11) → 마감 연속 기록과 같은 20일
-# [실제: 사용자 전달 12/22 10:00·12:30 코스피 외국인·기타법인(추정) '11일 연속', 마감 '12일 연속', 코스닥 기타법인 3일은 둘 다 같음]
-TURN_LOOKBACK = STREAK_LOOKBACK
-TURN_MIN = 2              # 이 거래일 이상 같은 방향이었을 때만 '연속 기록'
+    """마감 [{code, actor, days, side, amounts, total, text}]: 외국인·기관·개인 연속 기록 (오늘 마감 확정치 포함, 3거래일 이상)."""
+    return [{**{k: r[k] for k in ("code", "actor", "days", "side", "amounts", "total", "ended")},
+             "text": f"{INDEX_NAME.get(r['code'], r['code'])} {r['actor']} {r['days']}거래일 연속 {r['side']}, "
+                     f"누적 {fmt_eok(r['total'])} ({_amounts_text(r['amounts'])})"}
+            for r in streaks.records(today, flows, _load(load, snap_dir), holidays, include_today=True,
+                                     actors=streaks.INVESTORS3) if r["days"] >= ACTOR_STREAK_MIN_DAYS]
 
 
 def flow_turns(today: date, flows: dict, holidays=(), load=None, snap_dir: Path | None = None,
                live: bool = True) -> list[dict]:
-    """연속 순매수·순매도 기록이 있던 주체가 오늘 방향을 바꿨는가 (12/10: 나흘 연속 팔던 외국인이 10:00 +661억).
-    [{code, actor, days, prev_side, side, amount, text}] - 전 거래일까지 마감 수급(closing_flows)으로 연속 일수를 셈."""
-    load = load or (lambda d: _closing_flows(d, snap_dir))
-    prev = [(d, load(d) or {}) for d in _prev_days(today, TURN_LOOKBACK, holidays)]
+    """[{code, actor, days, prev_side, side, amount, text}]: 전 거래일 마감까지 이어진 기록(오늘 제외)이 오늘 반대로 바뀐 주체."""
+    when = "오늘 장중" if live else "오늘"
     out = []
-    for code, f in (flows or {}).items():
-        for actor, key in FLOW_ACTORS + (("기타법인", None),):
-            now_v = _other(f) if key is None else f.get(key)
-            if not now_v:
-                continue
-            sign = 1 if now_v > 0 else -1
-            days, used = 0, []
-            for _, pf in prev:
-                pv = (_other(pf[code]) if key is None else pf[code].get(key)) if code in pf else None
-                if not pv or pv * sign > 0:          # 값 없음·0·오늘과 같은 방향이면 기록 끝
-                    break
-                days += 1
-                used.append(pf[code])
-            name = _actor_label(actor, key, f, used)
-            if days < TURN_MIN:
-                continue
-            prev_side, side = ("순매도", "순매수") if sign > 0 else ("순매수", "순매도")
-            when = "오늘 장중" if live else "오늘"
-            out.append({"code": code, "actor": actor, "days": days, "prev_side": prev_side, "side": side,
-                        "amount": now_v,
-                        "text": f"{INDEX_NAME.get(code, code)} {name}: {days}거래일 연속 "
-                                f"{prev_side} 뒤 {when} {fmt_eok(now_v)} {side}로 전환"})
+    for r in streaks.records(today, flows, _load(load, snap_dir), holidays, include_today=False):
+        if r["days"] < TURN_MIN or not streaks.turned(r):
+            continue
+        side = streaks.side_of(r["amount"])
+        out.append({"code": r["code"], "actor": r["actor"], "days": r["days"], "prev_side": r["side"], "side": side,
+                    "amount": r["amount"], "ended": r["ended"],
+                    "text": f"{INDEX_NAME.get(r['code'], r['code'])} {r['label']}: {r['days']}거래일 연속 "
+                            f"{r['side']} 뒤 {when} {fmt_eok(r['amount'])} {side}로 전환"})
     return out
-
-
-RUN_MIN = 3               # 오늘 포함 이 거래일 이상 같은 방향이면 장중에도 'N거래일 연속 흐름'
 
 
 def flow_runs(today: date, flows: dict, holidays=(), load=None, snap_dir: Path | None = None) -> list[dict]:
-    """장중(10:00·12:30): 전 거래일까지 마감 수급 연속 기록 + 오늘 장중 같은 방향 → 'N거래일 연속 흐름' (12/11 요청).
-    오늘 값은 장중 잠정이라 '흐름'으로만, 확정은 마감 기준. [{code, actor, days, side, amount, text}]"""
-    load = load or (lambda d: _closing_flows(d, snap_dir))
-    prev = [(d, load(d) or {}) for d in _prev_days(today, TURN_LOOKBACK, holidays)]
-    out = []
-    for code, f in (flows or {}).items():
-        for actor, key in FLOW_ACTORS + (("기타법인", None),):
-            now_v = _other(f) if key is None else f.get(key)
-            if not now_v:
-                continue
-            sign = 1 if now_v > 0 else -1
-            days, used = 0, []
-            for _, pf in prev:
-                pv = (_other(pf[code]) if key is None else pf[code].get(key)) if code in pf else None
-                if not pv or pv * sign < 0:          # 값 없음·0·반대 방향이면 기록 끝
-                    break
-                days += 1
-                used.append(pf[code])
-            name = _actor_label(actor, key, f, used)
-            if days + 1 < RUN_MIN:
-                continue
-            side = "순매수" if sign > 0 else "순매도"
-            out.append({"code": code, "actor": actor, "days": days + 1, "side": side, "amount": now_v,
-                        "text": f"{INDEX_NAME.get(code, code)} {name} {days + 1}거래일 연속 {side} 흐름 "
-                                f"(오늘 장중 {fmt_eok(now_v)})"})    # 12/21 [8]: '잠정, 확정은 마감 기준' 중복 삭제
-    return out
+    """장중 [{code, actor, days, side, amount, text}]: 전 거래일까지 기록 + 오늘 장중 같은 방향 (오늘 포함, 3거래일 이상).
+    오늘 값은 장중 잠정이라 '흐름'으로만, 확정은 마감 기준."""
+    return [{"code": r["code"], "actor": r["actor"], "days": r["days"], "side": r["side"], "amount": r["amount"],
+             "ended": r["ended"],
+             "text": f"{INDEX_NAME.get(r['code'], r['code'])} {r['label']} {r['days']}거래일 연속 {r['side']} 흐름 "
+                     f"(오늘 장중 {fmt_eok(r['amount'])})"}
+            for r in streaks.records(today, flows, _load(load, snap_dir), holidays, include_today=True)
+            if r["days"] >= RUN_MIN]
 
 
 def _slot_pct(day: date, kind: str, code: str, snap_dir: Path | None, settings) -> float | None:
-    from . import regen
-    sp = regen.find_snapshot(day, kind, None, folder=snap_dir, settings=settings)
-    if not sp:
-        return None
-    try:
-        rows = json.loads(sp.read_text(encoding="utf-8")).get("kr_indexes") or []
-    except Exception:  # noqa: BLE001
-        return None
+    from . import daystate
+    rows = (daystate.load_snapshot(day, kind, settings, snap_dir) or {}).get("kr_indexes") or []
     return next((r.get("change_pct") for r in rows if r.get("code") == code), None)
 
 
@@ -481,7 +365,7 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
     rows = {r.get("name"): r for rs in (snap.get("rankings") or {}).values() for r in rs if r.get("name")}
     from .collect import KR_STOCK_CODES
 
-    def close_of(name):
+    def pct_of(name):          # 안정화 K: 전엔 인자 close_of 와 이름이 같아 KRX 종가 조회가 늘 실패했음
         if name in rows and rows[name].get("change_pct") is not None:
             return rows[name]["change_pct"]
         code = (KR_STOCK_CODES.get(name) or (rows.get(name) or {}).get("code")
@@ -502,14 +386,14 @@ def build(day: date, snap: dict, settings, snap_dir: Path | None = None, fetch_r
         return None
     mentions = mentions_today(day, hist)
     for n in mentions:
-        closes[n] = close_of(n)
+        closes[n] = pct_of(n)
     out["theme_outcome"] = theme_outcome(mentions, closes)
     from .collect import load_morning                    # 12/24 [3]: 아침 EWY·반도체도 고친 계산으로 다시 (재현은 외부 요청 없이)
     m, notes = load_morning(day, settings, snap_dir, bars_of=None if fetch_range is None else yahoo.daily_bars)
     morning_rows = (m or {}).get("global_markets") or []
     if notes:
         out["review_notes_morning"] = notes
-    out["morning_vs_close"] = morning_vs_close(morning_rows, snap.get("kr_indexes"), {n: close_of(n) for n in SEMIS})
+    out["morning_vs_close"] = morning_vs_close(morning_rows, snap.get("kr_indexes"), {n: pct_of(n) for n in SEMIS})
     return out
 
 
@@ -567,18 +451,18 @@ def flow_blocks(flows: dict, live: bool = False, streaks=(), other=None, turns=(
         tail, daily = {}, []
         for t in turns or ():
             if t.get("code") == code:
-                tail[t["actor"]] = f"({t['days']}일 연속 {t['prev_side']} 뒤 {t['side'][-2:]} 전환)"
+                tail[t["actor"]] = turn_tail(t["days"], t["prev_side"], t["side"])
         if live:
             for r in runs or ():
                 if r.get("code") == code and r["days"] >= BLOCK_STREAK_MIN and r["actor"] not in tail:
-                    tail[r["actor"]] = f"({r['days']}일 연속 {r['side']} 흐름)"
+                    tail[r["actor"]] = run_tail(r["days"], r["side"], True)
         else:
             recs = [s for s in streaks or () if s.get("code") == code]
             if (other or {}).get(code):
                 recs.append({**other[code], "actor": "기타법인"})
             for s in recs:
                 if s["days"] >= BLOCK_STREAK_MIN and s["actor"] not in tail:
-                    tail[s["actor"]] = f"({s['days']}일 연속 {s['side']} · 누적 {fmt_eok(s['total'])})"
+                    tail[s["actor"]] = run_tail(s["days"], s["side"], False, fmt_eok(s["total"]))
                     if s.get("amounts"):
                         daily.append(f"{name} {s['actor']} {s['days']}거래일 일별: {_amounts_text(s['amounts'])}")
         lines = []

@@ -16,7 +16,7 @@ from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler,
                           MessageHandler, filters)
 
 from . import alerts, channels, citations, events, flash, regen, repeat, sentlog, stockflow, usage, validate, quickedit
-from . import us_earnings
+from . import daystate, us_earnings
 from . import us_calendar
 from .collect import build_snapshot, save_snapshot
 from .config import ALL_KINDS, ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, MARKET_FLAG, ROOT, US_KINDS, Settings, market_of
@@ -355,6 +355,11 @@ class BriefingBot:
         if audit:
             info.append("• 🎙 전문가 점검:")
             info += [f"   - {a}" for a in audit[:6]]
+        try:
+            for n in daystate.notices(datetime.fromisoformat(d.created_at).date(), d.kind)[:8]:
+                info.append(f"• ✏️ {n}" if not n.startswith("  ") else f"   -{n[1:]}")
+        except Exception:  # noqa: BLE001
+            log.exception("daystate notices failed")
         snap_notes = (self._load_snapshot(d) or {}).get("review_notes") or []
         if snap_notes:
             info.append("• 👀 확인 필요 (발송은 막지 않음):")
@@ -549,6 +554,11 @@ class BriefingBot:
         if test or off_window:
             d.test, d.off_window = test, off_window and not test
             self.store.update(d)
+        if not test:                       # 뒤 브리핑이 읽을 계산값 (안정화 B)
+            try:
+                daystate.save(now.date(), snap)
+            except Exception:  # noqa: BLE001
+                log.exception("daystate save failed")
         await self.supersede(bot, d)
         await self._send_preview(bot, d, snap.get("errors"), meter)
         self.arm_deadline(job_queue, d)
@@ -584,6 +594,11 @@ class BriefingBot:
         self.store.update(d)
         if d.kind == "flash":
             await self._after_flash_approved(bot, d)
+        try:                                # 발송된 값 고정 + 초안과 달라진 줄 기록 → 다음 브리핑 검수 요청에 알림
+            daystate.published(datetime.fromisoformat(d.created_at).date(), d.kind, d.original, d.text,
+                               self._now().isoformat(timespec="minutes"))
+        except Exception:  # noqa: BLE001
+            log.exception("daystate publish failed")
         if market_of(kind) == "us":         # 미국 채널은 국내 하루 발송 이력(중복 방지)에 넣지 않음
             return
         try:                                # 하루 발송 이력 (다음 브리핑의 중복 방지)

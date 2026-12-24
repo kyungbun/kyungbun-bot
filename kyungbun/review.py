@@ -36,6 +36,7 @@ class Draft:
     sources: list[dict] = field(default_factory=list)   # 줄별 기사 출처 (언론사·제목·발행·수집 시각·링크) → /sources
     flow_notes: list[str] = field(default_factory=list)  # 근거 없어 지운 수급·순위 주장 (검수 메시지 표시)
     expert_notes: list[str] = field(default_factory=list)  # 대조 실패로 자동으로 뺀 전문가 줄 (12/21 [K6], 검수 메시지 표시)
+    original: str = ""      # 처음 만든 초안 글 (발송본과의 차이 기록용, daystate.published)
     off_window: bool = False  # 12/24 [2]: 정해진 시간대 밖 /run 초안 (발송 가능, 승인 때 한 번 더 확인)
 
 
@@ -63,7 +64,7 @@ class DraftStore:
     def new(self, kind, text, mood, created_at, deadline, snapshot_path="", note="") -> Draft:
         with self._lock:
             d = Draft(id=uuid.uuid4().hex[:8], kind=kind, text=text, mood=mood, created_at=created_at,
-                      deadline=deadline, snapshot_path=snapshot_path, note=note)
+                      deadline=deadline, snapshot_path=snapshot_path, note=note, original=text)
             self._drafts[d.id] = d
             self._save()
             return d
