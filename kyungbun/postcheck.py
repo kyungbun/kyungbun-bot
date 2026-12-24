@@ -55,6 +55,7 @@ WHITELIST = {
     "releasecheck": ([_when], {}),
     "daylog": ([_day], {"--kind": lambda v: v in KINDS}),
     "recheck": ([], {"--days": lambda v: v.isdigit() and 0 < int(v) <= 30}),
+    "audit": ([], {"--since": _day}),            # 안정화 4단계: 12/07 이후 저장본 전체 검사 (읽기만)
     "cost": ([], {"--days": lambda v: v.isdigit() and 0 < int(v) <= 60}),
     "check": ([], {}),
     "usearn": ([], {}),            # 미국 빅테크 실적 속보 재현 (2단계, 읽기만·발송 안 함)

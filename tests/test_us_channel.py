@@ -156,7 +156,7 @@ def premarket(sym, et_day):
 
 
 DEPS = {"bars_of": bars_of, "quotes": quotes, "premarket": premarket, "news": lambda: [],
-        "releases": lambda: ([], []), "tonight": lambda: (["22:30 🇺🇸 미국 신규 실업수당 청구건수"], False, [])}
+        "releases": lambda: ([], []), "tonight": lambda: (["23:00 🇺🇸 미국 신규 실업수당 청구건수"], False, [])}
 
 
 def test_us_close_snapshot_and_template_pass_validation():
@@ -171,7 +171,7 @@ def test_us_close_snapshot_and_template_pass_validation():
     text = TemplateWriter().write(snap, mood.pick_mood(snap))
     assert text.startswith("☀️ 12/18(금)") and "🇺🇸 미국 12/17(목) 장 마감 (종가 기준)" in text
     assert "• 나스닥 23,500.00 🔺+2.17%" in text and "• 엔비디아 180.00달러 🔺+4.65%" in text
-    assert "• 강한 업종: 기술(XLK)" in text and text.index("22:30 🇺🇸 미국 신규 실업수당") < text.index("23:30 개장")
+    assert "• 강한 업종: 기술(XLK)" in text and text.index("23:00 🇺🇸 미국 신규 실업수당") < text.index("23:30 개장")
     assert text.endswith(DISCLAIMER) and len(text) <= 2200
     assert "코스피" not in text and "EWY" not in text
     assert validate.check(text, snap) == []

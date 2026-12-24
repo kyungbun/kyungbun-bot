@@ -36,6 +36,8 @@ from pathlib import Path
 APP = Path(__file__).resolve().parent.parent
 DATA = APP / "data"
 STATE = DATA / "deploy_state.json"
+AUDIT = DATA / "audit_last.json"            # 지금 배포된 커밋의 audit 결과 (다음 배포와 비교)
+AUDIT_NEW = DATA / "audit_new.json"
 REQUEST = DATA / "deploy_request"          # /deploy 로 요청하면 봇이 만드는 빈 파일
 BUSY = DATA / "producing"                  # 봇이 브리핑을 만드는 동안 있는 파일 (내용: 종류·시작 시각)
 BUSY_STALE_SECONDS = 20 * 60               # 이보다 오래된 표시는 남은 찌꺼기로 보고 무시
@@ -137,7 +139,7 @@ def run_tests(work: Path) -> str:
     return summary
 
 
-def check_candidate(new: str, old: str) -> str:
+def check_candidate(new: str, old: str, force: bool = False) -> str:
     """새 커밋을 임시 폴더에 꺼내 검사. 실패하면 예외 (실제 폴더·봇은 그대로)."""
     sh("git", "worktree", "prune", check=False)
     tmp = Path(tempfile.mkdtemp(prefix="kyungbun-deploy-"))
@@ -151,10 +153,56 @@ def check_candidate(new: str, old: str) -> str:
         sh(str(PY), "-c", "import kyungbun.bot, kyungbun.collect, kyungbun.writer, kyungbun.validate, kyungbun.regen",
            cwd=work)
         sh(str(PY), "-m", "kyungbun", "--help", cwd=work)
-        return run_tests(work)
+        tests = run_tests(work)
+        audit_gate(work, new, force)
+        return tests
     finally:
         sh("git", "worktree", "remove", "--force", str(work), check=False)
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+AUDIT_TIMEOUT = 180
+
+
+def run_audit(work: Path, commit: str) -> dict | None:
+    """새 코드(임시 폴더)로 서버 data/ 를 읽기 전용 검사 → 오류 종류별 건수. 시간 초과면 None, 실행 오류면 예외."""
+    fd, name = tempfile.mkstemp(prefix="kyungbun-audit-", suffix=".json")
+    os.close(fd)
+    env = {**os.environ, "KYUNGBUN_READONLY": "1", "KYUNGBUN_NO_AI": "1", "KYUNGBUN_DATA_DIR": str(DATA)}
+    try:
+        r = subprocess.run([str(PY), "-m", "kyungbun", "audit", "--json", name], cwd=work, env=env,
+                           capture_output=True, text=True, timeout=AUDIT_TIMEOUT)
+        if r.returncode != 0:
+            raise RuntimeError(f"audit 실행 실패: {(r.stderr or r.stdout).strip()[-300:]}")
+        return {**json.loads(Path(name).read_text(encoding="utf-8")), "commit": commit}
+    except subprocess.TimeoutExpired:
+        return None
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def audit_worse(old: dict | None, new: dict) -> list[str]:
+    from kyungbun.audit import worse
+    return worse(old, new)
+
+
+def audit_gate(work: Path, commit: str, force: bool = False) -> None:
+    """안정화 5단계: 배포마다 audit. 앞 배포 때와 같은 날짜·종류에서 오류 건수가 늘면 배포를 멈춤(예외 → 관리자 알림).
+    검사를 늘려서 건수가 느는 것은 /deploy 로 다시 요청하면 통과(force)."""
+    new = run_audit(work, commit)
+    if new is None:
+        notify(f"⚠️ 배포 전 audit 이 {AUDIT_TIMEOUT // 60}분 안에 안 끝나 비교 못 함 → 배포는 계속")
+        return
+    try:
+        old = json.loads(AUDIT.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        old = None
+    bad = audit_worse(old, new)
+    if bad and not force:
+        raise RuntimeError("audit 결과가 앞 배포보다 나빠짐: " + " / ".join(bad[:3]) + " (검사를 늘려서 그런 것이면 /deploy 로 진행)")
+    if bad:
+        notify("⚠️ audit 결과가 나빠졌지만 /deploy 요청이라 배포 계속\n" + "\n".join(bad[:5]))
+    AUDIT_NEW.write_text(json.dumps(new, ensure_ascii=False), encoding="utf-8")
 
 
 RUNTIME_DATA_OK = {"data/events.yaml"}          # data/ 아래에서 저장소에 있어도 되는 파일(예시)
@@ -374,7 +422,8 @@ def main() -> int:
         report_failure(f"서버에만 있는 파일과 새 커밋 파일이 겹침: {', '.join(clash[:3])}", short, msg, now_ts, warn)
         return 1
     try:
-        tests = check_candidate(new, old)
+        AUDIT_NEW.unlink(missing_ok=True)
+        tests = check_candidate(new, old, requested)
     except EnvProblem as e:                                 # 서버 환경 문제: 다음 주기에 다시 시도
         report_failure(f"배포 보류(지금 버전 유지): {one_line(e)}", short, msg, now_ts)
         return 1
@@ -398,6 +447,8 @@ def main() -> int:
                        f"{'' if ok else ' (되돌린 뒤에도 봇 꺼짐! 확인 필요)'}", short, msg, now_ts)
         return 1
     recovered = clear_failure()
+    if AUDIT_NEW.exists():
+        AUDIT_NEW.replace(AUDIT)                         # 배포된 커밋의 결과가 다음 비교 기준
     save_state(last_deploy=now, deployed_commit=new, deployed_message=msg, failed_check_commit=None,
                failed_commit=None, last_result=f"배포 완료 {short}")
     notify(f"✅ 배포 완료 ({msg})\n{old[:7]} → {short} · 테스트 {tests or '통과'}{recovered}", regen_button=True)

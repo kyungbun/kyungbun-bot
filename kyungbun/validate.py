@@ -1258,7 +1258,7 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     out += ledger.check(text, snap.get("ledger"))     # 안정화 F: 하루 문장 장부 + 섹션끼리
     out += valuation_warnings(text, snap)
     out += check_us_close_base(text, snap)            # 12/24 긴급 [1]
-    out += check_futures_stale(snap)                  # 12/24 [8]
+    out += invariant_messages(text, snap, "warn")     # 안정화 3단계 (오래된 시세·발표 결과 이상 등)
     out += check_remark_week(text, snap)[1]           # 12/24 [10]
     from . import usnews
     out += usnews.check_moves(text, snap)[1]
@@ -1985,7 +1985,20 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += attribution.check(text, snap, attribution_judge)
     fails += sentlog.check(text, snap)[0]
     fails += check_time_words(text, snap.get("kind"))
-    return fails
+    return list(dict.fromkeys(fails + invariant_messages(text, snap, "fail")))
+
+
+def find(text: str, snap: dict) -> list:
+    """발송 전 불변 조건 (안정화 3단계): 저장된 스냅샷의 종가를 함께 넘겨 invariants.check 실행."""
+    from . import collect, invariants
+    return invariants.check(text, snap, closes=collect._prev_close_from_snapshots)
+
+
+def invariant_messages(text: str, snap: dict, level: str) -> list[str]:
+    """문구(phrases)·반복(ledger)은 다른 자리에서 이미 넣으므로 뺌."""
+    from . import phrases as _p
+    said = set(_p.fails(text))
+    return [f"[{f.cls}] {f.why}" for f in find(text, snap) if f.level == level and f.why not in said]
 
 
 def check_us_kind(text: str, snap: dict, judge=None, attribution_judge=None) -> list[str]:
@@ -2027,4 +2040,4 @@ def check_us_kind(text: str, snap: dict, judge=None, attribution_judge=None) -> 
     fails += check_us_pre_paths(text, snap)           # 12/23 [3][4]
     fails += check_us_pre_times(text, snap)           # 12/23 저녁 [4]
     fails += check_sp_agency(text)
-    return fails
+    return list(dict.fromkeys(fails + invariant_messages(text, snap, "fail")))

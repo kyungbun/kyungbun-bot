@@ -37,7 +37,7 @@ def kr_bars_of(sym):                                   # 12/23 [1]: KRX 일봉 (
 
 def _pre_snap(news=NEWS):
     deps = dict(DEPS, premarket=premarket, news=lambda: news, quotes_macro=quotes, closing_snapshot=CLOSING,
-                stock_of=stock_of, kr_bars_of=kr_bars_of, next_night=["12/18(금) 22:30 🇺🇸 미국 PCE"])
+                stock_of=stock_of, kr_bars_of=kr_bars_of, next_night=["12/21(월) 22:30 🇺🇸 미국 PCE"])
     return us_collect.build("us_pre", make_settings(), NOW_PRE, deps)
 
 

@@ -10,6 +10,7 @@
   python -m kyungbun releasecheck "2026-12-18 07:40"  그 시각 브리핑의 '📢 발표 결과'를 실제 데이터로 재현 (AI 없음, 발송 안 함)
   python -m kyungbun daylog 2026-12-20 --kind weekly  그날 스냅샷·초안 상태·봇 로그 (읽기만)
   python -m kyungbun recheck --days 7             최근 7일 발송본을 지금 검증 규칙으로 재검사, 새로 실패한 것만 (읽기만, AI 없음)
+  python -m kyungbun audit                        12/07 이후 저장본 전체를 오류 종류별로 검사 (읽기만, AI·외부 요청 없음)
   python -m kyungbun flashlog 2026-12-15          그날 지표 자동 속보 처리 기록 (발송·검수 요청·대상 아님, 게이트 통과 시각; 읽기만)
   python -m kyungbun remarks 2026-12-07 2026-12-13   그 기간 채널 발송본의 '경분이 한마디' 목록 (읽기만, AI·외부 요청 없음)
 """
@@ -229,6 +230,9 @@ def main(argv=None):
     fr.add_argument("when", help="발표 시각(KST), 예: '2026-12-10 04:00'")
     rc2 = sub.add_parser("recheck", help="최근 N일 채널 발송본을 지금 검증 규칙으로 다시 검사 (새로 실패한 것만 표시, 읽기만)")
     rc2.add_argument("--days", type=int, default=7)
+    au = sub.add_parser("audit", help="저장된 스냅샷·초안·발송본 전체를 불변 조건으로 검사해 오류 종류별로 셈 (읽기만, AI·외부 요청 없음)")
+    au.add_argument("--since", type=date.fromisoformat, default=None, help="기본 2026-12-07")
+    au.add_argument("--json", default="", help="자동 배포 비교용 결과 파일")
     rk = sub.add_parser("releasecheck", help="그 시각 브리핑의 발표 결과 섹션 재현 (AI 없음, 발송 안 함)")
     rk.add_argument("when", help="수집 시각(KST), 예: '2026-12-18 07:40'")
     fl = sub.add_parser("flashlog", help="그날 지표 자동 속보 처리 기록 (읽기만, AI·외부 요청 없음)")
@@ -288,6 +292,9 @@ def main(argv=None):
     elif args.cmd == "recheck":
         from .recheck import run as recheck_run
         print(recheck_run(args.days))
+    elif args.cmd == "audit":
+        from .audit import main as audit_main
+        print(audit_main(settings, args.since, args.json))
     elif args.cmd == "releasecheck":
         from .releases import replay_text
         print(replay_text(settings, args.when))

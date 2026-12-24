@@ -16,6 +16,8 @@ def fake(tmp_path, monkeypatch):
     monkeypatch.setattr(ad, "DATA", tmp_path)
     monkeypatch.setattr(ad, "STATE", tmp_path / "deploy_state.json")
     monkeypatch.setattr(ad, "REQUEST", tmp_path / "deploy_request")
+    monkeypatch.setattr(ad, "AUDIT", tmp_path / "audit_last.json")
+    monkeypatch.setattr(ad, "AUDIT_NEW", tmp_path / "audit_new.json")
     monkeypatch.setattr(ad.os, "chdir", lambda p: None)
     # 배포 흐름 테스트는 시계에 기대지 않게: 평일 14:00 [임의] (작성 시간대 밖), 작성 중 표시는 임시 폴더
     # (실제 시계를 쓰면 09:55~10:10 처럼 작성 시간대에 돌린 테스트가 '미룸'으로 실패했음)
@@ -42,7 +44,7 @@ def fake(tmp_path, monkeypatch):
             st["head"] = args[-1]
         return ""
 
-    def check(new, old):
+    def check(new, old, force=False):
         if not st["check_ok"]:
             raise RuntimeError("import kyungbun.bot 실패: SyntaxError")
     monkeypatch.setattr(ad, "sh", sh)
@@ -123,7 +125,7 @@ def test_run_tests_failure_names_tests_and_hides_keys(tmp_path, monkeypatch):
 
 
 def test_failed_tests_block_deploy_and_keep_old_version(fake):
-    def check(new, old):
+    def check(new, old, force=False):
         raise RuntimeError("테스트 실패: 1 failed, 162 passed in 7.1s (test_broken)")
     ad.check_candidate = check
     assert ad.main() == 1
@@ -136,7 +138,7 @@ def test_failed_tests_block_deploy_and_keep_old_version(fake):
 
 
 def test_pytest_install_problem_retries_without_marking_commit(fake):
-    def check(new, old):
+    def check(new, old, force=False):
         raise ad.EnvProblem("테스트 도구(pytest) 설치 실패: 네트워크")
     ad.check_candidate = check
     assert ad.main() == 1 and fake["head"] == "a" * 40

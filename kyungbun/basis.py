@@ -164,7 +164,7 @@ def rebase_live(rows: list[dict], symbols, bars_of, rates=(), extra=None) -> lis
 
 # ---- 스냅샷 전체를 (값, 기준값, 기준 날짜, 시세 시각) 으로 ----
 ROW_KEYS = ("global_markets", "kr_previous_close", "kr_indexes", "fx", "us_futures", "us_indexes", "us_sectors", "us_watch",
-            "us_movers", "us_macro", "us_premarket", "last_week", "last_week_live", "us_week_indexes", "us_week_sectors",
+            "us_movers", "us_macro", "us_premarket", "last_week", "last_week_kr", "last_week_live", "us_week_indexes", "us_week_sectors",
             "us_week_watch", "us_week_macro")
 
 

@@ -14,7 +14,7 @@ from . import repeat, state
 from .config import KIND_LABEL, market_of
 from .remarks import MARK
 
-ROW_HEADS = re.compile(r"💰|수급$|일정|지수|환율|원자재|선물|발표 결과|미국 증시|마감 숫자|장중 흐름|달라진 점|테마의 결말|아침 신호|돌아보기|업종 ETF|대형주")
+ROW_HEADS = re.compile(r"💰|수급$|일정|지수|환율|원자재|선물|발표 결과|미국 증시|마감 숫자|장중 흐름|달라진 점|테마의 결말|아침 신호|돌아보기|업종 ETF|대형주|상승률|하락률|거래대금")
 SCHEDULE = re.compile(r"\(D-\d+\)|^\d{1,2}/\d{1,2}\([월화수목금토일]\)|^\d{1,2}:\d{2}\s")
 QUOTE_ROW = re.compile(r"^[^.]{1,30}?\s[+-]?\d[\d,.]*(?:원|달러|%|bp)?\s*[🔺🔽➖(]")
 STREAK = re.compile(r"(외국인|기관|개인|기타법인)[^.\n]{0,25}?(\d+)\s?(?:거래)?일\s?(?:연속|째)")

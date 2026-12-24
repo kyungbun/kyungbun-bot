@@ -10,7 +10,7 @@ import yaml
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
+DATA_DIR = Path(os.environ.get("KYUNGBUN_DATA_DIR") or ROOT / "data")      # 배포 전 audit 이 임시 폴더의 새 코드로 서버 데이터를 읽을 때만 바꿈
 ASSETS_DIR = ROOT / "assets"
 
 KINDS = ("morning", "early", "midday", "closing", "weekly")          # 국내 채널 (config.yaml briefings)

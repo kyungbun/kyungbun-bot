@@ -16,7 +16,7 @@ from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler,
                           MessageHandler, filters)
 
 from . import alerts, channels, citations, events, flash, regen, repeat, sentlog, stockflow, usage, validate, quickedit
-from . import daystate, ledger, us_earnings
+from . import daystate, invariants, ledger, us_earnings
 from . import us_calendar
 from .collect import build_snapshot, save_snapshot
 from .config import ALL_KINDS, ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, MARKET_FLAG, ROOT, US_KINDS, Settings, market_of
@@ -305,6 +305,8 @@ class BriefingBot:
         except Exception as e:  # noqa: BLE001
             log.warning("naver usage check: %s", e)
         info = [f"{MARKET_FLAG[market_of(d.kind)]} 📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})"]
+        fix_info, fixes = self._fix_lines(d, snap0)
+        info += fix_info                                   # 맨 위: ❌ 목록 + 바로 붙여넣을 답장 명령 (안정화 3단계)
         replay = replay_label(self._load_snapshot(d))
         if replay:
             info.insert(0, replay)
@@ -334,19 +336,13 @@ class BriefingBot:
         if not d.test and not self.channel_for(d.kind):
             info.append(f"• 🚫 {NO_US_CHANNEL} (설정 전에는 초안까지만, 승인 버튼 없음)" if market_of(d.kind) == "us"
                         else "• 🚫 CHANNEL_KR 이 .env 에 없어 발송할 수 없습니다")
-        if d.checks:
-            info.append(f"• 🚫 발송 전 검증 실패 {len(d.checks)}건 (자동 발송 안 함, 확인 후 직접 승인):")
-            info += [f"   - {c}" for c in d.checks[:12]]
-        else:
+        if not d.checks:
             info.append("• ✅ 발송 전 검증 통과")
         if d.expert_notes:
             info += [f"• ✂️ {n}" for n in d.expert_notes[:6]]
         if d.flow_notes:
             info.append("• ✂️ 근거 없는 수급·순위 주장을 지웠습니다 (네이버 종목별 투자자 데이터 대조):")
             info += [f"   - {n}" for n in d.flow_notes[:6]]
-        if d.warnings:
-            info.append(f"• ⚠️ 경고 {len(d.warnings)}건 (발송은 막지 않음, 참고용):")
-            info += [f"   - {w}" for w in d.warnings[:6]]
         dedup = (self._load_snapshot(d) or {}).get("sent_filter_notes") or []
         if dedup:
             info.append("• 🧹 오늘 발송 이력 반영:")
@@ -375,14 +371,34 @@ class BriefingBot:
         old_preview = d.preview_message_id
         d.version += 1                    # 새 미리보기 = 새 버전 (이전 버전 버튼은 무효)
         m1 = await self._tell_admin(bot, "\n".join(info))
+        m0 = await self._tell_admin(bot, fixes) if fixes else None      # 명령만 담은 메시지: 길게 눌러 복사 → 초안에 답장
         m2 = await self._tell_admin(bot, d.text, reply_markup=self._kb(d))
-        d.admin_message_ids += [m.message_id for m in (m1, m2) if m]
+        d.admin_message_ids += [m.message_id for m in (m1, m0, m2) if m]
         if m2:
             d.preview_message_id = m2.message_id
         self.store.update(d)
         if old_preview and old_preview != d.preview_message_id and self.s.admin_chat_id:
             with contextlib.suppress(Exception):            # 이전 버전 버튼 지우기 (실패해도 버전 검사로 막힘)
                 await bot.edit_message_reply_markup(chat_id=self.s.admin_chat_id, message_id=old_preview, reply_markup=None)
+
+    @staticmethod
+    def _fix_lines(d: Draft, snap: dict | None) -> tuple[list[str], str]:
+        """검수 요청 맨 위 줄: 실패 ❌·경고 ⚠️ 목록, 그리고 확실히 고칠 수 있는 것만 모은 답장 명령."""
+        try:
+            fixes = invariants.commands(d.text, validate.find(d.text, snap or {}))
+        except Exception:  # noqa: BLE001 - 명령을 못 만들어도 검수 요청은 나가야 함
+            log.exception("fix commands failed")
+            fixes = ""
+        out = []
+        if d.checks:
+            out.append(f"• 🚫 발송 전 검증 실패 {len(d.checks)}건 (자동 발송 안 함, 확인 후 직접 승인):")
+            out += [f"   ❌ {c}" for c in d.checks[:12]]
+        if d.warnings:
+            out.append(f"• ⚠️ 경고 {len(d.warnings)}건 (발송은 막지 않음, 참고용):")
+            out += [f"   - {w}" for w in d.warnings[:8]]
+        if fixes:
+            out.append(f"• 📋 고칠 값이 확실한 {len(fixes.splitlines())}건은 바로 아래 메시지를 복사해 초안에 답장하면 고쳐집니다")
+        return out, fixes
 
     async def _send_flash_preview(self, bot, d: Draft):
         """지표 속보 검수 요청: 게이트 결과(G1~G5)와 본문. 수정·답장 뒤에도 G4·G5 를 다시 봄."""
@@ -1211,10 +1227,10 @@ class BriefingBot:
             await update.message.reply_text(
                 "사용법: /run morning | early | midday | closing | weekly | us_close | us_pre | us_weekly [날짜|live]\n"
                 "• 시간대 안: 실시간 데이터로 정식 초안\n"
-                "• 시간대 밖: 오늘 그 시간대 스냅샷으로 재현(테스트, 발송 불가)\n"
+                "• 시간대 밖: 오늘 그 시간대 스냅샷으로 초안(발송 가능, 데이터가 오래됐으면 한 번 더 확인)\n"
                 "• 날짜(예: 12/4): 그날 스냅샷 재현 · live: 지금 데이터로 테스트\n"
                 "읽기 전용 점검: /run remarks 2026-12-07 2026-12-13 | preview weekly --no-ai | replaycheck 날짜 [--kind k] | "
-                "flashreplay 2026-12-10 22:30 | daylog 날짜 [--kind k] | cost [--days N] | check")
+                "flashreplay 2026-12-10 22:30 | daylog 날짜 [--kind k] | cost [--days N] | audit [--since 날짜] | check")
             return
         await update.message.reply_text(f"🐱 {KIND_LABEL[kind]} 만드는 중이다옹… (1~2분)")
         try:
