@@ -1263,6 +1263,7 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     from . import usnews
     out += usnews.check_moves(text, snap)[1]
     out += snap.get("release_warnings") or []
+    out += snap.get("slot_notes") or []
     out += snap.get("price_warnings") or []
     out += snap.get("source_warnings") or []
     out += forecast_previous_warnings(text, snap)

@@ -4,7 +4,7 @@ import random
 from pathlib import Path
 
 from kyungbun import remarks
-from kyungbun.writer import ClaudeWriter, TemplateWriter, build_user_prompt
+from kyungbun.writer import ClaudeWriter, TemplateWriter
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -42,8 +42,9 @@ def test_extract_and_recent():
 
 
 def test_prompt_rules_and_recent_remarks():
-    p = build_user_prompt(snap("closing"), "down", ["어제 쓴 한마디입니다."])
-    assert '"recent_remarks": ["어제 쓴 한마디입니다."]' in p and "대표 대사" not in p and "다옹" not in p
+    from kyungbun import slots
+    p, _ = slots.prompt(snap("closing"), "down", ["어제 쓴 한마디입니다."])
+    assert "- 어제 쓴 한마디입니다." in p and "대표 대사" not in p and "다옹" not in p
     from kyungbun.writer import SYSTEM_PROMPT
     assert "고양이 말투" in SYSTEM_PROMPT and "같은 끝맺음" in SYSTEM_PROMPT
     # 12/13 규칙 9: 원칙만 (감정 짐작·권유 금지, 분위기별 감정 공식 없음), 예시 구절 없음
@@ -57,9 +58,9 @@ def test_claude_writer_sends_and_stores_recent(monkeypatch):
     w = ClaudeWriter.__new__(ClaudeWriter)
     sent = {}
 
-    def fake_ask(prompt, purpose=""):
+    def fake_ask(prompt, purpose="", system=None):
         sent["prompt"] = prompt
-        return "☀️ 브리핑\n• 코스피 하락\n\n🐱 경분이 한마디: 오늘은 처음 세운 원칙을 다시 떠올려 보는 날입니다."
+        return '{"headline": "코스피가 내렸습니다.", "remark": "오늘은 처음 세운 원칙을 다시 떠올려 보는 날입니다."}'
 
     w._ask = fake_ask
     w.write(snap("morning"), "down")

@@ -539,7 +539,10 @@ class BriefingBot:
         except Exception as e:  # noqa: BLE001
             log.exception("writer failed")
             text = TemplateWriter().write(snap, mood)
+            snap.pop("slot_notes", None)
             note = f"AI 작성 실패로 숫자만 넣은 비상 초안입니다 ({type(e).__name__}: {str(e)[:150]})"
+        if snap.get("slot_notes"):                  # 안정화 2-1: AI 문장이 규칙을 어긴 칸 → 경고로 (저장된 스냅샷에도)
+            path.write_text(json.dumps(snap, ensure_ascii=False, indent=1), encoding="utf-8")
         # 12/23 [14]: 같은 날 이미 보낸 브리핑에 있던 문장(이번 주 남은 거래일 수 등)은 발송 전에 뺌
         text, dropped = repeat.drop_sent_today_repeats(text, snap)
         if dropped:

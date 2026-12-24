@@ -166,7 +166,7 @@ def test_driver_section_rejects_index_moves():
 
 def test_no_fixed_sentence_instructions():
     """지시문에 그대로 옮길 수 있는 고정 맺음 문장을 '넣어라'로 주지 않음 (12/7·12/8 10:00, 12:30 반복의 원인)."""
-    from kyungbun import writer
-    allp = writer.SYSTEM_PROMPT + "".join(writer.FORMATS.values())
+    from kyungbun import slots, writer
+    allp = writer.SYSTEM_PROMPT + slots.SLOT_RULES + str(slots.SPEC)
     assert "(예: '오늘은 조심스럽게 장을 지켜보겠습니다'" not in allp
     assert "자연스럽게 넣는다" not in allp

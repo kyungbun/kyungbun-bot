@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from kyungbun import collect, events
 from kyungbun.market_calendar import previous_trading_day
 from kyungbun.sources import naver, news, yahoo
-from kyungbun.writer import TemplateWriter, build_user_prompt
+from kyungbun.writer import TemplateWriter
 
 KST = ZoneInfo("Asia/Seoul")
 FRI_CLOSE_TS = 1796418000   # 2026-12-04(금) 16:00 뉴욕
@@ -64,8 +64,10 @@ def test_monday_morning_snapshot_and_template(monkeypatch, tmp_path):
     from kyungbun import validate
     assert validate.check_numbers(text, snap) == []                  # 지난주 한 줄은 주간 값과 비교
 
-    p = build_user_prompt(snap, "down")
-    assert "지난 금요일(12/4)" in p and "'간밤', '어젯밤', '전날 밤'이라는 말을 절대 쓰지 않는다" in p
+    from kyungbun import slots
+    p, table = slots.prompt(snap, "down", [])
+    assert "지난 금요일(12/4)" in table["day.us"] and "{day.us}" in p
+    assert "'간밤'·'전일'·'전날'·'어제'라는 말 대신" in slots.SLOT_RULES
 
 
 def test_tuesday_morning_is_overnight(monkeypatch, tmp_path):

@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from kyungbun.sources import experts
-from kyungbun.writer import TemplateWriter, build_user_prompt
+from kyungbun.writer import TemplateWriter
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -104,8 +104,9 @@ def test_template_and_prompt_include_experts():
     s = _morning_with_experts()
     text = TemplateWriter().write(s, "up")
     assert "🎙 전문가 시각" in text and "• 키움증권 한지영: 코스피, 美 반도체" in text and "(한국경제)" in text
-    p = build_user_prompt(s, "up")
-    assert "expert_views" in p and "한지영" in p and "요약문에 없는 의견" not in p  # 규칙은 시스템 프롬프트에
+    from kyungbun import slots
+    p, _ = slots.prompt(s, "up", [])
+    assert "[전문가 발언]" in p and "한지영" in p and "요약문에 없는 의견" not in p  # 규칙은 시스템 프롬프트에
 
 
 def test_no_keys_no_section():

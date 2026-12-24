@@ -4,16 +4,17 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from kyungbun import collect, validate
-from kyungbun.writer import FORMATS, TemplateWriter
+from kyungbun import slots
+from kyungbun.writer import TemplateWriter
 from tests.test_bot_flow import make_settings
 
 KST = ZoneInfo("Asia/Seoul")
 
 
 def test_early_format_has_no_banned_sections():
-    f = FORMATS["early"]
-    assert "1,200자" in f and "🎙" not in f and "🏢" not in f and "📅" not in f
-    assert "🔄 아침 이후 달라진 점" in FORMATS["midday"] and "🇺🇸" not in FORMATS["midday"]
+    assert set(slots.SPEC["early"]) == {"headline", "features", "remark"}
+    assert not {"issues", "calendar"} & set(slots.SPEC["midday"])
+    assert "🇺🇸" not in "".join(slots.ORDER["midday"]) and "📅" not in "".join(slots.ORDER["early"])
 
 
 def test_role_check_blocks_wrong_sections():

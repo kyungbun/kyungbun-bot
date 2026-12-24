@@ -10,7 +10,8 @@ from kyungbun.market_calendar import is_trading_day
 from kyungbun.mood import pick_mood
 from kyungbun.review import PENDING, DraftStore
 from kyungbun.sources import dart, naver, news, to_float, yahoo
-from kyungbun.writer import DISCLAIMER, MAX_CHARS, TemplateWriter, build_user_prompt, finalize
+from kyungbun import slots
+from kyungbun.writer import DISCLAIMER, MAX_CHARS, TemplateWriter, finalize
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -59,7 +60,7 @@ def test_template_writer(kind):
 def test_prompt_contains_data_and_excludes_errors():
     s = snap("midday")
     s["errors"] = ["naver up KOSDAQ: Timeout"]
-    p = build_user_prompt(s, "up")
+    p, _ = slots.prompt(s, "up", [])
     assert "SK하이닉스" in p and "12:30" in p
     assert "Timeout" not in p
 

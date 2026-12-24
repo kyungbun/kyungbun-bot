@@ -11,7 +11,7 @@ from kyungbun import bot as botmod
 from kyungbun import events
 from kyungbun.mood import pick_mood
 from kyungbun.sources import yahoo
-from kyungbun.writer import DISCLAIMER, TemplateWriter, build_user_prompt
+from kyungbun.writer import DISCLAIMER, TemplateWriter
 
 FIX = Path(__file__).parent / "fixtures"
 
@@ -95,9 +95,11 @@ def test_weekly_template_without_events():
     assert "확인된 주요 일정이 없습니다" in TemplateWriter().write(s, "flat")
 
 
-def test_weekly_prompt_forbids_inventing_events():
-    p = build_user_prompt(weekly_snap(), "up")
-    assert "지어내지 않는다" in p and "next_week_events" in p and "FOMC" in p
+def test_weekly_events_written_by_code_not_ai():
+    from kyungbun import slots
+    assert not {"events", "calendar"} & set(slots.SPEC["weekly"])                 # 일정 칸이 없음 → AI 가 지어낼 수 없음
+    assert "일정·발표 결과·공시 줄은 코드가 따로 쓴다" in slots.SLOT_RULES
+    assert "FOMC" in TemplateWriter().write(weekly_snap(), "up")
 
 
 # ---------- 봇: 일요일에만 자동 실행 ----------
@@ -209,8 +211,8 @@ def test_sunday_scorecard_format():
     assert "• 미국: S&P500 7,297.07 🔽-0.01%" in text and "7,400.00" not in text
     from kyungbun import validate
     assert not [f for f in validate.check_numbers(text, s) if "코스피" in f or "S&P" in f]
-    p = build_user_prompt(s, "up")
-    assert "주간 고점" in p and "12/4(금) 종가, 1주 전 대비" in p
+    from kyungbun import slots
+    assert slots.facts(s)[0]["week.kospi.pct"] == "🔺+6.63%"
 
 
 def test_sunday_us_three_in_one_line():
