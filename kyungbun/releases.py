@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timedelta
 
-from .market_calendar import is_trading_day
+from .basis import is_trading_day
 from .sources import econcal, ffcal, req_timeout, yahoo
 
 # 대상 지표 (econcal 한국어 이름) → 표시 이름

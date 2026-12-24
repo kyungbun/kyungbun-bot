@@ -97,7 +97,7 @@ def test_after_break_words_and_dates(monkeypatch):
         "price": 1.0, "base": 1.0, "change": 0.0, "change_pct": 0.0, "price_ts": mon_16.timestamp() - 60,   # [임의]
         "base_ts": datetime(2026, 12, 19, 6, 0, tzinfo=KST).timestamp()})
     out = collect.apply_futures_since_close([{"symbol": "NQ=F", "name": "나스닥100 선물"}], mon_16, KST, [],
-                                            vs="전일 미국 정규장 마감 대비")
+                                            since_close=True)
     assert out[0]["vs"] == "지난 금요일(12/18) 미국 정규장 마감 대비"
     early = {"kind": "early", "as_of": "2026-12-21 10:00 KST",
              "morning_followup": {"semis": {"sox_change_pct": 3.1, "stocks": ["삼성전자"], "failed": [],     # [임의]

@@ -37,7 +37,7 @@ def _nasdaq_once():
 
 
 def _krx_check():
-    from .market_calendar import is_trading_day
+    from .basis import is_trading_day
     from .sources import naver
     from datetime import datetime as _dt
     from zoneinfo import ZoneInfo

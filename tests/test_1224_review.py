@@ -204,7 +204,7 @@ def test_futures_uses_newer_quote(monkeypatch):
     monkeypatch.setattr(yahoo, "since_us_close", lambda sym, ts: {"price": 100.0, "base": 99.0, "change": 1.0, "change_pct": 1.01,
                                                                   "base_ts": now.timestamp() - 10 * 3600, "price_ts": bar_ts})
     rows = collect.apply_futures_since_close([{"symbol": "NQ=F", "name": "나스닥100 선물", "price": 101.0, "market_time": q_ts}],
-                                             now, KST, [], vs="전일 미국 정규장 마감 대비")
+                                             now, KST, [], since_close=True)
     assert rows[0]["price"] == 101.0 and rows[0]["price_ts"] == q_ts and "13:55" not in rows[0]["vs"]
 
 

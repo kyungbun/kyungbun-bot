@@ -32,7 +32,7 @@ def test_pin_skips_gap_and_uses_snapshot_close():
 def test_pin_gap_without_snapshot_marks_unverified():
     r, errs = _row(), []
     collect.pin_us_close([r], US_DAY, errs, bars_of=lambda s: GSPC_BARS, prev_close_of=lambda s, d: None)
-    assert r["change_pct"] == 0.40 and r["prev_unverified"] and "12/22 종가 없음" in errs[0]   # 12/21 대비 +0.40% 로 고정하지 않음
+    assert r["change_pct"] is None and r["prev_unverified"] and "12/22 종가 없음" in errs[0]   # 안정화 A: 기준을 모르면 등락률을 내보내지 않음 (전엔 +0.40% 그대로) - 고정하지 않음
     assert validate.check_us_close_base("• S&P500 7,378.44 🔺+0.40%", {"global_markets": [r]}, prev_of=lambda s, d: None)
 
 

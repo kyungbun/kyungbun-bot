@@ -13,7 +13,7 @@ import json
 from datetime import date
 from pathlib import Path
 
-from . import state
+from . import basis, state
 from .config import DATA_DIR
 from .writer import DISCLAIMER
 
@@ -247,8 +247,8 @@ def render(ev: dict, hist: list[dict], ctx: dict | None, time_label: str) -> str
     head = f"🚨 경분이 속보 ({time_label} 기준)\n\n"
     if ev["type"] == "fx":
         word = "급등(원화 약세)" if ev["change"] > 0 else "급락(원화 강세)"
-        return (head + f"원/달러 환율 {ev['price']:,.1f}원 (전일 대비 {ev['change']:+.1f}원)\n"
-                f"환율이 전일보다 {ev['level']:g}원 넘게 {word}했습니다.\n\n{DISCLAIMER}")
+        return (head + f"원/달러 환율 {ev['price']:,.1f}원 ({basis.PREV} 대비 {ev['change']:+.1f}원)\n"
+                f"환율이 {basis.PREV}보다 {ev['level']:g}원 넘게 {word}했습니다.\n\n{DISCLAIMER}")
     kind, sentence = stage(ev, hist, time_label, ctx)
     lines = context_lines(ev, ctx or {}, kind)
     body = f"{ev['name']} {_pct(ev['change_pct'])} ({ev['price']:,.2f})\n{sentence}"
@@ -337,7 +337,7 @@ def us_render(ev: dict, hhmm: str) -> str:
     if ev["type"] == "us_vix":
         head = f"⚡ VIX {ev['price']:,.2f} ({ev['level']:g} 돌파, {hhmm} 기준)"
     else:
-        head = f"⚡ {ev['name']} {_pct(ev['change_pct'])} ({hhmm} 기준, 전일 종가 대비)"
+        head = f"⚡ {ev['name']} {_pct(ev['change_pct'])} ({hhmm} 기준, {basis.PREV} 종가 대비)"
     return f"{head}\n\n{DISCLAIMER}"
 
 

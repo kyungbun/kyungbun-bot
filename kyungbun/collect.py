@@ -11,10 +11,10 @@ from pathlib import Path
 
 from . import events
 from .config import DATA_DIR, Settings
-from .market_calendar import is_trading_day, next_trading_day, previous_trading_day
+from .basis import is_trading_day, next_trading_day, previous_trading_day
 from zoneinfo import ZoneInfo
 
-from . import freshness, newsclean, relevance, state
+from . import basis, freshness, newsclean, relevance, state
 from .sources import cnn, dart, econcal, experts, fed, naver, news, yahoo, halts
 
 KR_INDEXES = ["KOSPI", "KOSDAQ"]
@@ -319,11 +319,11 @@ def morning_followup(day: date, settings: Settings, errors, drafts_file: Path | 
 
     if sox and sox.get("change_pct") is not None and abs(sox["change_pct"]) >= SEMI_MOVE:
         for n in SEMI_STOCKS:
-            add(n, "간밤 필라델피아 반도체")
+            add(n, "필라델피아 반도체")
         # stocks: 시세를 정상으로 받은 종목(글에 꼭 있어야 함) / failed: 시세 수집 실패(차단하지 않고 경고만)
         out["semis"] = {"sox_change_pct": round(sox["change_pct"], 2),
                         # 12/21 [5]: 월요일·휴장 다음 날엔 '간밤' 대신 '지난 금요일(12/18)' (아침 us_session.label)
-                        "session_label": (m.get("us_session") or {}).get("label") or "간밤",
+                        "session_label": (m.get("us_session") or {}).get("label") or basis.OVERNIGHT,
                         "stocks": [n for n in SEMI_STOCKS if n in watch],
                         "failed": [n for n in SEMI_STOCKS if n not in watch],
                         "basis": (m.get("basis") or {}).get("us_close", "")}
@@ -386,7 +386,7 @@ def apply_seoul_fx(rows: list[dict], today: date, kind: str, now: datetime, sett
         return
     # 12/22 [2]: 요일과 상관없이 항상 실제 날짜 '12/21(월) 서울 종가 대비' (전엔 직전 개장일이 어제면 '전일')
     # [실제: 사용자 전달 12/22 아침·10:00·12:30·마감 모두 '전일 서울 종가 대비']
-    vs = f"{_day_label(prev_day)} 서울 종가 대비"
+    vs = basis.vs_seoul(prev_day)
     if close_today:
         fx["price"] = close_today
     change = fx["price"] - base
@@ -435,7 +435,7 @@ def kr_open_line_vs(rows: list[dict]) -> None:
             r["vs"] = vs
 
 
-def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors, vs: str | None = None) -> list[dict]:
+def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors, since_close: bool = False) -> list[dict]:
     """아침 선물: 일간 등락(현물과 같아짐) 대신 미국 정규장 마감(06:00, 서머타임 05:00) 이후 변화.
     계산할 수 없으면 그 선물 줄은 뺌."""
     out = []
@@ -461,12 +461,11 @@ def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors, vs: s
         base_day = datetime.fromtimestamp(s["base_ts"], ZoneInfo("America/New_York")).date()
         today = now.astimezone(tz).date() if now.tzinfo else now.date()
         # 12/21 [5]: 월요일·휴장 다음 날에는 '전일' 대신 실제 날짜 ('지난 금요일(12/18) 미국 정규장 마감 대비')
-        word = session_label(base_day, today, "전일")
-        adjacent = word == "전일"
-        if adjacent:                                   # 12/22 [2]: 바로 전날이어도 '전일' 대신 '12/21(월)' (vs 가 있을 때)
-            word = _day_label(base_day)
-        label = (vs.replace("전일", word, 1) if vs else
-                 f"미국 정규장 마감 {hm} 이후" if adjacent else f"{word} 미국 정규장 마감 이후")
+        # 12/22 [2]: 바로 전날이어도 '전일' 대신 '12/21(월)' (since_close: 마감·프리뷰의 '… 대비', 아침은 '… 이후')
+        adjacent = (today - base_day).days == 1
+        label = (basis.vs_us_close(base_day, today) if since_close else
+                 f"미국 정규장 마감 {hm} 이후" if adjacent else
+                 f"{basis.us_session_label(base_day, today)} 미국 정규장 마감 이후")
         pts = s.get("price_ts")
         if pts and now.timestamp() - pts > FUT_STALE_SEC:  # 12/21 [1]: 선물 휴장 중(재개 08:00 전) → 마지막 시세 시각
             pt = datetime.fromtimestamp(pts, tz)
@@ -474,7 +473,8 @@ def apply_futures_since_close(rows: list[dict], now: datetime, tz, errors, vs: s
         elif pts and now.timestamp() - pts > 5 * 60:   # 야후 선물 5분봉은 10분쯤 늦음 (12/10 확인) → 시세 시각을 밝힘
             label += f" · {datetime.fromtimestamp(pts, tz):%H:%M} 시세"
         r.update({"price": s["price"], "prev_close": s["base"], "change": s["change"], "change_pct": s["change_pct"],
-                  "basis": "실시간", "vs": label, "price_ts": pts})
+                  "basis": "실시간", "vs": label, "price_ts": pts,
+                  "base_date": base_day.isoformat()})
         out.append(r)
     return out
 
@@ -851,6 +851,14 @@ def _us_last_session(errors) -> dict:
     big, errs = yahoo.quotes(yahoo.BIGTECH_SYMBOLS)
     errors += errs
     out["bigtech"] = big
+    if ts:                                               # 안정화 A: 일요일 '금요일 미국장'도 날짜 붙은 일봉 기준으로
+        rows = idx + sectors + big
+        for r in rows:
+            if _et_date(r) == d:
+                r["basis"] = "미국 종가"
+        pin_us_close(rows, d, errors)
+        out["sectors"] = sorted([r for r in sectors if r.get("change_pct") is not None],
+                                key=lambda r: r["change_pct"], reverse=True)
     out["fear_greed"] = _try(errors, "cnn fear&greed", cnn.fear_greed)
     return out
 
@@ -858,13 +866,7 @@ def _us_last_session(errors) -> dict:
 WEEKDAYS = "월화수목금토일"
 
 
-def session_label(session: date, today: date, overnight: str) -> str:
-    """바로 전날이면 '간밤'/'전일', 주말·휴일을 건너뛰었으면 '지난 금요일(12/4)'. 오늘 데이터면 '오늘'(테스트 실행)."""
-    if session >= today:
-        return f"오늘({session.month}/{session.day})"
-    if (today - session).days <= 1:
-        return overnight
-    return f"지난 {WEEKDAYS[session.weekday()]}요일({session.month}/{session.day})"
+session_label = basis.session_label          # 표기는 basis.py 한곳에서만 (안정화 A)
 
 
 def _us_session_date(rows: list[dict]) -> date | None:
@@ -955,14 +957,7 @@ def _et_date(r: dict) -> date | None:
     return datetime.fromtimestamp(ts, ZoneInfo("America/New_York")).date() if ts else None
 
 
-def previous_us_trading_day(d: date) -> date:
-    """d 바로 전 미국 증시 거래일 (주말·NYSE 휴장일 제외)."""
-    import holidays
-    nyse = holidays.financial_holidays("NYSE", years=[d.year - 1, d.year])
-    p = d - timedelta(days=1)
-    while p.weekday() >= 5 or p in nyse:
-        p -= timedelta(days=1)
-    return p
+previous_us_trading_day = basis.previous_us_trading_day
 
 
 def _prev_close_from_snapshots(symbol: str, day: date, folder: Path | None = None) -> float | None:
@@ -989,34 +984,32 @@ def pin_us_close(rows: list[dict], us_day: date, errors: list[str], bars_of=None
     for r in rows:
         if r.get("basis") != "미국 종가":
             continue
+        want = previous_us_trading_day(us_day)
+        r["expected_prev_date"] = want.isoformat()
         try:
             bars = bars_of(r["symbol"])
         except Exception as e:  # noqa: BLE001
             errors.append(f"미국 종가 기준 고정 {r['symbol']}: {type(e).__name__}: {e}")
-            continue
-        days = sorted(d for d in bars if d <= us_day)
-        if not days or days[-1] != us_day or len(days) < 2:
-            continue
-        want = previous_us_trading_day(us_day)
-        r["expected_prev_date"] = want.isoformat()
-        (c, a), (_, pa) = bars[days[-1]], bars[days[-2]]
-        if days[-2] != want:
+            bars = {}
+        if us_day not in bars:                        # 그날 일봉이 아직 없음 → 1일 시세의 가격 + 앞선 스냅샷의 직전 종가
+            prev = (prev_close_of or _prev_close_from_snapshots)(r["symbol"], want)
+            if prev and r.get("price") and r["symbol"] not in yahoo.RATE_SYMBOLS:
+                basis.set_change(r, r["price"], prev, want)
+                r["prev_close_source"] = "앞선 스냅샷"
+            continue                                  # base_date 가 없으면 invariants 가 '기준 날짜 모름' 경고
+        try:
             # 12/24 긴급: 야후 일봉에 직전 거래일이 빠지면 그 전날과 비교해 등락률이 하루 밀렸음
             # [실제: 12/24 작업 환경 야후 ^GSPC 1개월 일봉 12/18·12/21·12/23 (12/22 없음) → S&P500 +0.40%(12/21 7,349.16 대비)]
-            prev = (prev_close_of or _prev_close_from_snapshots)(r["symbol"], want)
-            if prev is None:
-                errors.append(f"미국 종가 기준 {r['symbol']}: 일봉에 {want:%m/%d} 종가 없음({days[-2]:%m/%d}이 직전) → 기준 고정 안 함")
-                r["prev_unverified"] = f"{want:%m/%d} 종가 없음"
-                continue
-            pa, a = prev, c                                # 앞선 스냅샷의 그날 종가 (분배금 수정 없음)
-            r["prev_close_source"] = "앞선 스냅샷"
-        base = c / a * pa if a else pa                    # 전일 종가를 오늘 기준으로 수정한 값
-        r["prev_close_date"] = want.isoformat()
-        if r["symbol"] in yahoo.RATE_SYMBOLS:
-            r.update(price=round(c, 2), prev_close=round(base, 2), change_bp=round((c - base) * 100, 1), change_pct=None,
-                     change=c - base)
-        else:
-            r.update(price=c, prev_close=base, change=c - base, change_pct=(c - base) / base * 100 if base else None)
+            c, base, base_day, src = basis.dated_base(r["symbol"], bars, us_day, prev_close_of or _prev_close_from_snapshots)
+        except basis.BaseMissing as e:
+            errors.append(f"미국 종가 기준 {r['symbol']}: {e} → 등락률을 쓰지 않음")
+            r["prev_unverified"] = f"{e.want:%m/%d} 종가 없음"
+            # 안정화 A: 기준을 모르는 등락률은 내보내지 않음 (틀린 +0.40% 보다 빈칸이 낫다)
+            r.update(change_pct=None, change=None, prev_close=None, **({"change_bp": None} if "change_bp" in r else {}))
+            continue
+        if src != "일봉":
+            r["prev_close_source"] = src
+        basis.set_change(r, c, base, base_day, rate=r["symbol"] in yahoo.RATE_SYMBOLS)
         r["pinned_to"] = us_day.isoformat()
 
 
@@ -1053,8 +1046,7 @@ def apply_us_intraday(snap: dict, rows: list[dict], now: datetime, tz) -> bool:
     return True
 
 
-def _day_label(d: date) -> str:
-    return f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]})"
+_day_label = basis.day_label
 
 
 def _split_weekly(snap: dict, rows: list[dict], now: datetime) -> None:
@@ -1262,14 +1254,14 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         today = now.date()
         us_day = _us_session_date(rows) or today - timedelta(days=1)
         snap["us_session"] = {"date": f"{us_day.month}/{us_day.day}({WEEKDAYS[us_day.weekday()]})",
-                              "label": session_label(us_day, today, "간밤")}
+                              "label": basis.us_session_label(us_day, today)}
         snap["kr_previous_close"] = _fix_preopen(_kr_indexes(errors), today, errors)
         # 국내 '전일' 날짜는 실제 시세가 찍힌 날짜로 (정해진 시간 밖에 실행해도 라벨이 데이터와 맞게)
         traded = [str(r.get("traded_at") or "")[:10] for r in snap["kr_previous_close"]]
         traded = [t for t in traded if re.fullmatch(r"\d{4}-\d{2}-\d{2}", t)]
         kr_day = date.fromisoformat(max(traded)) if traded else previous_trading_day(today, settings.extra_holidays)
         snap["kr_previous_session"] = {"date": f"{kr_day.month}/{kr_day.day}({WEEKDAYS[kr_day.weekday()]})",
-                                       "label": session_label(kr_day, today, "전일")}
+                                       "label": basis.kr_session_label(kr_day, today)}
         # 값마다 시점을 붙이고, 블록 제목의 시점과 같은 값만 그 블록에 넣습니다.
         #  - 미국 종가 블록: 그 미국 거래일(us_day)에 마지막으로 찍힌 값만. 다른 날짜면 실시간 블록으로
         #  - 국내 전일 블록: kr_day 에 거래된 지수만
@@ -1280,6 +1272,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["basis"] = {"us_close": f"{snap['us_session']['date']} 미국 종가 기준", "live": _hm(now),
                          "kr_previous": f"{snap['kr_previous_session']['date']} 종가 기준"}
         apply_us_intraday(snap, rows, now, settings.tz)       # 미국 장중 실행이면 '미국 장중 (HH:MM 기준)'
+        notes = basis.rebase_live([r for r in rows if r.get("basis") == "실시간" and not r.get("vs")], basis.LIVE_DAILY,
+                                  yahoo.daily_bars, yahoo.RATE_SYMBOLS)
+        errors += notes
         rows = snap["global_markets"] = apply_futures_since_close(rows, now, settings.tz, errors)
         apply_seoul_fx(rows, today, kind, now, settings, errors)
         apply_btc_24h(rows, now, errors)
@@ -1414,7 +1409,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         # 미국 지수 선물: 전일 미국 정규장 마감(오늘 06:00, 서머타임 05:00) 대비
         fut, errs = yahoo.quotes(yahoo.FUTURES)
         errors += errs
-        snap["us_futures"] = apply_futures_since_close(fut, now, settings.tz, errors, vs="전일 미국 정규장 마감 대비")
+        snap["us_futures"] = apply_futures_since_close(fut, now, settings.tz, errors, since_close=True)
         # P1-4: 수급 1위 주체, 기타법인 연속, 장중 흐름, 테마의 결말, 아침 신호 대비, 속보 결말
         from . import closingctx
         if snap["investor_flows"]:
@@ -1493,9 +1488,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
     if kind != "weekly":           # 12/21 [5]: 월요일·휴장 다음 날 → '간밤'·'전일' 대신 실제 날짜
         prev_td = previous_trading_day(now.date(), settings.extra_holidays)
         if (now.date() - prev_td).days > 1:
-            snap["after_break"] = {"prev_day": session_label(prev_td, now.date(), "전일"),
-                                   "text": f"오늘은 휴장 뒤 첫 거래일: '간밤'·'전일'·'전날' 대신 "
-                                           f"'{session_label(prev_td, now.date(), '전일')}'처럼 실제 날짜"}
+            word = basis.kr_session_label(prev_td, now.date())
+            snap["after_break"] = {"prev_day": word, "text": f"오늘은 휴장 뒤 첫 거래일: '{word}'처럼 실제 날짜"}
     if kind != "weekly":           # 📢 발표 결과: 직전 브리핑 이후 발표된 주요 지표
         from . import releases
         try:
@@ -1520,6 +1514,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
             from .closingctx import bigcap_pool
             snap["bigcap"] = bigcap_pool(snap)
     newsclean.clean(snap)          # 같은 언론사·주제 합치기, 데이터와 다른 기사 속 시세 숫자 삭제
+    basis.normalize(snap, settings.extra_holidays)       # 모든 시세 줄에 (값, 기준값, 기준 날짜, 시세 시각)
     snap["errors"] = errors
     return snap
 

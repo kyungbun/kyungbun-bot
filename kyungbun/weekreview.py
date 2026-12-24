@@ -15,7 +15,7 @@ from pathlib import Path
 
 from . import state
 from .closingctx import FLOW_ACTORS, INDEX_NAME, _closing_flows, fmt_eok
-from .market_calendar import is_trading_day
+from .basis import is_trading_day
 
 WEEKDAYS = "월화수목금토일"
 

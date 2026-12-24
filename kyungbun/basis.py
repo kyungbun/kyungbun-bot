@@ -1,0 +1,217 @@
+"""기준(무엇과 비교한 숫자인가)을 만드는 유일한 곳 (2026-12-24 안정화, error_catalog 종류 A).
+
+- 달력: 국내(market_calendar)·미국(us_calendar) 개장일과 '직전 거래일'. 다른 모듈은 여기 함수만 쓴다.
+- 값: 모든 시세 줄은 quote = {value, base, base_date, ts} 를 갖는다 (normalize). 등락률은 pct(value, base) 로만.
+- 기준가: 야후 previousClose 를 믿지 않고 날짜가 붙은 일봉에서 '달력상 직전 거래일' 종가를 찾는다 (dated_base).
+  그 날짜가 일봉에 없으면 앞선 스냅샷, 그래도 없으면 BaseMissing → 등락률을 쓰지 않는다
+  [실제: 야후 ^GSPC previousClose 7,349.16 = 12/21 종가, 12/24 17:50 KST 작업 환경 조회. 맞는 기준은 12/22 7,318.07].
+- 표기: '12/23(수) 서울 종가 대비' 같은 기준 문구와 '전일'·'간밤' 이라는 말은 여기서만 만든다
+  (tests/test_stabilize_basis.py 가 다른 수집·작성 모듈에 이 단어가 새로 생기면 실패시킴).
+"""
+from __future__ import annotations
+
+import re
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from . import market_calendar as kr_cal
+from . import us_calendar as us_cal
+
+KST, ET = ZoneInfo("Asia/Seoul"), ZoneInfo("America/New_York")
+WEEKDAYS = "월화수목금토일"
+PREV, OVERNIGHT = "전일", "간밤"
+TOL = 0.05                          # %p: 다시 계산한 등락률과 이보다 크게 다르면 틀린 값
+
+# ---- 달력 ----
+is_trading_day = kr_cal.is_trading_day
+previous_trading_day = kr_cal.previous_trading_day
+next_trading_day = kr_cal.next_trading_day
+is_us_trading_day = us_cal.is_us_trading_day
+previous_us_trading_day = us_cal.previous_us_trading_day
+next_us_trading_day = us_cal.next_us_trading_day
+
+
+# ---- 표기 ----
+def day_label(d: date) -> str:
+    return f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]})"
+
+
+def session_label(session: date, today: date, word: str) -> str:
+    """바로 전날이면 word('간밤'/'전일'), 주말·휴일을 건너뛰었으면 '지난 금요일(12/4)'. 오늘 데이터면 '오늘'(테스트 실행)."""
+    if session >= today:
+        return f"오늘({session.month}/{session.day})"
+    if (today - session).days <= 1:
+        return word
+    return f"지난 {WEEKDAYS[session.weekday()]}요일({session.month}/{session.day})"
+
+
+def kr_session_label(session: date, today: date) -> str:
+    return session_label(session, today, PREV)
+
+
+def us_session_label(session: date, today: date) -> str:
+    return session_label(session, today, OVERNIGHT)
+
+
+def us_channel_label(session: date, now: datetime) -> str:
+    """미국 채널: '간밤'은 직전 세션이 바로 전날 밤(뉴욕 날짜 = 한국 날짜 - 1일)일 때만. 아니면 '미국 12/18(목) 장'."""
+    today = now.astimezone(KST).date()
+    return OVERNIGHT if session == today - timedelta(days=1) else f"미국 {day_label(session)} 장"
+
+
+def vs_seoul(base_day: date) -> str:
+    return f"{day_label(base_day)} 서울 종가 대비"
+
+
+def vs_us_close(base_day: date, today: date) -> str:
+    """'12/22(화) 미국 정규장 마감 대비' / 휴장을 건너뛰면 '지난 금요일(12/18) 미국 정규장 마감 대비'."""
+    word = us_session_label(base_day, today)
+    return f"{day_label(base_day) if word == OVERNIGHT else word} 미국 정규장 마감 대비"
+
+
+VS_DATE = re.compile(r"(\d{1,2})/(\d{1,2})(?:\([월화수목금토일]\))?")
+
+
+def label_date(text: str, near: date) -> date | None:
+    """기준 문구 속 첫 날짜 → date (연도는 near 에 가장 가까운 해)."""
+    m = VS_DATE.search(text or "")
+    if not m:
+        return None
+    best = None
+    for y in (near.year - 1, near.year, near.year + 1):
+        try:
+            d = date(y, int(m[1]), int(m[2]))
+        except ValueError:
+            continue
+        if best is None or abs((d - near).days) < abs((best - near).days):
+            best = d
+    return best
+
+
+# ---- 계산 ----
+def pct(value: float | None, base: float | None) -> float | None:
+    return None if value is None or not base else (value / base - 1) * 100
+
+
+class BaseMissing(Exception):
+    """직전 거래일 종가를 어디서도 못 찾음 → 등락률을 만들지 않는다."""
+
+    def __init__(self, want: date, have: date | None):
+        self.want, self.have = want, have
+        super().__init__(f"일봉에 {want:%m/%d} 종가 없음" + (f"({have:%m/%d}이 직전)" if have else ""))
+
+
+def dated_base(symbol: str, bars: dict, day: date, prev_close_of=None, extra=None) -> tuple[float, float, date, str]:
+    """일봉 {날짜: (종가, 수정 종가)} → (그날 종가, 기준가, 기준 날짜, 출처). 기준 날짜는 언제나 달력상 직전 거래일.
+    기준가는 분배금·분할을 반영(수정 종가 비율)해 그날 가격과 비교할 수 있게 맞춘 값."""
+    if day not in bars:
+        raise BaseMissing(day, max((d for d in bars if d < day), default=None))
+    want = previous_us_trading_day(day, extra)
+    c, a = bars[day]
+    if want in bars:
+        pa = bars[want][1]
+        return c, (c / a * pa if a else pa), want, "일봉"
+    prev = prev_close_of(symbol, want) if prev_close_of else None
+    if prev:
+        return c, float(prev), want, "앞선 스냅샷"
+    raise BaseMissing(want, max((d for d in bars if d < day), default=None))
+
+
+def set_change(r: dict, value: float, base: float, base_day: date | None, rate: bool = False) -> dict:
+    """등락(가격·기준가·등락률·bp)을 한곳에서 계산해 줄에 넣음."""
+    if rate:
+        r.update(price=round(value, 2), prev_close=round(base, 2), change=value - base,
+                 change_bp=round((value - base) * 100, 1), change_pct=None)
+    else:
+        r.update(price=value, prev_close=base, change=value - base, change_pct=pct(value, base))
+    if base_day:
+        r["base_date"] = r["prev_close_date"] = base_day.isoformat()
+    return r
+
+
+LIVE_DAILY = {"CL=F", "BZ=F", "GC=F", "SI=F", "HG=F", "NG=F", "^TNX", "^TYX", "^VIX", "DX-Y.NYB"}
+NO_REBASE_ET_HOUR = 18              # 뉴욕 18:00 뒤엔 선물 일봉 날짜가 바뀌어 '직전 거래일'이 모호 → 다시 계산하지 않음
+
+
+def rebase_live(rows: list[dict], symbols, bars_of, rates=(), extra=None) -> list[str]:
+    """실시간 값(유가·금·금리·달러인덱스)의 기준가를 날짜 붙은 일봉의 직전 거래일 종가로 바꿈. 못 바꾸면 이유를 돌려줌."""
+    notes = []
+    for r in rows:
+        if r.get("symbol") not in symbols or r.get("base_date") or r.get("price") is None or not r.get("market_time"):
+            continue
+        t = datetime.fromtimestamp(r["market_time"], ET)
+        if t.hour >= NO_REBASE_ET_HOUR or not is_us_trading_day(t.date(), extra):
+            continue
+        want = previous_us_trading_day(t.date(), extra)
+        try:
+            bars = bars_of(r["symbol"])
+        except Exception as e:  # noqa: BLE001
+            notes.append(f"{r.get('name') or r['symbol']} 기준 날짜 확인 못 함({type(e).__name__})")
+            continue
+        if want not in bars:
+            notes.append(f"{r.get('name') or r['symbol']} 기준 날짜 확인 못 함(일봉에 {want:%m/%d} 없음)")
+            continue
+        old, base = r.get("change_pct"), bars[want][0]
+        if r["symbol"] in rates:
+            r.update(prev_close=round(base, 2), change=r["price"] - base, change_bp=round((r["price"] - base) * 100, 1))
+        else:
+            set_change(r, r["price"], base, want)
+            if old is not None and abs(old - r["change_pct"]) > TOL:
+                notes.append(f"{r.get('name') or r['symbol']} 기준가 보정: 출처 {old:+.2f}% → {want:%m/%d} 종가 대비 {r['change_pct']:+.2f}%")
+        r["base_date"] = want.isoformat()
+    return notes
+
+
+# ---- 스냅샷 전체를 (값, 기준값, 기준 날짜, 시세 시각) 으로 ----
+ROW_KEYS = ("global_markets", "kr_previous_close", "kr_indexes", "fx", "us_futures", "us_indexes", "us_sectors", "us_watch",
+            "us_movers", "us_macro", "us_premarket", "last_week", "last_week_live", "us_week_indexes", "us_week_sectors",
+            "us_week_watch", "us_week_macro")
+
+
+def rows_of(snap: dict):
+    """(섹션 키, 줄) 전부."""
+    for k in ROW_KEYS:
+        for r in (snap or {}).get(k) or []:
+            if isinstance(r, dict):
+                yield k, r
+    us = (snap or {}).get("us_last_session") or {}
+    for k in ("indexes", "sectors", "bigtech"):
+        for r in us.get(k) or []:
+            yield f"us_last_session.{k}", r
+
+
+def as_of_dt(snap: dict) -> datetime | None:
+    try:
+        return datetime.strptime(str((snap or {}).get("as_of", ""))[:16], "%Y-%m-%d %H:%M").replace(tzinfo=KST)
+    except ValueError:
+        return None
+
+
+def quote_of(r: dict) -> dict:
+    """줄 하나를 {value, base, base_date, ts} 로 (예전 스냅샷 줄도). 모르는 값은 None (지어내지 않음)."""
+    base = r.get("prev_close") if r.get("prev_close") is not None else r.get("week_ago")
+    if base is None and r.get("price") is not None and r.get("change") is not None:
+        base = round(r["price"] - r["change"], 6)
+    ts = r.get("price_ts") or r.get("market_time")
+    if not ts and r.get("traded_at"):
+        try:
+            t = datetime.fromisoformat(str(r["traded_at"]))
+            ts = (t if t.tzinfo else t.replace(tzinfo=KST)).timestamp()
+        except ValueError:
+            ts = None
+    return {"value": r.get("price"), "base": base,
+            "base_date": r.get("base_date") or r.get("prev_close_date") or r.get("week_ago_date"), "ts": ts}
+
+
+def normalize(snap: dict, extra_holidays=()) -> dict:
+    """모든 시세 줄에 quote 를 붙임. 국내 지수의 기준 날짜는 국내 직전 거래일로 채움."""
+    now = as_of_dt(snap)
+    for key, r in rows_of(snap):
+        q = quote_of(r)
+        if not q["base_date"] and key in ("kr_indexes", "kr_previous_close") and now:
+            day = str(r.get("traded_at") or "")[:10]
+            ref = now.date() if key == "kr_indexes" else (date.fromisoformat(day) if re.fullmatch(r"\d{4}-\d\d-\d\d", day) else None)
+            if ref:
+                q["base_date"] = previous_trading_day(ref, extra_holidays).isoformat()
+        r["quote"] = q
+    return snap

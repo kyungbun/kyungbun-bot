@@ -20,7 +20,7 @@ from . import us_earnings
 from . import us_calendar
 from .collect import build_snapshot, save_snapshot
 from .config import ALL_KINDS, ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, MARKET_FLAG, ROOT, US_KINDS, Settings, market_of
-from .market_calendar import is_trading_day
+from .basis import is_trading_day
 from .mood import MOODS, pick_mood
 from .review import CANCELLED, EXPIRED, PENDING, PUBLISHED, SUPERSEDED, Draft, DraftStore
 from .sources import naver, yahoo

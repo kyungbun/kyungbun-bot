@@ -1503,7 +1503,7 @@ def check_holiday_claims(text: str, snap: dict) -> list[str]:
         return []
     from datetime import date as _date
 
-    from .market_calendar import is_trading_day
+    from .basis import is_trading_day
     out = []
     days = sorted(_date.fromisoformat(c["date"]) for c in closures)
     gaps = []

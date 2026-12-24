@@ -65,7 +65,7 @@ def test_closing_futures_vs_names_date_on_weekday(monkeypatch):
         "price": 1.0, "base": 1.0, "change": 0.0, "change_pct": 0.0, "price_ts": tue_16.timestamp() - 60,  # [임의]
         "base_ts": datetime(2026, 12, 22, 6, 0, tzinfo=KST).timestamp()})       # 12/21(월) 뉴욕 16:00 [실제: 달력]
     out = collect.apply_futures_since_close([{"symbol": "NQ=F", "name": "나스닥100 선물"}], tue_16, KST, [],
-                                            vs="전일 미국 정규장 마감 대비")
+                                            since_close=True)
     assert out[0]["vs"] == "12/21(월) 미국 정규장 마감 대비"
     assert validate.check_basis_dates("(전일 미국 정규장 마감 대비)")
 

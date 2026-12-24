@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from . import newsclean, us_calendar as uc
+from . import basis, newsclean, us_calendar as uc
 from .config import Settings
 from .sources import news, yahoo
 
@@ -29,14 +29,8 @@ MOVERS_MAX = 6                  # 기사에 나온 관심 종목 밖 미국 종�
 TONIGHT_UNTIL_HOUR = 8          # '오늘 밤 일정': 지금부터 다음 날 한국 08:00 전까지
 
 
-def day_label(d: date) -> str:
-    return f"{d.month}/{d.day}({WEEKDAYS[d.weekday()]})"
-
-
-def session_label(session: date, now: datetime) -> str:
-    """'간밤'은 직전 세션이 바로 전날 밤(뉴욕 날짜 = 한국 날짜 - 1일)일 때만. 아니면 '미국 12/18(목) 장'."""
-    today = now.astimezone(KST).date()
-    return "간밤" if session == today - timedelta(days=1) else f"미국 {day_label(session)} 장"
+day_label = basis.day_label                    # 표기는 basis.py 한곳에서만 (안정화 A)
+session_label = basis.us_channel_label
 
 
 def _names(settings: Settings, key: str, default: list[str]) -> list[str]:
@@ -64,20 +58,15 @@ def close_rows(symbols: list[tuple[str, str]], session: date, errors: list[str],
         except Exception as e:  # noqa: BLE001
             errors.append(f"야후 일봉 {sym}: {type(e).__name__}: {e}")
             continue
-        days = sorted(d for d in bars if d <= session)
-        if not days or days[-1] != session or len(days) < 2:
-            errors.append(f"야후 일봉 {sym}: {session.isoformat()} 종가 없음 → 뺌")
+        try:                                          # 기준 날짜는 언제나 달력상 직전 거래일 (안정화 A: 일봉에 빠진 날)
+            from .collect import _prev_close_from_snapshots
+            c, base, base_day, _src = basis.dated_base(sym, bars, session, _prev_close_from_snapshots)
+        except basis.BaseMissing as e:
+            errors.append(f"야후 일봉 {sym}: {e.want.isoformat()} 종가 없음 → 뺌")
             continue
-        (c, a), (_, pa) = bars[days[-1]], bars[days[-2]]
-        base = c / a * pa if a else pa
         row = {"symbol": sym, "name": name, "basis": "미국 종가", "pinned_to": session.isoformat(),
                "as_of": f"{session.month}/{session.day} 종가"}
-        if sym in yahoo.RATE_SYMBOLS:
-            row.update(price=round(c, 2), prev_close=round(base, 2), change=c - base,
-                       change_bp=round((c - base) * 100, 1), change_pct=None)
-        else:
-            row.update(price=c, prev_close=base, change=c - base, change_pct=(c - base) / base * 100 if base else None)
-        out.append(row)
+        out.append(basis.set_change(row, c, base, base_day, rate=sym in yahoo.RATE_SYMBOLS))
     return out
 
 
@@ -93,22 +82,16 @@ def week_rows(symbols: list[tuple[str, str]], last: date, errors: list[str], bar
         except Exception as e:  # noqa: BLE001
             errors.append(f"야후 일봉 {sym}: {type(e).__name__}: {e}")
             continue
-        before = sorted(d for d in bars if d < monday)
-        if last not in bars or not before:
-            errors.append(f"야후 일봉 {sym}: {last.isoformat()} 종가 또는 지난주 종가 없음 → 뺌")
+        b = basis.previous_us_trading_day(monday)       # 안정화 A: 달력상 지난주 마지막 거래일 (일봉에 없으면 뺌)
+        if last not in bars or b not in bars:
+            errors.append(f"야후 일봉 {sym}: {last.isoformat()} 종가 또는 지난주({b.isoformat()}) 종가 없음 → 뺌")
             continue
-        b = before[-1]
         base_day = base_day or b
         (c, a), (_, pa) = bars[last], bars[b]
         base = c / a * pa if a else pa
         row = {"symbol": sym, "name": name, "basis": "주간", "pinned_to": last.isoformat(), "base_date": b.isoformat(),
                "as_of": f"{last.month}/{last.day} 종가, {b.month}/{b.day} 대비"}
-        if sym in yahoo.RATE_SYMBOLS:
-            row.update(price=round(c, 2), prev_close=round(base, 2), change=c - base,
-                       change_bp=round((c - base) * 100, 1), change_pct=None)
-        else:
-            row.update(price=c, prev_close=base, change=c - base, change_pct=(c - base) / base * 100 if base else None)
-        out.append(row)
+        out.append(basis.set_change(row, c, base, b, rate=sym in yahoo.RATE_SYMBOLS))
     return out, base_day
 
 
@@ -140,6 +123,8 @@ def live_rows(symbols: list[tuple[str, str]], now: datetime, errors: list[str], 
     for r in rows:
         r["basis"] = "실시간"
         r["as_of"] = datetime.fromtimestamp(r["market_time"], KST).strftime("%m/%d %H:%M") if r.get("market_time") else ""
+    if quotes is None:                                    # 안정화 A: 기준가를 날짜 붙은 일봉으로
+        errors += basis.rebase_live(rows, basis.LIVE_DAILY, yahoo.daily_bars, yahoo.RATE_SYMBOLS)
     return rows
 
 
@@ -373,7 +358,7 @@ def _pre_extra(snap: dict, settings: Settings, now: datetime, errors: list[str],
     today = now.date()
     closing = deps.get("closing_snapshot") if test else ux.closing_snapshot(today, settings)
     snap["futures_since_closing"] = ux.since_closing(snap.get("us_futures") or [], closing, now)
-    from .market_calendar import is_trading_day
+    from .basis import is_trading_day
     kr_open = is_trading_day(today, getattr(settings, "extra_holidays", []))
     try:
         snap["kr_link"] = (None if test and "stock_of" not in deps
@@ -435,7 +420,7 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
         errors += errs
         if not deps.get("quotes"):
             from .collect import apply_futures_since_close
-            fut = apply_futures_since_close(fut, now, KST, errors, vs="전일 미국 정규장 마감 대비")
+            fut = apply_futures_since_close(fut, now, KST, errors, since_close=True)
         for r in fut:
             r.setdefault("basis", "실시간")
         snap["us_futures"] = fut
@@ -460,8 +445,7 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
             if close and abs(close - p["prev_close"]) / close > 0.0005:
                 errors.append(f"프리마켓 기준가 보정 {sym}: {p['prev_close']:.2f} → {day_label(prev_day)} 종가 {close:.2f}")
             if close:
-                p = {**p, "prev_close": close, "change": p["price"] - close, "change_pct": (p["price"] - close) / close * 100,
-                     "base_date": prev_day.isoformat()}
+                p = basis.set_change(dict(p), p["price"], close, prev_day)
             elif p.get("prev_close") is None:
                 continue
             elif p.get("base_date") != prev_day.isoformat():
@@ -501,7 +485,7 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
         snap["tonight_events"], snap["calendar_failed"] = [], bool(snap["next_week_events_failed"])   # 검증(check_calendar_failed)은 calendar_failed 를 봄
         newsclean.clean(snap)
         snap["errors"] = errors
-        return snap
+        return basis.normalize(snap)
     else:
         raise ValueError(f"unknown US briefing kind: {kind}")
     snap["tonight_events"], snap["calendar_failed"], snap["calendar_warnings"] = tonight()
@@ -509,4 +493,4 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
         snap["next_night_events"] = list(extra_cal.get("next_night") or deps.get("next_night") or [])
     newsclean.clean(snap)
     snap["errors"] = errors
-    return snap
+    return basis.normalize(snap)

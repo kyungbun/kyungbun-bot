@@ -80,7 +80,7 @@ def flow_lead(flows: dict) -> dict:
 
 
 def _prev_days(today: date, n: int, holidays=()) -> list[date]:
-    from .market_calendar import previous_trading_day
+    from .basis import previous_trading_day
     out, d = [], today
     for _ in range(n):
         d = previous_trading_day(d, holidays)
