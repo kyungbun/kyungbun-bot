@@ -12,7 +12,7 @@ from datetime import date
 
 import anthropic
 
-from . import remarks, usage
+from . import phrases, remarks, usage
 from .mood import MONDAY_WORD, MOODS, WEEKLY_LINES
 
 log = logging.getLogger(__name__)
@@ -128,11 +128,6 @@ def system_for(kind: str | None) -> str:
         return SYSTEM_PROMPT
     return build_system(US_HEAD, common_rules(US_MAX_CHARS[kind]) + [rule(15), rule(30)] + US_RULES)
 
-
-# 반복돼서 금지한 맺음 표현 (12/10: P1-3 톤 작업 전까지). 들어가면 검증 실패.
-# 문구 금지는 바꿔 쓰기로 피해 감(12/10 금지 뒤 '살펴보셔도 괜찮겠습니다'). 한마디는 remarks.tone_problems 구조 검사로 대체,
-# 이 목록은 한마디 밖(인사말·체크포인트)에 나오는 경우만 잡으려고 남겨 둠.
-TONE_BANNED = ("보셔도 괜찮겠습니다",)
 
 FORMATS = {
     "morning": """[아침 장전 브리핑 형식]
@@ -424,10 +419,7 @@ def build_user_prompt(snap: dict, mood: str, recent_remarks: list[str] | None = 
 
 
 # 들어가면 안 되는 '모른다' 류 문구: 이런 줄은 발송 전에 통째로 지웁니다.
-BANNED_PHRASES = ("재료 확인 안", "재료 확인 안됨", "재료 미확인", "이유 불명", "이유 확인 안", "확인되지 않", "확인 안 됨",
-                  # 내부(시스템) 문구: 독자에게 나가면 안 됨
-                  "으로 생략", "로 생략", "생략합니다", "생략했습니다", "근거 있는 종목 없음", "해당 데이터", "데이터 없음",
-                  "DATA", "basis.", "snapshot", "스냅샷", "(없음)", "해당 없음", "정보 없음", "자료 없음")
+# → phrases.yaml 의 drop 규칙 (phrases.drop_lines)
 HEADING = re.compile(r"^\s*[^\w\s•\-·\d(\[]")   # 이모지 등으로 시작하는 제목 줄
 MD_LINK = re.compile(r"\[([^\]]+)\]\((?:https?://)?[^)]+\)")
 URL = re.compile(r"\s*\(?https?://\S+\)?")
@@ -484,8 +476,7 @@ def clean(text: str) -> str:
     text = SURPRISE_GLUE.sub(r"\1 \2", text)            # '예상 상회+7.9%' → '예상 상회 +7.9%' (12/15 [E])
     text = MD_LINK.sub(lambda m: m.group(1).removeprefix("www."), text)
     text = URL.sub("", text)
-    lines = [line for line in text.splitlines() if not any(p in line.replace("  ", " ") for p in BANNED_PHRASES)]
-    return drop_empty_sections("\n".join(lines))
+    return drop_empty_sections(phrases.drop_lines(text))
 
 
 def drop_empty_sections(text: str) -> str:

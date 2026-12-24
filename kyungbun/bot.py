@@ -16,7 +16,7 @@ from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler,
                           MessageHandler, filters)
 
 from . import alerts, channels, citations, events, flash, regen, repeat, sentlog, stockflow, usage, validate, quickedit
-from . import daystate, us_earnings
+from . import daystate, ledger, us_earnings
 from . import us_calendar
 from .collect import build_snapshot, save_snapshot
 from .config import ALL_KINDS, ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, MARKET_FLAG, ROOT, US_KINDS, Settings, market_of
@@ -525,6 +525,8 @@ class BriefingBot:
             snap["previous_sent"] = repeat.previous_sent(kind, now.date(), self.store.path)
         if not snap.get("previous_sent_today"):     # 오늘 바로 앞에 나간 발송본 (예: 10:00 이면 07:45 아침)
             snap["previous_sent_today"] = repeat.previous_sent_today(kind, now, self.store.path)
+        if "ledger" not in snap:                    # 오늘 앞서 나간 브리핑의 문장·사실 (안정화 F)
+            snap["ledger"] = ledger.load(now.date(), kind)
         if "sent_today_points" not in snap:         # 12/22 [9]: 오늘 앞선 발송본 체크포인트·한마디 (되풀이 금지)
             snap["sent_today_points"] = repeat.sent_today_points(kind, now, self.store.path)
         path = await asyncio.to_thread(save_snapshot, snap, test)
@@ -599,6 +601,10 @@ class BriefingBot:
                                self._now().isoformat(timespec="minutes"))
         except Exception:  # noqa: BLE001
             log.exception("daystate publish failed")
+        try:                                # 하루 문장 장부 (국내·미국)
+            ledger.record(datetime.fromisoformat(d.created_at).date(), d.kind, d.text, self._now().isoformat())
+        except Exception:  # noqa: BLE001
+            log.exception("ledger record failed")
         if market_of(kind) == "us":         # 미국 채널은 국내 하루 발송 이력(중복 방지)에 넣지 않음
             return
         try:                                # 하루 발송 이력 (다음 브리핑의 중복 방지)

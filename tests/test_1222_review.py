@@ -4,7 +4,7 @@ import json
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from kyungbun import closingctx, collect, regen, remarks, repeat, validate
+from kyungbun import phrases, closingctx, collect, regen, remarks, repeat, validate
 from kyungbun.market_calendar import previous_trading_day
 from kyungbun.sources import experts, yahoo
 from kyungbun.writer import TemplateWriter, futures_line
@@ -143,8 +143,8 @@ def test_headline_index_before_flow():
 
 # ---------- [7] 내부 라벨 ----------
 def test_internal_label_leak():
-    assert validate.check_label_leak("• 아침 체크포인트 반도체: 삼성전자 🔽-2.10%")        # [실제: 사용자 전달 형식]
-    assert not validate.check_label_leak("• 반도체: 삼성전자 🔽-2.10%")
+    assert phrases.fails("• 아침 체크포인트 반도체: 삼성전자 🔽-2.10%")        # [실제: 사용자 전달 형식]
+    assert not phrases.fails("• 반도체: 삼성전자 🔽-2.10%")
 
 
 # ---------- [8] 전문가 출처 도메인 ----------
@@ -161,7 +161,7 @@ def test_unknown_press_dropped():
     keep, dropped = experts.drop_unknown_press([{"name": "a", "firm": "b", "source": "ziksir.com"},
                                                 {"name": "c", "firm": "d", "source": "한국경제"}])
     assert [k["source"] for k in keep] == ["한국경제"] and dropped
-    assert validate.check_label_leak("• 키움증권 한지영: 반등 예상 (ziksir.com)")
+    assert phrases.fails("• 키움증권 한지영: 반등 예상 (ziksir.com)")
 
 
 # ---------- [9] 체크포인트·한마디 되풀이 ----------

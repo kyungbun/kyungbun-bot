@@ -15,6 +15,7 @@ import re
 from datetime import date, datetime, timedelta
 
 from .basis import is_trading_day
+from . import phrases
 from .sources import econcal, ffcal, req_timeout, yahoo
 
 # 대상 지표 (econcal 한국어 이름) → 표시 이름
@@ -579,7 +580,7 @@ UNCONFIRMED = "결과 확인 못 함"
 REASON_SOURCES = "발표치 출처 2곳 확인 안 됨"
 REASON_DAY = "일정 확인 안 됨"
 REASON_EARN_DAY = "실적 일정 확인 안 됨"
-INTERNAL_WORDS = re.compile(r"나스닥\s?(?:실적\s?|경제지표\s?)?일정|ForexFactory|포렉스팩토리|응답\s?없음|빈\s?응답")
+INTERNAL_WORDS = phrases.regex("source_state")
 
 
 def unconfirmed(name: str, ttl: str, when: str, reason: str, earnings: bool = False) -> dict:
@@ -715,7 +716,8 @@ def backup_fill(it: dict, disp: str, k: datetime, ff_rows: list[dict], now: date
         return None, how + " → 줄 만들기 실패(구분 못 함)"
     return {"name": it["name"], "display": disp, "title": title(disp, k), "kst": k.isoformat(),
             "time": f"{k.month}/{k.day} {k:%H:%M}", "lines": lines, "reaction": "", "session": "", "surprise": sups,
-            "actuals": [r["actual"] for r in rows], "fomc": False, "source": how, "sanity": sanity}, how
+            "actuals": [r["actual"] for r in rows], "fomc": False, "source": how, "sanity": sanity,
+            "results": structured(it["name"], disp, k, rows, labels, how)}, how
 
 
 PREV_RATIO_MAX = 3.0
@@ -725,6 +727,56 @@ def _mag(v: str) -> float | None:
     """'181K' → 181000, '1,671K' → 1671000, '0.3%' → 0.3."""
     v = str(v or "").strip()
     return _kval(v) if re.search(r"[KkMm]$", v) else num(v)
+
+
+KEY_RESULTS = re.compile(r"CPI|PCE|비농업 고용|실업률|미국 GDP|FOMC 금리 결정|신규 실업수당")     # 빠지면 경고할 핵심 지표
+
+
+def structured(name: str, disp: str, k: datetime, rows: list[dict], labels: list[str], source: str) -> list[dict]:
+    """발표 결과 한 건 = 줄마다 {indicator, period, label, actual, consensus, previous, released_at, source}.
+    본문 줄·경고·불변 조건 검사는 모두 이 값을 근거로 한다 (안정화 D)."""
+    m = re.search(r"(\d{1,2}월 \d{1,2}일 주간|\d{1,2}월|\d분기)", title(disp, k))
+    return [{"indicator": name, "period": m.group(1) if m else "", "label": lab or "", "actual": r.get("actual") or "",
+             "consensus": r.get("consensus") or "", "previous": r.get("previous") or "", "released_at": k.isoformat(),
+             "source": r.get("filled_from") or source} for r, lab in zip(rows, labels)]
+
+
+def result_warnings(rels: list[dict], ff_rows: list[dict], start: datetime, now: datetime, targets=None) -> list[str]:
+    """구조화 결과 전체를 일정과 대조 (어느 경로로 채웠든 같은 검사):
+    1) 실제치가 일정의 이전치와 같음 2) 실제·예상·이전 크기가 3배 넘게 차이 3) 그날 일정의 핵심 지표 결과가 없음 4) 두 값에 라벨 없음."""
+    out, sched = [], {}
+    d = start.astimezone(econcal.ET).date()
+    while ff_rows and d <= now.astimezone(econcal.ET).date():
+        for it in econcal.parse_econ(ffcal.to_nasdaq_rows(ff_rows, d), econcal.econ_query_day(d)):
+            if it.get("kst") and start < it["kst"] <= now:
+                sched.setdefault(it["name"], []).extend(it.get("rows") or [])
+        d += timedelta(days=1)
+    for r in rels:
+        rows, ttl = r.get("results") or [], r.get("title") or r.get("name", "")
+        for x in rows:
+            what = f"{ttl}{' ' + x['label'] if x['label'] else ''}"
+            vals = {n: _mag(x[f]) for n, f in (("실제치", "actual"), ("예상치", "consensus"), ("이전치", "previous"))}
+            a = vals.pop("실제치")
+            for n, v in vals.items():
+                if a and v and max(abs(a), abs(v)) / min(abs(a), abs(v)) > PREV_RATIO_MAX:
+                    out.append(f"발표 결과 이상: {what} {n} {x['consensus' if n == '예상치' else 'previous']} 와 실제치 "
+                               f"{x['actual']} 의 크기가 3배 넘게 차이 → 직접 확인")
+            same = [s for s in sched.get(r.get("name"), []) if not (s.get("label") and x["label"]) or s["label"] == x["label"]]
+            # 결과의 이전치와도 같으면 동결 등 정상일 수 있어, 일정의 이전치와 같을 때 결과가 바뀐 이전치를 말하는지로 가름
+            if x["actual"] and any(_norm(s.get("previous")) == _norm(x["actual"]) for s in same) and "금리" not in ttl:
+                out.append(f"발표 결과 확인 필요: {what} 실제치 {x['actual']} 가 일정의 이전치와 똑같음 "
+                           "(이전치를 실제치로 잡았을 수 있음) → 직접 확인")
+        if len(rows) > 1 and not all(x["label"] for x in rows):
+            out.append(f"발표 결과 이상: {ttl} 값 {len(rows)}개에 라벨(전년비·전월비) 없음 → 직접 확인")
+    have = {r.get("name") for r in rels if not r.get("unconfirmed")}
+    for name in sched:
+        if KEY_RESULTS.search(name) and name not in have and (targets is None or name in targets):
+            out.append(f"핵심 지표 결과 없음: {name} - 그날 일정에 있었는데 결과를 못 구함 → 직접 확인")
+    return out
+
+
+def _norm(v) -> str:
+    return str(v or "").replace(",", "").strip()
 
 
 def value_warnings(ttl: str, rows: list[dict], sched: list[dict]) -> list[str]:
@@ -821,7 +873,7 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
     for g in gaps:
         gap_warns += g.pop("sanity", None) or []
     if not items:
-        return earn + gaps, earn_warns + gap_warns
+        return earn + gaps, list(dict.fromkeys(earn_warns + gap_warns + result_warnings(gaps, ff_rows, start, now, targets)))
     out, warns, reactions = [], [], {}
     for it in sorted(items.values(), key=lambda i: i["kst"]):
         disp, k = targets[it["name"]], it["kst"]
@@ -848,7 +900,6 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
                          + (f", {why}" if why else "") + " → 본문엔 '결과 확인 못 함'")
             out.append(unconfirmed(it["name"], title(disp, k), when, REASON_SOURCES))
             continue
-        warns += value_warnings(title(disp, k), it.get("rows") or [], [])
         extra = []
         if it["name"] == FOMC and reactions_on:
             dots, src = dots_from_news(texts_of(["FOMC 점도표", "점도표 내년 말 금리"]))
@@ -864,7 +915,9 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
         out.append({"name": it["name"], "display": disp, "title": title(disp, k), "kst": k.isoformat(), "time": when,
                     "lines": lines + extra, "reaction": rx, "session": day_rx, "surprise": sups,
                     "actuals": [r.get("actual") for r in it.get("rows") or [] if r.get("actual")],
-                    "fomc": it["name"] == FOMC})
+                    "fomc": it["name"] == FOMC,
+                    "results": [x for x in structured(it["name"], disp, k, it.get("rows") or [],
+                                                      _labels(it, disp, ff_rows), "나스닥") if x["actual"]]})
     # 같은 시각 발표가 여럿이면 시장 반응 줄은 마지막 하나에만
     out += earn + gaps
     warns += earn_warns + gap_warns
@@ -875,7 +928,7 @@ def collect(settings, now: datetime, errors: list[str], get=None, ff_fetch=None,
                 r[key] = ""
             elif r[key]:
                 seen.add(r[key])
-    return out, warns
+    return out, list(dict.fromkeys(warns + result_warnings(out, ff_rows, start, now, targets)))
 
 
 def replay_text(settings, when: str) -> str:
@@ -937,11 +990,7 @@ def check(text: str, snap: dict) -> list[str]:
         if inside:
             lines.append(st)
     fails = pre + missing_releases(text, rels)
-    for ln in text.splitlines():          # 12/23 [2]: 출처 내부 사정은 검수 DM 에만
-        m = INTERNAL_WORDS.search(ln)
-        if m:
-            fails.append(f"본문에 수집 내부 사유 '{m.group()}': '{ln.strip()[:50]}' → 검수 DM 에만")
-            break
+    fails += phrases.fails(text, ("source_state",))[:1]          # 12/23 [2]: 출처 내부 사정은 검수 DM 에만
     if not lines:
         return fails
     arrows = [l for l in lines[1:] if re.search(r"[🔺🔽🔼🔻]", l) and "반응" not in l]

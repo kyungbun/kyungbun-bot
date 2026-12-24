@@ -4,7 +4,7 @@ import json
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from kyungbun import collect, newsclean, regen, remarks, repeat, us_collect, uspre_extra as ux, validate
+from kyungbun import phrases, collect, newsclean, regen, remarks, repeat, us_collect, uspre_extra as ux, validate
 from kyungbun.writer import TemplateWriter
 from tests.test_bot_flow import make_settings as kr_settings
 from tests.test_morning_events import item
@@ -108,8 +108,8 @@ def test_released_before_brief_moved():
 def test_commodity_dollar_unit():
     snap = {"global_markets": [{"symbol": "CL=F", "name": "WTI 유가", "price": 84.52, "change_pct": 0.1, "basis": "실시간"},
                                {"symbol": "GC=F", "name": "금", "price": 3615.8, "change_pct": 0.1, "basis": "실시간"}]}
-    assert len(validate.check_commodity_unit("• WTI 유가 84.52 🔺+0.10%\n• 금 3,615.80 🔺+0.10%", snap)) == 2   # [실제: 사용자 전달]
-    assert not validate.check_commodity_unit("• WTI 유가 84.52달러 🔺+0.10%\n• 금 3,615.80달러 🔺+0.10%", snap)
+    assert len(phrases.fails("• WTI 유가 84.52 🔺+0.10%\n• 금 3,615.80 🔺+0.10%")) == 2   # [실제: 사용자 전달]
+    assert not phrases.fails("• WTI 유가 84.52달러 🔺+0.10%\n• 금 3,615.80달러 🔺+0.10%")
     text = TemplateWriter().write({"kind": "morning", "as_of": "2026-12-23 07:45 KST", **snap}, "flat")
     assert "WTI 유가 84.52달러" in text and "금 3,615.80달러" in text
 
@@ -124,8 +124,8 @@ def test_sp_agency():
 def test_tone_on_headline_and_checkpoints():
     text = ("☀️ 제목\n😺 반도체 흐름을 살펴볼 필요가 있습니다.\n\n👀 오늘 체크포인트\n• 환율 흐름을 살펴볼 만합니다\n\n"
             "🐱 경분이 한마디: 숫자가 말해 줍니다.")                                                  # [임의] 형식 [실제: 사용자 전달 표현]
-    got = validate.check_remark_tone(text, {})
-    assert any(g.startswith("헤드라인 톤") for g in got) and any(g.startswith("체크포인트 톤") for g in got)
+    got = phrases.fails(text)                                       # 안정화 G: 섹션 구분 없이 모든 줄
+    assert any("필요가 있" in g for g in got) and any("살펴볼 만" in g for g in got)
     assert remarks.tone_problems("수급을 살펴볼 필요가 있습니다.", [])
 
 

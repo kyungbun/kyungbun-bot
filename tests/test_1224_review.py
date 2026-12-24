@@ -4,7 +4,7 @@ from datetime import datetime, time
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
-from kyungbun import bot as botmod
+from kyungbun import phrases, bot as botmod
 from kyungbun.config import BriefingSchedule
 from kyungbun.review import PENDING, PUBLISHED, SUPERSEDED, DraftStore
 from kyungbun.writer import TemplateWriter
@@ -227,11 +227,11 @@ def test_trading_days_sentence_and_internal_phrases():
     assert c["trading_days_say"]["sentence"] == "오늘 12/24(목)이 이번 주 마지막 거래일입니다."
     assert collect.trading_context(date(2026, 12, 24), (), "closing")["trading_days_say"]["sentence"] == "이번 주 국내 증시는 오늘로 거래를 마칩니다."
     bad = "☀️ 제목\n인사\n\n👀 오늘 체크포인트\n• 등록된 주요 일정 없음 대신 아래 휴장 일정 확인"       # [실제: 사용자 전달 12/24 마감]
-    assert validate.check_internal_phrases(bad)
+    assert phrases.fails(bad)
     bad2 = "☀️ 제목\n인사\n\n👀 오늘 체크포인트\n• 오늘은 이번 주 오늘 포함 남은 거래일 1일 (12/24(목))이며 환율 확인"   # [실제: 12/24 아침]
-    assert validate.check_internal_phrases(bad2)
+    assert phrases.fails(bad2)
     ok = "☀️ 제목\n인사\n\n👀 오늘 체크포인트\n• 오늘 12/24(목)이 이번 주 마지막 거래일입니다."
-    assert validate.check_internal_phrases(ok) == []
+    assert phrases.fails(ok) == []
 
 
 # ---------- [10] 주간 정리 한마디 ----------

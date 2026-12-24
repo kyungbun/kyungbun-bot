@@ -3,7 +3,7 @@ import json
 from datetime import date
 from zoneinfo import ZoneInfo
 
-from kyungbun import collect, postcheck, recheck, remarks, sentlog, validate
+from kyungbun import phrases, collect, postcheck, recheck, remarks, sentlog, validate
 from kyungbun.writer import expert_line
 
 KST = ZoneInfo("Asia/Seoul")
@@ -72,7 +72,7 @@ def test_rule_leak_and_frame_repeat():
     prev = ["필라델피아 반도체지수 상승률이 나스닥의 2.5배였습니다."]                               # 틀 [실제: 12/17 아침], 문장 [임의]
     assert remarks.frame_repeat("반도체지수 상승률이 코스피의 3배입니다.", prev)                     # [실제 틀: 12/18 아침]
     assert remarks.frame_repeat("외국인은 9거래일째 순매도입니다.", prev) == []
-    assert validate.check_rule_leak("📊 수급\n• 외국인 순매도 (기준 시점 다름)\n🐱 경분이 한마디: 조용합니다.", {})
+    assert phrases.fails("📊 수급\n• 외국인 순매도 (기준 시점 다름)\n🐱 경분이 한마디: 조용합니다.")
 
 
 # [H6] 발송본 재검사

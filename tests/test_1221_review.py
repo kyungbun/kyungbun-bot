@@ -3,7 +3,7 @@
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from kyungbun import closingctx, collect, freshness, validate
+from kyungbun import phrases, closingctx, collect, freshness, validate
 from kyungbun.sources import yahoo
 from kyungbun.writer import TemplateWriter
 
@@ -110,16 +110,16 @@ def test_after_break_words_and_dates(monkeypatch):
 
 # ---------- [6] 원/달러 '원' 단위 ----------
 def test_fx_unit():
-    assert validate.check_fx_unit("• 원/달러 1,332.58 🔽-0.37%")
-    assert validate.check_fx_unit("• 원/달러 아침 1,312.29 → 지금 1,309.50 (-2.79원)")
-    assert not validate.check_fx_unit("• 원/달러 1,332.58원 🔽-0.37% (12/18(금) 서울 종가 대비)")   # [실제: 사용자 전달]
+    assert phrases.fails("• 원/달러 1,332.58 🔽-0.37%")
+    assert phrases.fails("• 원/달러 아침 1,312.29 → 지금 1,309.50 (-2.79원)")
+    assert not phrases.fails("• 원/달러 1,332.58원 🔽-0.37% (12/18(금) 서울 종가 대비)")   # [실제: 사용자 전달]
 
 
 # ---------- [7] 1조 이상 '1조 2,983억' ----------
 def test_jo_format():
     assert closingctx.fmt_eok(12983) == "+1조 2,983억" and closingctx.fmt_eok(-115799) == "-11조 5,799억"
-    assert validate.check_jo_format("기관이 12,983억 순매수")
-    assert not validate.check_jo_format("기관 +1조 2,983억 · 외국인 -4,240억")
+    assert phrases.fails("기관이 12,983억 순매수")
+    assert not phrases.fails("기관 +1조 2,983억 · 외국인 -4,240억")
 
 
 # ---------- [16] 수급 블록 (12/21 실제 마감시황 초안 값) ----------
@@ -158,7 +158,7 @@ def test_flow_blocks_target_format():
     assert any("DATA 와 다름" in f for f in validate.check_flow_blocks(bad, snap))
     daily = body + "\n• 외국인 일별: 12/07 -5,863억 · 12/08 -1조 48억 · 12/09 -9,219억"           # [실제: test_closing_p14 값]
     assert any("일별 내역" in f for f in validate.check_flow_blocks(daily, snap))
-    assert validate.check_jo_format(body) == []
+    assert phrases.fails(body) == []
 
 
 def test_flow_blocks_intraday_and_short_streak():
@@ -219,4 +219,4 @@ def test_remark_facts():
     assert not validate.check_remark_facts("🐱 경분이 한마디: 12/25 성탄절 휴장과 12/31 연말 휴장이 있습니다.", snap)
     assert any("단순 차이" in f for f in validate.check_remark_facts("🐱 경분이 한마디: 기관과 외국인 차이 61억입니다.", snap))
     assert any("시가총액 순위" in f for f in validate.check_remark_facts("• 시총 상위 종목이 강했습니다", snap))
-    assert any("평가형" in f for f in validate.check_remark_facts("삼성전자는 시가총액 1위답게 버텼습니다", snap))
+    assert any("평가형" in f for f in phrases.fails("삼성전자는 시가총액 1위답게 버텼습니다"))

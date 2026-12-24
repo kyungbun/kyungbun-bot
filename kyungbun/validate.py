@@ -10,7 +10,7 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import writer
+from . import phrases, writer
 from .sources import yahoo
 from .freshness import MAX_AGE_HOURS
 
@@ -257,8 +257,7 @@ def check_article_prices(text: str, snap: dict) -> list[str]:
 def check_cleanliness(text: str) -> list[str]:
     """[7] 빈 섹션·내부 문구가 없는가. (테스트 재현 초안의 첫 줄 '🧪 스냅샷 재현: …' 표시는 제외)"""
     text = "\n".join(l for l in text.splitlines() if not l.startswith("🧪 스냅샷 재현"))
-    fails = [f"내부 문구 포함: '{p}'" for p in writer.BANNED_PHRASES if p in text]
-    fails += [f"금지 표현(반복): '{p}'" for p in writer.TONE_BANNED if p in text.replace("  ", " ")]
+    fails = phrases.fails(text)                 # 말투·내부 문구·형식 (phrases.yaml, 모든 줄)
     if writer.drop_empty_sections(text) != re.sub(r"\n\s*\n", "\n\n", text).strip():
         fails.append("내용 없는 섹션 제목이 남아 있음")
     return fails
@@ -273,23 +272,6 @@ def check_flow_turn(text: str, snap: dict) -> list[str]:
     first = " ".join(body[1:2])            # 제목 다음 줄 = 첫 인사
     missing = [t for t in turns if t["actor"] not in first]
     return [f"첫 문장에 수급 전환이 없음: {t['text']}" for t in missing[:1]]
-
-
-# 12/22 [7]: 지시문 항목 이름이 본문 줄 머리에 새어 나옴 [실제: 사용자 전달 12/22 '• 아침 체크포인트 반도체: 삼성전자 …']
-LABEL_LEAK = re.compile(r"^\s*[•·-]\s*(?P<label>(?:아침|오전|10시|10:00)\s?체크포인트(?:\s?결과)?|체크포인트\s?결과|"
-                        r"DATA\s?\w+)\s*[:：]?\s*(?=\S)", re.M)
-
-
-def check_label_leak(text: str) -> list[str]:
-    out = [f"내부 라벨이 본문에 나옴: '{m.group('label')}' → '• 반도체: …'처럼 업종·종목 이름으로 시작"
-           for m in LABEL_LEAK.finditer(text)][:3]
-    # 12/22 [8]: 출처가 도메인 [실제: 사용자 전달 12/22 전문가 출처 'ziksir.com'] → 매체명으로, 모르면 그 코멘트 빼기
-    out += [f"출처가 도메인: '{m.group(1)}' → 매체명으로 쓰거나(모르면) 그 코멘트 빼기"
-            for m in DOMAIN_SOURCE.finditer(text)][:3]
-    return out
-
-
-DOMAIN_SOURCE = re.compile(r"[(（]\s*((?:[a-z0-9-]+\.)+(?:com|co\.kr|kr|net|org|io|news))\s*[)）]", re.I)
 
 
 def valuation_warnings(text: str, snap: dict) -> list[str]:
@@ -423,17 +405,10 @@ def remark_of(text: str) -> tuple[str, str]:
 
 def check_remark_tone(text: str, snap: dict) -> list[str]:
     """한마디 구조 검사 (12/13 P1-3): 감정 짐작·권유 어미면 실패. 같은 끝맺음은 remark_ending_warnings(경고).
-    12/23 [9]: 헤드라인(첫 인사)과 체크포인트에도 감정 짐작·권유 어미 검사 [실제: 사용자 전달 12/23 아침 헤드라인·체크포인트 통과]."""
-    from . import remarks, repeat
+    헤드라인·체크포인트 등 다른 모든 줄의 말투는 phrases.check (안정화 G)."""
+    from . import remarks
     rem = remarks.extract(text)
     out = [f"한마디 톤: {p}" for p in remarks.tone_problems(rem, [])] if rem else []
-    for label, parts in (("헤드라인", [repeat.opening(text)]), ("체크포인트", repeat.checkpoint_lines(text))):
-        for part in parts:
-            for s in remarks._sentences(part or ""):
-                m = remarks.ADVICE.search(s) or remarks.EMOTION_GUESS.search(s)
-                if m:
-                    out.append(f"{label} 톤: '{m.group(0).strip()}' (권유·감정 짐작으로 쓰지 않음)")
-                    break
     return out
 
 
@@ -1020,14 +995,6 @@ def check_ahead_events(text: str, snap: dict) -> list[str]:
 PCT_TOKEN = re.compile(r"[🔺🔽]?\s?[-+]?\d[\d,]*(?:\.\d+)?\s?%")
 
 
-def check_rule_leak(text: str, snap: dict) -> list[str]:
-    """12/18 [H5](a): 지시문 규칙 문구가 본문 괄호로 새어 나옴 (한마디는 한마디 톤 검사에서)."""
-    from . import remarks
-    rem, body = remark_of(text)
-    return [f"규칙 문구 새어 나옴: '{m.group(0)}' (지시문 규칙을 본문 괄호에 붙이지 않음)"
-            for m in remarks.RULE_LEAK_PAREN.finditer(body)][:3]
-
-
 def check_upcoming_kept(text: str, snap: dict) -> list[str]:
     """12/18 [H3]3: 마감 '다음 주 체크포인트'에는 DATA upcoming_key(다음 주 주요 일정 D-N)를 빠짐없이."""
     # 12/21 [11]: 마감 체크포인트 전체로 넓힘 (내일·이번 주 남은 일정도 DATA tomorrow_events·upcoming_key 를 빠짐없이)
@@ -1287,7 +1254,8 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     out += person_warnings(text, snap)
     out += check_flow_turn(text, snap)
     out += check_headline_index(text, snap)
-    out += repeat.cross_repeat(text, snap)[1]
+    from . import ledger
+    out += ledger.check(text, snap.get("ledger"))     # 안정화 F: 하루 문장 장부 + 섹션끼리
     out += valuation_warnings(text, snap)
     out += check_us_close_base(text, snap)            # 12/24 긴급 [1]
     out += check_futures_stale(snap)                  # 12/24 [8]
@@ -1316,8 +1284,6 @@ US_BANNED = (("코스피", "국내 지수"), ("코스닥", "국내 지수"), ("E
 # ---- 12/21 검토 반영 ----
 DAILY_LIST = re.compile(r"\d{1,2}/\d{1,2}\s?[+-][\d,]+(?:조(?:\s[\d,]+억)?|억)\s?·\s?\d{1,2}/\d{1,2}")
 INTRADAY_DUP = re.compile(r"오늘 장중[^)\n]*잠정,?\s?확정은 마감 기준")
-BIG_EOK = re.compile(r"(?<!조 )(?<![\d,조])([+-]?)(\d{1,3}(?:,\d{3})+|\d{5,})\s?억")
-FX_PRICE = re.compile(r"(?<![\d,.])(1,\d{3}\.\d{2}|9\d{2}\.\d{2})(?!\d)(?!\s?원)")
 BREAK_WORDS = re.compile(r"간밤|전일|전날|어젯밤")
 
 
@@ -1338,25 +1304,6 @@ def check_flow_blocks(text: str, snap: dict) -> list[str]:
             out.append(f"수급 일별 내역 나열은 채널 본문에 쓰지 않음 (관리자 메시지에만): '{ln.strip()[:50]}'")
         if INTRADAY_DUP.search(ln):
             out.append(f"장중 잠정 중복 문구: '{INTRADAY_DUP.search(ln).group(0)}' → 블록 제목 '(장중 잠정)'으로 충분")
-    return out
-
-
-def check_jo_format(text: str) -> list[str]:
-    """12/21 [7]: 1조(10,000억) 이상은 '1조 2,983억' 형식 ('12,983억' 금지)."""
-    out = []
-    for m in BIG_EOK.finditer(text):
-        if int(m.group(2).replace(",", "")) >= 10000:
-            out.append(f"1조 이상 금액 형식: '{m.group(0)}' → '1조 …억'")
-    return out
-
-
-def check_fx_unit(text: str) -> list[str]:
-    """12/21 [6]: 원/달러 값에는 '원' 단위 (🔄 아침 이후 달라진 점 줄 포함)."""
-    out = []
-    for ln in text.splitlines():
-        if "원/달러" in ln or "환율" in ln:
-            for m in FX_PRICE.finditer(ln):
-                out.append(f"원/달러 값에 '원' 단위 없음: '{m.group(1)}' → '{m.group(1)}원'")
     return out
 
 
@@ -1416,7 +1363,6 @@ HOLIDAY_WORD = re.compile(r"(연말|연초|성탄절|크리스마스|신정|연�
 DAY_REF = re.compile(r"(\d{1,2})/(\d{1,2})|(\d{1,2})일")
 SIMPLE_DIFF = re.compile(r"차이(?:는|가)?\s?[+-]?\d[\d,]*\s?억|[+-]?\d[\d,]*\s?억\s?(?:가량\s?)?차이")
 CAP_RANK = re.compile(r"시총\s?상위|시가총액\s?상위")
-EVAL_WORDS = re.compile(r"(?:시가총액|시총)\s?(?:\d+위|상위)\s?(?:종목)?\s?답게|대장주\s?답게|1위\s?답게")
 
 
 def check_remark_facts(text: str, snap: dict) -> list[str]:
@@ -1447,8 +1393,6 @@ def check_remark_facts(text: str, snap: dict) -> list[str]:
     has_cap = any("시가총액" in k or "시총" in k for k in ((snap or {}).get("rankings") or {}))
     if CAP_RANK.search(text) and not has_cap:
         out.append(f"'{CAP_RANK.search(text).group(0)}': 시가총액 순위 데이터 없음 → 쓰지 않음")
-    if EVAL_WORDS.search(text):
-        out.append(f"평가형 표현: '{EVAL_WORDS.search(text).group(0)}'")
     return out
 
 
@@ -1743,19 +1687,6 @@ def check_released_in_today(text: str, snap: dict) -> list[str]:
             and not re.search(r"실적|휴장|폐장", ln)]
 
 
-# 12/24 [9]: 체크포인트에 새어 나온 작성 지시·데이터 문구
-# [실제: 사용자 전달 12/24 마감 '등록된 주요 일정 없음 대신 아래 휴장 일정 확인', 아침 '오늘은 이번 주 오늘 포함 남은 거래일 1일 (12/24(목))이며']
-INTERNAL_CP = re.compile(r"대신\s?아래|아래\s?(?:휴장\s?)?일정\s?확인|등록된\s?(?:주요\s?)?일정\s?없음|오늘\s?포함\s?남은\s?거래일\s?\d+일|"
-                         r"\bDATA\b|trading_days|checkpoint_title")
-
-
-def check_internal_phrases(text: str) -> list[str]:
-    from . import repeat
-    lines = repeat.checkpoint_lines(text) + [ln for ln in text.split("\n") if "경분이 한마디" in ln]
-    return [f"내부 문구: '{ln.strip()[:40]}' → 자연스러운 문장으로 (예: '오늘 12/24(목)이 이번 주 마지막 거래일입니다')"
-            for ln in lines if INTERNAL_CP.search(ln)]
-
-
 # 12/24 [10]: 한마디가 수급 블록을 되풀이 [실제: 사용자 전달 12/24 10:00·12:30·마감 '두 주체 방향이 갈렸다']
 FLOW_RESTATE = re.compile(r"(?:두|세)\s?주체[^.\n]{0,12}(?:방향|엇갈|갈렸|갈리)|주체(?:별)?\s?방향이\s?(?:갈|엇갈)|"
                           r"(?:외국인|기관|개인)(?:과|와|·)\s?(?:외국인|기관|개인)[^.\n]{0,10}(?:엇갈|방향이\s?갈|반대\s?방향)")
@@ -1890,17 +1821,6 @@ def check_us_close_base(text: str, snap: dict, prev_of=None) -> list[str]:
     return out
 
 
-def check_commodity_unit(text: str, snap: dict) -> list[str]:
-    """12/23 [7]: 원자재 가격에 '달러' 단위 [실제: 사용자 전달 12/23 아침 'WTI 유가 84.52', '금 3,615.80' - 12/22 소수 자리 통일 뒤 회귀]."""
-    rows = [r for k in ("global_markets", "us_macro") for r in (snap or {}).get(k) or []
-            if isinstance(r, dict) and r.get("symbol") in writer.COMMODITY_SYMBOLS and r.get("name")]
-    out = []
-    for r in rows:
-        for m in re.finditer(_name_pattern(_short(r["name"])) + r"\s+(\d{1,3}(?:,\d{3})*\.\d{2})(?!\d)(?!\s?달러)", text):
-            out.append(f"원자재 단위 빠짐: '{m.group(0).strip()}' → '{m.group(1)}달러'")
-    return out
-
-
 def check_us_pre_paths(text: str, snap: dict) -> list[str]:
     """12/23 [3][4]: '🔄 국내 마감 때 대비'·'🇰🇷 오늘 국내 장과 연결' 줄의 등락률은 DATA futures_since_closing·kr_link 값만."""
     if snap.get("kind") != "us_pre":
@@ -2008,7 +1928,6 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_ahead_events(text, snap)
     fails += check_ewy_price(text, snap)
     fails += check_upcoming_kept(text, snap)
-    fails += check_rule_leak(text, snap)
     fails += check_other_estimate(text, snap)
     fails += check_materials(text, snap)
     fails += check_same_article(text)
@@ -2018,21 +1937,16 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_weekly_kr_point(text, snap)
     fails += check_week_review(text, snap)
     fails += check_flow_blocks(text, snap)          # 12/21 검토 반영
-    fails += check_jo_format(text)
-    fails += check_fx_unit(text)
     fails += check_break_words(text, snap)
     fails += check_morning_basis(text, snap)
     fails += check_remark_facts(text, snap)
     fails += check_basis_dates(text)                 # 12/22 검토 반영
-    fails += check_label_leak(text)
-    fails += check_commodity_unit(text, snap)        # 12/23 [7]
     fails += check_sp_agency(text)                    # 12/23 [8]
     fails += check_checkpoint_events(text, snap)      # 12/23 [10]
     fails += check_headline_rules(text, snap)         # 12/23 [12][13]
     fails += check_bond_drivers(text, snap)           # 12/23 [17]
     fails += check_flow_changes(text, snap)           # 12/24 [5]
     fails += check_feature_quality(text)              # 12/24 [7]
-    fails += check_internal_phrases(text)             # 12/24 [9]
     fails += check_remark_week(text, snap)[0]         # 12/24 [10]
     fails += check_week_wrap_numbers(text, snap)
     fails += check_released_in_today(text, snap)      # 12/23 [6]
@@ -2087,7 +2001,6 @@ def check_us_kind(text: str, snap: dict, judge=None, attribution_judge=None) -> 
     fails += check_calendar_labels(text)
     fails += check_calendar_failed(text, snap)
     fails += check_ahead_events(text, snap)
-    fails += check_rule_leak(text, snap)
     fails += check_same_article(text)
     fails += check_night_futures(text, snap)
     fails += check_rate_decimals(text, snap)
@@ -2112,6 +2025,5 @@ def check_us_kind(text: str, snap: dict, judge=None, attribution_judge=None) -> 
     fails += check_us_pre_movers(text, snap)          # 12/23 [1]
     fails += check_us_pre_paths(text, snap)           # 12/23 [3][4]
     fails += check_us_pre_times(text, snap)           # 12/23 저녁 [4]
-    fails += check_commodity_unit(text, snap)
     fails += check_sp_agency(text)
     return fails
