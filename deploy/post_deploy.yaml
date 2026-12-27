@@ -1,9 +1,27 @@
 # 배포 뒤 자동 점검 목록 (kyungbun/postcheck.py, deploy/autodeploy.py 가 배포 뒤 실행 → 관리자 DM)
 # - id 는 한 번만 실행됨 (기록: data/post_deploy_done.json). 다시 돌리려면 새 id 로 추가.
-# - cmd 는 kyungbun 하위 명령 화이트리스트(읽기 전용)만: remarks, preview, replaycheck, flashreplay, cost, check
+# - cmd 는 kyungbun 하위 명령 화이트리스트(읽기 전용)만: remarks, preview, replaycheck, flashreplay, cost, check, blog
 #   채널 발송·regen·셸 명령은 거부. 항목당 3분 제한. 상태·초안 파일은 쓰지 않음(KYUNGBUN_READONLY).
 # - why: DM 에 같이 보일 설명 (어떤 작업의 확인인지)
 items:
+  - id: 2026-12-27-blog-kr-close-1224
+    cmd: blog kr_close 2026-12-24 --no-ai
+    why: "블로그 국내 마감: 실제 12/24 발송본으로 만든 글과 교차검증. ❌ 0건인지, 수급이 확정치와 얼마나 다른지, 다음 거래일이 12/28(월)인지 (AI 없음, 저장·발송 안 함)"
+  - id: 2026-12-27-blog-kr-close-1222
+    cmd: blog kr_close 2026-12-22 --no-ai
+    why: "블로그 국내 마감: 실제 12/22 발송본 형식을 빠짐없이 읽는지 (AI 없음)"
+  - id: 2026-12-27-blog-kr-close-1221
+    cmd: blog kr_close 2026-12-21 --no-ai
+    why: "블로그 국내 마감: 실제 12/21 발송본 형식을 빠짐없이 읽는지 (AI 없음)"
+  - id: 2026-12-27-blog-holiday-1225
+    cmd: blog kr_close 2026-12-25 --no-ai
+    why: "블로그 국내 마감: 휴장일에는 안내 한 줄만 나오는지"
+  - id: 2026-12-27-blog-weekly-1226
+    cmd: blog weekly 2026-12-26 --no-ai
+    why: "블로그 주간 시황: 실제 12/21~12/24 발송본으로 주간 등락·수급 합계가 다시 계산한 값과 같은지, 미국 주간 섹션이 있는지 (AI 없음)"
+  - id: 2026-12-27-blog-calendar-1227
+    cmd: blog calendar 2026-12-27 --no-ai
+    why: "블로그 경제 일정: 12/28 주 일정이 두 출처와 맞는지 (AI 없음)"
   - id: 2026-12-25-split-preview-weekly
     cmd: preview weekly --no-ai
     why: "12/27(일) 21:00 주간 브리핑 전 점검: 데이터 검사 ❌ / 문장 검사 ⚠️ 로 나눈 뒤 지금 데이터로 만든 주간 초안에 ❌ 가 없는지 (AI 없이, 발송 안 함)"

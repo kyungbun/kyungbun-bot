@@ -45,6 +45,7 @@ def _when(v: str) -> bool:
 
 KINDS = ("morning", "early", "midday", "closing", "weekly")
 ALL_KINDS = KINDS + ("us_close", "us_pre", "us_weekly")       # 미국 채널 (2026-12-19)
+BLOG_KINDS = ("kr_close", "weekly", "calendar", "release", "us_close", "kr_corp", "bigtech", "outlook")      # 네이버 블로그 초안 (2026-12-27)
 # 하위 명령 → 인자 검사 (위치 인자 목록, 허용 옵션{이름: 값 검사 또는 None(값 없음)})
 WHITELIST = {
     "remarks": ([_day, _day], {"--check": None}),
@@ -58,6 +59,7 @@ WHITELIST = {
     "audit": ([], {"--since": _day}),            # 안정화 4단계: 12/07 이후 저장본 전체 검사 (읽기만)
     "cost": ([], {"--days": lambda v: v.isdigit() and 0 < int(v) <= 60}),
     "check": ([], {}),
+    "blog": ([lambda v: v in BLOG_KINDS, _day], {"--no-ai": None}),       # 블로그 초안 + 교차검증 출력 (저장·발송 안 함)
     "usearn": ([], {}),            # 미국 빅테크 실적 속보 재현 (2단계, 읽기만·발송 안 함)
 }
 

@@ -155,3 +155,15 @@ def _isolated_us(tmp_path, monkeypatch):
     monkeypatch.setattr(alerts, "US_STATE_FILE", tmp_path / "us_alerts_state.json")
     from kyungbun import us_earnings
     monkeypatch.setattr(us_earnings, "STATE_FILE", tmp_path / "us_earnings_state.json")
+
+
+@pytest.fixture(autouse=True)
+def _isolated_blog(tmp_path, monkeypatch):
+    """블로그 초안: 실제 data/blog·drafts.json 을 건드리지 않고, 교차검증이 인터넷에 나가지 않게 (2026-12-27)."""
+    from kyungbun import blog, blog_check
+    monkeypatch.setattr(blog, "DIR", tmp_path / "blog")
+    monkeypatch.setattr(blog, "DRAFTS", tmp_path / "drafts.json")
+
+    def blocked(*a):
+        raise RuntimeError("테스트 중 블로그 교차검증 접속 차단")
+    monkeypatch.setattr(blog_check, "DEPS", {k: blocked for k in blog_check.DEPS})

@@ -75,6 +75,23 @@ budget:
   anchor_at: "2026-12-20T15:12:00+09:00"
   alert_below_usd: 1.0       # 추정 잔액이 이 아래면 관리자 알림 (하루 한 번)
 
+# 네이버 블로그 '경분이네' 초안 (2026-12-27). 관리자 DM 으로만 보냄, 채널 발송 없음. 자세한 주기표는 docs/blog_strategy.md
+# days: trading(국내 개장일) / us_trading_next(미국 개장일 다음 날 아침) / last_sun(매월 마지막 일요일) / [mon … sun]
+# trigger: tier1_release(전날부터 1등급 지표 속보가 나갔을 때) / us_earn_sent(빅테크 실적 속보가 나갔을 때)
+# 텔레그램 /blogon·/blogoff 로 바꾼 값은 서버 data/blog/settings.json 에 있고 아래 enabled 보다 먼저 적용됨
+blog:
+  enabled: true
+  deliver_to: admin
+  kinds:
+    kr_close:   {enabled: true,  at: "20:40", days: trading}          # 국내 마감
+    weekly:     {enabled: true,  at: "11:40", days: [sat]}            # 주간 시황 (미국 주간 브리핑 승인이 늦으면 승인 직후)
+    calendar:   {enabled: true,  at: "21:40", days: [sun]}            # 경제 일정 (국내 주간 브리핑 승인 뒤)
+    release:    {enabled: true,  at: "07:50", trigger: tier1_release} # 1등급 지표 발표 다음 날 아침
+    us_close:   {enabled: false, at: "07:40", days: us_trading_next}  # 2단계: 미국 마감
+    kr_corp:    {enabled: false, at: "21:00", days: [fri]}            # 2단계: 국내 기업 주간 공시
+    bigtech:    {enabled: false, at: "07:50", trigger: us_earn_sent}  # 2단계: 빅테크 실적
+    outlook:    {enabled: false, at: "15:00", days: last_sun}         # 2단계: 월간 결산·전망
+
 # 구글 뉴스 검색어 (브리핑 종류별)
 news:
   max_items: 15

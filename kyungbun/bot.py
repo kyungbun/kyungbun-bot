@@ -18,6 +18,7 @@ from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler,
 from . import alerts, channels, citations, events, flash, regen, repeat, sentlog, stockflow, usage, validate, quickedit
 from . import daystate, invariants, ledger, us_earnings
 from . import us_calendar
+from .blog_bot import TICK_SECONDS as BLOG_TICK, BlogMixin
 from .collect import build_snapshot, save_snapshot
 from .config import ALL_KINDS, ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, MARKET_FLAG, ROOT, US_KINDS, Settings, market_of
 from .basis import is_trading_day
@@ -50,6 +51,9 @@ HELP = """🐱 경분이 비서 사용법
 /sourcecheck  — 지표 속보 출처(연준·BLS·노동부·한국은행·나스닥) 응답 여부와 응답 시간
 /flashlog [날짜] — 그날 지표 속보 기록 (게이트별 통과 시각, 출처가 잡힌 시각, 발송·무음 여부)
 /sources [날짜] [종류] — 브리핑 줄마다 쓴 기사 (언론사·제목·발행·수집 시각·링크, 24시간 넘은 기사 ⚠️). 생략하면 가장 최근 발송본. 예: /sources 12/9 closing
+/blog <종류> [날짜] — 네이버 블로그 초안 만들기 + 교차검증 (예: /blog kr_close 2026-12-24)
+/blogcheck <종류> [날짜] — 저장된 블로그 초안을 지금 다시 검증만
+/blogon <종류> · /blogoff <종류> — 블로그 자동 초안 켜기·끄기 (kr_close weekly calendar release us_close kr_corp bigtech outlook)
 /pause        — 자동 일정 잠시 멈춤 (휴가 등)
 /resume       — 자동 일정 다시 시작
 /id           — 내 텔레그램 ID 확인
@@ -154,7 +158,7 @@ def deploy_info() -> dict:
             "timer": "켜짐" if timer == "active" else f"꺼짐({timer or '미설치'})"}
 
 
-class BriefingBot:
+class BriefingBot(BlogMixin):
     def __init__(self, settings: Settings):
         self.s = settings
         self.store = DraftStore()
@@ -682,6 +686,10 @@ class BriefingBot:
             return
         parts = (q.data or "").split(":")
         action, draft_id = parts[0], (parts[1] if len(parts) > 1 else "")
+        if action == "blog":                  # 블로그 초안 버튼 (관리자 DM 전용, 채널 발송 없음)
+            await q.answer()
+            await self.blog_button(context.bot, parts)
+            return
         if action == "regen":
             await q.answer()
             await self._regen(context.bot, (q.data or "").partition(":")[2])
@@ -1238,7 +1246,7 @@ class BriefingBot:
                 "• 시간대 밖: 오늘 그 시간대 스냅샷으로 초안(발송 가능, 데이터가 오래됐으면 한 번 더 확인)\n"
                 "• 날짜(예: 12/4): 그날 스냅샷 재현 · live: 지금 데이터로 테스트\n"
                 "읽기 전용 점검: /run remarks 2026-12-07 2026-12-13 | preview weekly --no-ai | replaycheck 날짜 [--kind k] | "
-                "flashreplay 2026-12-10 22:30 | daylog 날짜 [--kind k] | cost [--days N] | audit [--since 날짜] | check")
+                "flashreplay 2026-12-10 22:30 | daylog 날짜 [--kind k] | cost [--days N] | audit [--since 날짜] | blog 종류 날짜 --no-ai | check")
             return
         await update.message.reply_text(f"🐱 {KIND_LABEL[kind]} 만드는 중이다옹… (1~2분)")
         try:
@@ -1295,6 +1303,7 @@ class BriefingBot:
                          f"(판정을 이 모델 단가로 다시 계산하면 {usage.money(pj['judge_as'])})")
         from . import naver_usage
         lines.append(naver_usage.status_line())                  # 12/24 [11]
+        lines.append(self.blog_status(now))                      # 12/27 블로그 초안
         lines += ["", "⏰ 일정"]
         for k in KINDS:
             b = self.s.briefings[k]
@@ -1599,6 +1608,8 @@ class BriefingBot:
         app.add_handler(CommandHandler("events", self.cmd_events))
         app.add_handler(CommandHandler("delevent", self.cmd_delevent))
         app.add_handler(CommandHandler("setchannel", self.cmd_setchannel))
+        for name in ("blog", "blogcheck", "blogon", "blogoff"):
+            app.add_handler(CommandHandler(name, getattr(self, f"cmd_{name}")))
         app.add_handler(CallbackQueryHandler(self.on_button))
         app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.REPLY & filters.TEXT & ~filters.COMMAND,
                                        self.on_reply))
@@ -1629,6 +1640,7 @@ class BriefingBot:
                                         name="us_earnings")
         if flash.cfg(self.s)["enabled"] and self.channel_for("flash"):
             app.job_queue.run_repeating(self.job_flash, interval=60, first=45, name="flash")
+        app.job_queue.run_repeating(self.blog_tick, interval=BLOG_TICK, first=55, name="blog")
         return app
 
 

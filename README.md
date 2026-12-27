@@ -59,6 +59,11 @@
 
 봇 명령어: `/status` `/run morning|early|midday|closing|weekly|us_close|us_pre|us_weekly [날짜|live]` `/setchannel us @아이디` `/pause` `/resume` `/help`
 
+## 네이버 블로그 초안
+
+카테고리별 일정에 맞춰 블로그 글 초안과 교차검증 결과를 관리자 DM 으로 보냅니다(채널 발송 없음). 주기표와 명령은 [docs/blog_strategy.md](docs/blog_strategy.md).
+`/blog kr_close 2026-12-24` `/blogcheck kr_close 2026-12-24` `/blogon us_close` `/blogoff us_close`
+
 ## 일정 등록 (핸드폰 텔레그램에서)
 
 아침 브리핑의 '오늘 일정'과 일요일 주간 브리핑의 '다음 주 일정'은 **등록한 일정만** 들어갑니다 (AI가 일정을 지어내지 않도록).

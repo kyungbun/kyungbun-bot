@@ -247,6 +247,10 @@ def main(argv=None):
     cs = sub.add_parser("cost", help="AI 비용 기록: 추정 잔액, 용도별 하루 평균, 판정 모델 바꾸기 전후 비교 (AI 호출 없음)")
     cs.add_argument("--days", type=int, default=7)
     sub.add_parser("usearn", help="미국 빅테크 실적 속보 문구를 최근 실제 발표분으로 재현 (AI 없음, 발송 안 함)")
+    bl = sub.add_parser("blog", help="네이버 블로그 초안 + 교차검증을 화면에 출력 (저장·발송 안 함)")
+    bl.add_argument("kind")
+    bl.add_argument("day")
+    bl.add_argument("--no-ai", action="store_true", help="AI 없이 숫자와 고정 문장만")
     args = p.parse_args(argv)
 
     if args.cmd == "setkey":
@@ -313,6 +317,17 @@ def main(argv=None):
     elif args.cmd == "cost":
         from . import usage
         print(usage.report(settings.raw.get("budget") or {}, args.days, settings.claude_judge_model))
+        from . import blog
+        print("\n" + blog.cost_report())
+    elif args.cmd == "blog":
+        from . import blog
+        from .writer import make_writer
+        try:
+            r = blog.generate(args.kind, date.fromisoformat(args.day), settings, None if args.no_ai else make_writer(settings), keep=False)
+        except blog.NoMaterial as e:
+            print(e)
+            return
+        print(f"{blog.report_text(r)}\n\n{blog.SEP}\n{r['text']}")
 
 
 if __name__ == "__main__":
