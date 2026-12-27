@@ -230,7 +230,8 @@ def test_sunday_us_three_in_one_line():
 
 
 # ---------- 마지막 거래일 일봉이 비었을 때 (12/25~12/27) ----------
-KS = [("2026-12-16", 5000.0), ("2026-12-17", 5050.0), ("2026-12-22", 5200.0), ("2026-12-23", 5223.44)]       # 12/23 [실제: 야후 일봉 12/25], 앞의 셋 [임의]
+KS = [("2026-12-16", 5000.0), ("2026-12-17", 5050.0), ("2026-12-18", 5150.48), ("2026-12-21", 5190.0), ("2026-12-22", 5200.0),
+      ("2026-12-23", 5223.44)]       # 12/18·12/23 [실제: 야후 일봉 12/27·12/25], 나머지 [임의]
 
 
 def _kr_week(monkeypatch, bars, naver, day="2026-12-27", errors=None):
@@ -254,7 +255,7 @@ def test_week_close_filled_from_naver(monkeypatch):
     r, asked = _kr_week(monkeypatch, [*KS, ("2026-12-24", None)], 5246.43)
     assert asked == [("KOSPI", "2026-12-24")]
     assert (r["price"], r["date"], r["want_date"]) == (5246.43, "2026-12-24", "2026-12-24")
-    assert r["week_ago_date"] == "2026-12-17" and abs(r["change_pct"] - (5246.43 / 5050 - 1) * 100) < 1e-9 and r["week_high"] == 5246.43
+    assert r["week_ago_date"] == "2026-12-18" and abs(r["change_pct"] - (5246.43 / 5150.48 - 1) * 100) < 1e-9 and r["week_high"] == 5246.43
 
 
 def test_week_close_not_asked_when_present(monkeypatch):

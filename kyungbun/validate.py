@@ -1318,8 +1318,11 @@ def check_break_words(text: str, snap: dict) -> list[str]:
     return [f"휴장 다음 날인데 '{w}' 사용 → '{ab.get('prev_day', '실제 날짜')}'처럼 날짜로" for w in found]
 
 
+WEEK_VS = re.compile(r"1주 전 대비|\d{1,2}/\d{1,2}\([월화수목금토일]\)\s?(?:종가\s?)?대비")
+
+
 def check_morning_basis(text: str, snap: dict) -> list[str]:
-    """12/21 [1][3][4]: 아침 선물 휴장 전 시세 표기, 지난주 코스피·코스닥 '(1주 전 대비)', 비트코인 등락 기준."""
+    """12/21 [1][3][4]: 아침 선물 휴장 전 시세 표기, 지난주 코스피·코스닥의 기준('12/18(금) 종가 대비'), 비트코인 등락 기준."""
     if (snap or {}).get("kind") != "morning":
         return []
     out = []
@@ -1329,8 +1332,8 @@ def check_morning_basis(text: str, snap: dict) -> list[str]:
             and "휴장 전 마지막 시세" not in text:
         out.append("선물이 휴장 중(재개 08:00 전)인데 '휴장 전 마지막 시세' 표기 없음 (DATA basis.kr_open 그대로)")
     for ln in text.splitlines():
-        if ln.startswith("📊 지난주") and "%" in ln and "1주 전 대비" not in ln:
-            out.append("지난주 코스피·코스닥 줄에 기준 '(1주 전 대비)' 없음")
+        if ln.startswith("📊 지난주") and "%" in ln and not WEEK_VS.search(ln):
+            out.append("지난주 코스피·코스닥 줄에 기준('12/18(금) 종가 대비' 꼴) 없음")
         if btc and "비트코인" in ln and "%" in ln and "대비" not in ln:
             out.append(f"비트코인 등락률 기준 없음: '{ln.strip()[:40]}' → DATA vs('{btc['vs']}')")
         elif btc and "비트코인" in ln and "%" in ln and btc["vs"] not in ln:

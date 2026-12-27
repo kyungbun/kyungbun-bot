@@ -186,7 +186,7 @@ def since_us_close(symbol: str, now_ts: float) -> dict | None:
     return None
 
 
-# 일요일 브리핑 '금요일 미국장'에 쓰는 종목
+# 일요일 브리핑의 미국장 섹션(지난주 마지막 세션)에 쓰는 종목
 US_INDEX_SYMBOLS = [
     ("^GSPC", "S&P500"),
     ("^IXIC", "나스닥"),
@@ -230,8 +230,10 @@ def _daily(result: dict, tz) -> list[tuple]:
     return [(datetime.fromtimestamp(t, tz).date(), c) for t, c in zip(ts, closes) if c is not None]
 
 
-def parse_weekly(data: dict, days: int = 7, price: float | None = None, today=None, until=None, extra=()) -> dict:
+def parse_weekly(data: dict, days: int = 7, price: float | None = None, today=None, until=None, extra=(), base_day=None) -> dict:
     """일봉 '날짜' 기준 1주 등락률: 마지막 종가(또는 price)와, 그 날짜 7일 전(없으면 그 직전 거래일) 종가 비교.
+    base_day(마지막 종가 날짜) → 기준일 을 주면 7일 전 대신 그 날짜 종가와 비교 (지수: basis.week_base_day).
+    그날 종가가 없으면 다른 날로 대신하지 않고 등락을 비움 (want_base_date 는 남음).
 
     봉 개수로 세면 휴장일·빈 값(None) 때문에 기간이 틀어지므로 날짜로 찾습니다.
     """
@@ -244,6 +246,14 @@ def parse_weekly(data: dict, days: int = 7, price: float | None = None, today=No
     last_date, last = daily[-1]
     if price is not None:
         last, last_date = price, today or last_date
+    if base_day is not None:
+        want = base_day(last_date)
+        week, base_close = [(d, c) for d, c in daily if want < d <= last_date], dict(daily).get(want)
+        change = None if base_close is None else last - base_close
+        return {"price": last, "date": last_date.isoformat(), "week_ago": base_close, "want_base_date": want.isoformat(),
+                "week_ago_date": want.isoformat() if base_close is not None else None,
+                "change": change, "change_pct": None if base_close is None else change / base_close * 100,
+                "week_high": max(c for _, c in week), "week_low": min(c for _, c in week), "week_days": [d.isoformat() for d, _ in week]}
     target = last_date - timedelta(days=days)
     base = [(d, c) for d, c in daily if d <= target]
     if not base:
@@ -259,18 +269,23 @@ def parse_weekly(data: dict, days: int = 7, price: float | None = None, today=No
 
 
 def weekly(symbols: list[tuple[str, str]], live: dict[str, float] | None = None,
-           today=None, until=None, fill=None) -> tuple[list[dict], list[str]]:
+           today=None, until=None, fill=None, base_day=None) -> tuple[list[dict], list[str]]:
     """live: 같은 메시지에서 이미 받은 시세 {심볼: 가격}. 주말에도 움직이는 종목은 이 값을 그대로 써서
     한 메시지 안에서 같은 종목 숫자가 두 가지로 나오지 않게 합니다.
-    fill(심볼, 야후 마지막 날짜) → [(날짜, 종가)]: 마지막 거래일 일봉이 비었을 때 채울 값."""
+    base_day(심볼, 마지막 종가 날짜) → 기준일. 주말에도 움직이는 종목(ALWAYS_OPEN)에는 쓰지 않음(7일 전 그대로).
+    fill(심볼, 지금까지의 줄) → [(날짜, 종가)]: 일봉에 빈 날(마지막 거래일·기준일)을 채울 값. 더 채울 것이 없으면 []."""
     rows, errors = [], []
     for sym, name in symbols:
         try:
             data = get_json(URL.format(symbol=sym), params={"range": "1mo", "interval": "1d"})
             p = (live or {}).get(sym) if sym in ALWAYS_OPEN else None
-            r = parse_weekly(data, 7, price=p, today=today if p is not None else None, until=until)
-            if fill and (extra := fill(sym, r["date"])):
-                r = parse_weekly(data, 7, until=until, extra=extra)
+            opts = {"price": p, "today": today if p is not None else None, "until": until}
+            if base_day and sym not in ALWAYS_OPEN:
+                opts["base_day"] = lambda last, sym=sym: base_day(sym, last)
+            r, extra = parse_weekly(data, 7, **opts), {}
+            while fill and (got := fill(sym, r)):            # 마지막 날을 채우면 기준일도 다시 정해짐
+                extra.update(got)
+                r = parse_weekly(data, 7, extra=extra.items(), **opts)
             r["basis"] = "실시간, 7일 전 대비" if p is not None else "종가, 1주 전 대비"
             rows.append({"symbol": sym, "name": name, **r})
         except Exception as e:  # noqa: BLE001

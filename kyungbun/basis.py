@@ -69,6 +69,34 @@ def vs_us_close(base_day: date, today: date) -> str:
     return f"{day_label(base_day) if word == OVERNIGHT else word} 미국 정규장 마감 대비"
 
 
+KR_INDEXES = ("^KS11", "^KQ11")     # 국내 달력을 쓰는 야후 심볼 (나머지 지수는 미국 달력)
+
+
+def week_base_day(symbol: str, last: date, holidays=()) -> date:
+    """주간 등락의 기준일 = 마지막 종가(last)가 속한 주의 월요일 전 마지막 거래일. 달력 7일 전이 아님
+    [실제: 12/27 주간 초안, 12/25 휴장이라 마지막 종가 12/24 → 7일 전 12/17 을 골라 코스피 +1.80%. 맞는 기준은 12/18, +1.86%].
+    holidays 는 그 시장의 추가 휴장일."""
+    monday = last - timedelta(days=last.weekday())
+    return (previous_trading_day if symbol in KR_INDEXES else previous_us_trading_day)(monday, holidays)
+
+
+def missing_days(symbol: str, base_day: date, last: date, have, holidays=()) -> list[date]:
+    """기준일 다음 날부터 last 까지의 거래일 가운데 have(ISO 날짜들)에 없는 날."""
+    is_open = is_trading_day if symbol in KR_INDEXES else is_us_trading_day
+    days = (base_day + timedelta(days=k) for k in range(1, (last - base_day).days + 1))
+    return [d for d in days if is_open(d, holidays) and d.isoformat() not in have]
+
+
+def week_vs(d: date) -> str:
+    return f"{day_label(d)} 종가 대비"
+
+
+def us_title(session_date: str | None) -> str:
+    """미국장 섹션 제목: '12/24(목)' → '목요일 미국장'. 날짜를 모르면 '직전 미국장' (요일을 짐작하지 않음)."""
+    m = re.search(rf"\(([{WEEKDAYS}])\)", session_date or "")
+    return f"{m[1]}요일 미국장" if m else "직전 미국장"
+
+
 VS_DATE = re.compile(r"(\d{1,2})/(\d{1,2})(?:\([월화수목금토일]\))?")
 
 

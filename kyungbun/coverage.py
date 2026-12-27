@@ -65,7 +65,7 @@ TABLE: dict[str, list[Section]] = {
     "closing": [KR_INDEX, FLOWS,
                 Section("morning_signal", "아침 신호", _rows("morning_vs_close"), r"^🌅 .*아침 신호"),
                 Section("tonight", "오늘 밤 미국장 미리보기", lambda s: _futures(s) or bool(s.get("tonight_us")), r"^🌙 오늘 밤 미국장 미리보기")],
-    "weekly": [Section("us_market", "금요일 미국장", lambda s: bool((s.get("us_last_session") or {}).get("indexes")), r"^🇺🇸 금요일 미국장"),
+    "weekly": [Section("us_market", "직전 미국장", lambda s: bool((s.get("us_last_session") or {}).get("indexes")), r"^🇺🇸 .*미국장"),
                Section("last_week", "지난주 성적표", _rows("last_week"), r"^📊 지난주 성적표"),
                Section("next_week", "다음 주 일정", _rows("next_week_events"), r"^📅 다음 주 주요 일정")],
     "us_close": [Section("indexes", "미국 지수", _rows("us_indexes"), r"^🇺🇸 .*장 마감"),

@@ -9,7 +9,7 @@
 
 | 종류 | 발생 | 막는 곳 |
 |---|---|---|
-| A 기준일·기준가 | 9 | `basis.py`, `invariants` 등락률·기준 |
+| A 기준일·기준가 | 11 | `basis.py`, `invariants` 등락률·기준 |
 | B 앞선 값 재사용 | 3 | `daystate.py`, `invariants` 아침 값 |
 | C 연속 일수·누적 | 4 | `streaks.py`, `invariants` 수급 |
 | D 발표 결과 | 7 | `releases.structured`·`result_warnings`, `invariants` 발표 |
@@ -17,7 +17,7 @@
 | F 반복 | 7 | `ledger.py` |
 | G 말투 | 7 | `phrases.py` + `phrases.yaml` |
 | H 내부 문구 | 5 | `phrases.py` + `phrases.yaml`, 자리표시자 작성기 |
-| I 형식 | 6 | 코드 템플릿 + `phrases.py` 형식 검사 |
+| I 형식 | 7 | 코드 템플릿 + `phrases.py` 형식 검사 |
 | J 출처·내용 품질 | 9 | 일부만: `slots`, `phrases`, `invariants` 내용(밸류에이션·전문가 방향은 경고) |
 | K 운영 흐름 | 5 | `invariants` 시세 시각, `audit`, `test_stabilize_catalog` |
 | L 빠진 내용 | 1 | `coverage.py`, `invariants` 섹션 대조 |
@@ -33,6 +33,8 @@
 - 12/21 · 556504a · 프리마켓이 목요일 종가 대비(테슬라 +5.92%, 금요일 종가 대비 +1.26%)
 - 12/22 · e6cbfa3 · '전일' 표기를 월요일만 고쳐 화요일에 재발
 - 12/24 · da4501c · 야후 일봉 12/22 누락 → 이틀 전 종가와 비교(S&P500 +0.40%, 맞는 값 +0.82%) (점검에서 더 찾음: 고침 명령이 기준 날짜만 바꾸고 등락률은 그대로 둘 수 있었음 → 둘을 함께 바꿈; 주간 미리보기에서 야후 12/24 국내 지수 일봉이 비어 12/23 종가가 마지막 종가로 나옴 → 네이버로 채우고 못 채우면 ❌; 선물 한 줄에 틀린 값이 둘이면 명령이 하나만 고침)
+- 12/27 · f94a050 · 주간 등락을 달력 7일 전 종가와 비교: 12/25 휴장이라 12/24 ÷ 12/17 이 됨(코스피 +1.80%, 맞는 값 12/18 대비 +1.86%), 저점에 지난주 12/18 종가가 들어감 → 기준일을 그 주 앞의 마지막 거래일로(`basis.week_base_day`), 달력으로 다시 계산해 다르면 ❌
+- 12/27 · f94a050 · 주간 글의 '금요일 미국장'이 고정 글자라 12/24(목) 세션에도 금요일 → 세션 날짜에서 요일을 만듦(`basis.us_title`)
 
 근본 원인: 등락률을 만드는 곳이 여러 곳(야후 응답 값, 네이버 응답 값, 일봉, 5분봉)이고 기준값에 날짜가 붙어 있지 않아 "무엇과 비교했는지"를 코드가 모름. '전일' 같은 말은 날짜 계산과 따로 글자로 씀.
 
@@ -42,7 +44,7 @@
 
 이번 수정: `basis.py` 한곳에서 달력·기준 날짜·등락률·'전일/간밤' 표기. 모든 시세 줄에 (값, 기준값, 기준 날짜, 시세 시각) `quote`. 검사: 모든 등락률 재계산(0.05%p), 기준 날짜 = 달력상 직전 거래일, 기준 표기 ↔ 실제 기준, '전일·간밤' 글자는 basis 밖 코드에서 금지(테스트). 16개 사례 점검에서 더함: 일봉에도 앞선 스냅샷에도 직전 종가가 없으면 등락률을 비움(야후 값을 두지 않음), 실시간 줄(VIX·금리·원자재)도 같은 규칙, 기준 날짜 모름은 실패(12/24 전 스냅샷은 경고). 비운 금리 줄도 '%'는 그대로(I).
 
-검사: 데이터 ❌ `data.base_date` `data.pct` `data.undated` `data.week_close` `data.vs` `validate.week_vs_day` `snap.warnings` / 데이터 ⚠️ `data.undated.old` / 문장 ❌ `text.base` `text.label` `validate.check_numbers` `validate.check_block_basis` `validate.check_morning_basis` `validate.check_basis_dates` `validate.check_ewy_price` `validate.check_range_claims` `validate.check_article_prices` `validate.check_mover_pcts` `validate.check_us_intraday` `validate.check_us_pre_paths` / 문장 ⚠️ `text.base.wide` `validate.check_us_close_base`
+검사: 데이터 ❌ `data.base_date` `data.pct` `data.undated` `data.week_close` `data.week_base` `data.vs` `validate.week_vs_day` `snap.warnings` / 데이터 ⚠️ `data.undated.old` / 문장 ❌ `text.base` `text.label` `validate.check_numbers` `validate.check_block_basis` `validate.check_morning_basis` `validate.check_basis_dates` `validate.check_ewy_price` `validate.check_range_claims` `validate.check_article_prices` `validate.check_mover_pcts` `validate.check_us_intraday` `validate.check_us_pre_paths` / 문장 ⚠️ `text.base.wide` `text.session_day` `validate.check_us_close_base`
 
 ## B. 앞선 값 재사용
 발생
@@ -188,6 +190,7 @@
 - 12/21 · 12238cc · 원/달러 '원' 누락, '12,983억'
 - 12/22 · e6cbfa3 · 소수 자리('금 3,634.6', '28,003')
 - 12/23 · d02e984 · 원자재 '달러' 누락 회귀, '(하락 신호) → 하락 신호와 달리' (점검에서 더 찾음: bp 를 비운 금리 줄에서 '%'가 빠짐, 배포 전에 고침)
+- 12/27 · f94a050 · 모두 오른 날 '내린 업종' 아래에 기술 +0.45% → 부호로 나눠 '덜 오른 업종'(`writer.sector_groups`)
 
 근본 원인: 숫자 줄을 AI 가 프롬프트의 예시를 보고 베껴 씀 → 예시를 고치면 다른 형식이 흔들림.
 
@@ -197,7 +200,7 @@
 
 이번 수정: 숫자 줄은 모두 코드 템플릿, AI 문장의 숫자는 자리표시자만(밖에 쓰면 실패). `phrases.yaml` 단위·소수·1조·화살표 검사, 헤드라인 두 문장. 16개 사례 점검에서 더함: 달러 단위는 화살표가 없는 문장(답장 수정·한마디)에서도 검사, 금리 판정은 `yahoo.is_rate` 하나로(bp 를 비워도 '4.21%')·'N년물 금리' 뒤 '%' 없는 숫자와 화살표 없는 달러 값은 경고.
 
-검사: 문장 ❌ `text.headline` `phrase.jo` `phrase.decimals` `phrase.signal_dup` `phrase.arrow_sign` `phrase.fx_unit` `phrase.usd_unit` `validate.check_role` `validate.check_live_title` `validate.check_rate_decimals` `validate.check_price_decimals` `validate.check_checkpoint_numbers` `validate.check_tonight_preview` `validate.check_us` / 문장 ⚠️ `phrase.fx_unit.wide` `phrase.usd_unit_plain` `phrase.rate_unit` `validate.check_headline_index`
+검사: 문장 ❌ `text.headline` `phrase.jo` `phrase.decimals` `phrase.signal_dup` `phrase.arrow_sign` `phrase.fx_unit` `phrase.usd_unit` `validate.check_role` `validate.check_live_title` `validate.check_rate_decimals` `validate.check_price_decimals` `validate.check_checkpoint_numbers` `validate.check_tonight_preview` `validate.check_us` / 문장 ⚠️ `text.sector_sign` `phrase.fx_unit.wide` `phrase.usd_unit_plain` `phrase.rate_unit` `validate.check_headline_index`
 
 ## J. 출처·내용 품질
 발생

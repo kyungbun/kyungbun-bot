@@ -877,7 +877,7 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool, ne
 
 
 def _us_last_session(errors) -> dict:
-    """가장 최근 미국장(일요일에 실행하면 금요일) 지수·업종·빅테크·공포탐욕 지수."""
+    """가장 최근 미국장(일요일에 실행하면 지난주 마지막 세션) 지수·업종·빅테크·공포탐욕 지수."""
     out: dict = {}
     idx, errs = yahoo.quotes(yahoo.US_INDEX_SYMBOLS)
     errors += errs
@@ -893,7 +893,7 @@ def _us_last_session(errors) -> dict:
     big, errs = yahoo.quotes(yahoo.BIGTECH_SYMBOLS)
     errors += errs
     out["bigtech"] = big
-    if ts:                                               # 안정화 A: 일요일 '금요일 미국장'도 날짜 붙은 일봉 기준으로
+    if ts:                                               # 안정화 A: 일요일 글의 미국장도 날짜 붙은 일봉 기준으로
         rows = idx + sectors + big
         for r in rows:
             if _et_date(r) == d:
@@ -1109,9 +1109,16 @@ def apply_us_intraday(snap: dict, rows: list[dict], now: datetime, tz) -> bool:
 _day_label = basis.day_label
 
 
+def _week_base(r: dict) -> date | None:
+    """주간 줄의 비교 기준일. 옛 스냅샷처럼 날짜가 없으면 None."""
+    d = r.get("week_ago_date") or r.get("want_base_date")
+    return date.fromisoformat(str(d)[:10]) if d else None
+
+
 def _split_weekly(snap: dict, rows: list[dict], now: datetime) -> None:
     """지난주 성적표: 종가 기준 값(last_week)과 주말에도 움직이는 실시간 값(last_week_live)을 다른 블록으로.
-    블록 제목 날짜는 실제 값의 날짜로 붙입니다 (코스피·S&P 마지막 종가가 12/4 면 '12/4(금) 종가 기준')."""
+    블록 제목 날짜는 실제 값의 날짜로 붙입니다 ('12/24(목) 종가, 12/18(금) 종가 대비').
+    비교 기준일이 시장마다 다르면(연말 국내 12/30·미국 12/31) 줄마다 '(12/30(수) 종가 대비)' 를 붙입니다."""
     # 주말에도 움직이는 종목(비트코인·환율)은 실시간 값을 못 받았어도 종가 블록에 넣지 않음
     lives = [r for r in rows if "실시간" in str(r.get("basis", "")) or r.get("symbol") in yahoo.ALWAYS_OPEN]
     closes = [r for r in rows if r not in lives]
@@ -1120,12 +1127,17 @@ def _split_weekly(snap: dict, rows: list[dict], now: datetime) -> None:
             r["name"] = f"{r['name']} · {_day_label(date.fromisoformat(r['date']))} 기준"   # 12/14 [C]: 괄호 겹침 방지
     snap["last_week"], snap["last_week_live"] = closes, lives
     dates = sorted({r["date"] for r in closes if r.get("date")})
+    bases = {_week_base(r) for r in closes} - {None}
+    vs = "1주 전 대비" if not bases else basis.week_vs(min(bases)) if len(bases) == 1 else "시장별 지난주 마지막 종가 대비"
+    for r in closes if len(bases) > 1 else ():
+        if _week_base(r) and r.get("change_pct") is not None:
+            r["vs"] = basis.week_vs(_week_base(r))
     if len(dates) == 1:
-        snap["basis"]["last_week"] = f"{_day_label(date.fromisoformat(dates[0]))} 종가, 1주 전 대비"
+        snap["basis"]["last_week"] = f"{_day_label(date.fromisoformat(dates[0]))} 종가, {vs}"
     elif dates:      # 휴장 등으로 시장마다 마지막 종가 날짜가 다르면 줄마다 날짜를 붙임
         for r in closes:
             r["name"] = f"{r['name']} · {_day_label(date.fromisoformat(r['date']))}" if r.get("date") else r["name"]
-        snap["basis"]["last_week"] = "시장별 마지막 종가(이름 뒤 날짜), 1주 전 대비"
+        snap["basis"]["last_week"] = f"시장별 마지막 종가(이름 뒤 날짜), {vs}"
     if lives:
         # 12/13 요청: 설명문 축약. 시세 날짜가 다른 항목만 이름 뒤에 ' · 12/12(토) 기준'이 붙음 (위)
         snap["basis"]["last_week_live"] = "1주 전 대비"
@@ -1134,35 +1146,62 @@ def _split_weekly(snap: dict, rows: list[dict], now: datetime) -> None:
 LAST_WEEK_KR = [("^KS11", "코스피"), ("^KQ11", "코스닥")]
 
 
-def _weekly_rows(symbols, closed: date, holidays, errors, **kw) -> list[dict]:
-    """주간 등락. 코스피·코스닥은 달력상 마지막 거래일(closed 까지) 종가가 야후 일봉에 비었으면 네이버의 같은 날짜 종가로 채움.
-    못 채우면 want_date > date 로 남아 발송 전 ❌ (data.week_close).
+def _weekly_rows(symbols, closed: date, holidays, errors, us_holidays=(), **kw) -> list[dict]:
+    """주간 등락 = 마지막 종가 ÷ 지난주 마지막 거래일 종가 (basis.week_base_day, 국내·미국 달력 따로). 비트코인·환율은 7일 전 대비.
+    코스피·코스닥은 달력상 마지막 거래일(closed 까지) 종가가 야후 일봉에 비었으면 네이버의 같은 날짜 종가로 채움.
+    못 채우면 want_date > date 로 남아 발송 전 ❌ (data.week_close). 기준일 종가가 비면 국내는 네이버, 미국은 앞선 스냅샷의
+    같은 날짜 종가로 채우고, 못 채우면 등락을 비워 ❌ (data.week_base). 주중 일봉이 비면 고점·저점을 쓰지 않음.
     [실제: 12/25 08:30 야후 12/24 일봉이 비어 12/23 값 5,223.44 가 나옴, 네이버 12/24 종가 5,246.43]"""
     want, codes = basis.previous_trading_day(closed + timedelta(days=1), holidays), {"^KS11": "KOSPI", "^KQ11": "KOSDAQ"}
 
-    def fill(sym, have):
-        if sym not in codes or have >= want.isoformat():
-            return []
+    off, asked = lambda sym: list(holidays if sym in codes else us_holidays), set()                          # noqa: E731
+
+    def close_on(sym, day):
+        if sym not in codes:
+            return _prev_close_from_snapshots(sym, day)
         try:
-            price = naver_close_on(codes[sym], want)
+            return naver_close_on(codes[sym], day)
         except Exception as e:  # noqa: BLE001
-            errors.append(f"naver {codes[sym]} {want.isoformat()} 종가: {type(e).__name__}: {e}")
-            return []
-        return [(want, price)] if price else []
-    rows, errs = yahoo.weekly(symbols, fill=fill, **kw)
+            errors.append(f"naver {codes[sym]} {day.isoformat()} 종가: {type(e).__name__}: {e}")
+            return None
+
+    def fill(sym, r):
+        need = [want] if sym in codes and r["date"] < want.isoformat() else []
+        if r.get("want_base_date") and r.get("week_ago") is None:
+            need.append(date.fromisoformat(r["want_base_date"]))
+        for day in need:
+            if (sym, day) not in asked:                  # 같은 날짜는 한 번만 물음
+                asked.add((sym, day))
+                if price := close_on(sym, day):
+                    return [(day, price)]
+        return []
+    rows, errs = yahoo.weekly(symbols, fill=fill, base_day=lambda sym, last: basis.week_base_day(sym, last, off(sym)), **kw)
     errors += errs
     for r in rows:
         if r["symbol"] in codes:
             r["want_date"] = want.isoformat()
+        have = r.pop("week_days", None)
+        if not r.get("want_base_date"):
+            continue
+        base = date.fromisoformat(r["want_base_date"])
+        r["basis"] = f"종가, {basis.week_vs(base)}"
+        if off(r["symbol"]):                             # 발송 전 검사가 같은 달력으로 다시 계산하게
+            r["extra_holidays"] = off(r["symbol"])
+        if r.get("week_ago") is None:
+            errors.append(f"{r['name']} 주간 기준 {base.isoformat()} 종가 없음 → 등락률을 쓰지 않음")
+        if gone := basis.missing_days(r["symbol"], base, date.fromisoformat(r["date"]), have or (), off(r["symbol"])):
+            r["week_high"] = r["week_low"] = None
+            errors.append(f"{r['name']} 일봉 {', '.join(f'{d:%m/%d}' for d in gone)} 없음 → 주간 고점·저점을 쓰지 않음")
     return rows
 
 
 def _last_week_kr(errors, today: date, holidays=()) -> list[dict]:
-    """월요일 아침 한 줄용: 지난주 코스피·코스닥 (마지막 종가, 1주 전 대비)."""
+    """월요일 아침 한 줄용: 지난주 코스피·코스닥 (마지막 종가, 그 전주 마지막 종가 대비)."""
     until = today - timedelta(days=1)
     wk = _weekly_rows(LAST_WEEK_KR, until, holidays, errors, until=until)
     for r in wk:
-        r["basis"] = f"{_day_label(date.fromisoformat(r['date']))} 종가, 1주 전 대비"
+        vs = basis.week_vs(_week_base(r)) if _week_base(r) else "1주 전 대비"
+        r["basis"] = f"{_day_label(date.fromisoformat(r['date']))} 종가, {vs}"
     return wk
 
 
@@ -1530,7 +1569,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
 
         def _week_rows(errs):
             closed = now.date() if now.hour >= 16 else now.date() - timedelta(days=1)      # 장이 끝나기 전에는 어제까지
-            return _weekly_rows(yahoo.WEEKLY_SYMBOLS, closed, settings.extra_holidays, errs)
+            return _weekly_rows(yahoo.WEEKLY_SYMBOLS, closed, settings.extra_holidays, errs,
+                                us_holidays=(getattr(settings, "us", {}) or {}).get("extra_holidays") or ())
         _split_weekly(snap, stage(snap, errors, "주간 등락", _week_rows, B["주간 등락"], []) or [], now)
         start, end = events.next_week_range(now.date())
         snap["next_week_range"] = f"{start.isoformat()} ~ {end.isoformat()}"

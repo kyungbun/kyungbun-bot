@@ -564,6 +564,33 @@ def _week_range(r: dict) -> str:
     return f" (주간 고점 {_fmt_num(r['week_high'])}, 저점 {_fmt_num(r['week_low'])})"
 
 
+def last_week_line(rows: list[dict]) -> str:
+    """월요일 아침 '📊 지난주 코스피 … · 코스닥 … (12/18(금) 종가 대비)'. 기준 날짜가 없는 옛 스냅샷은 '(1주 전 대비)'."""
+    parts, vs = [], []
+    for r in rows:
+        d = r.get("week_ago_date")
+        parts.append(f"{r['name']} {_fmt_num(r['price'])} {_fmt_pct(r.get('change_pct'))}".rstrip())
+        vs.append("" if r.get("change_pct") is None else f" ({basis_mod.week_vs(date.fromisoformat(str(d)[:10])) if d else '1주 전 대비'})")
+    if len(set(vs) - {""}) <= 1:                             # 기준이 같으면 끝에 한 번만
+        return "📊 지난주 " + " · ".join(parts) + max(vs, default="")
+    return "📊 지난주 " + " · ".join(p + v for p, v in zip(parts, vs))
+
+
+def sector_groups(rows: list[dict], n: int) -> list[tuple[str, list[dict]]]:
+    """[(제목, 줄들)]: 제목의 방향과 화면에 찍히는 부호(소수 둘째 자리)가 같게. 0.00% 는 어느 쪽에도 넣지 않고, 빈 묶음은 뺌.
+    모두 오른 날은 '오른'·'덜 오른', 모두 내린 날은 '덜 내린'·'내린' [실제: 12/27 주간 초안 '내린 업종' 아래 기술 +0.45%]."""
+    known = [(float(f"{r['change_pct']:.2f}"), r) for r in rows if r.get("change_pct") is not None]
+    known.sort(key=lambda x: x[1]["change_pct"], reverse=True)
+    up, down = [r for v, r in known if v > 0], [r for v, r in known if v < 0]
+    if not down:
+        got = [("오른 업종", up[:n]), ("덜 오른 업종", up[n:][-n:][::-1])]
+    elif not up:
+        got = [("덜 내린 업종", down[:-n][:n]), ("내린 업종", down[-n:][::-1])]
+    else:
+        got = [("오른 업종", up[:n]), ("내린 업종", down[-n:][::-1])]
+    return [(t, rs) for t, rs in got if rs]
+
+
 def _fmt_pct(v):
     if v is None:
         return ""
@@ -840,8 +867,7 @@ class TemplateWriter:
         if snap.get("week_start"):
             kr = [r for r in snap.get("last_week_kr") or [] if r.get("price") is not None]
             if kr:
-                lines.append("\n📊 지난주 " + " · ".join(f"{r['name']} {_fmt_num(r['price'])} {_fmt_pct(r.get('change_pct'))}"
-                                                       for r in kr) + " (1주 전 대비)")
+                lines.append("\n" + last_week_line(kr))
             if snap.get("this_week_events"):
                 lines.append("\n📅 이번 주 주요 일정")
                 for day in snap["this_week_events"]:
@@ -879,7 +905,7 @@ class TemplateWriter:
         us = snap.get("us_last_session") or {}
         basis = snap.get("basis") or {}
         if us.get("indexes"):
-            lines.append("🇺🇸 금요일 미국장" + (f" ({basis['us_close']})" if basis.get("us_close") else ""))
+            lines.append(f"🇺🇸 {basis_mod.us_title(us.get('session_date'))}" + (f" ({basis['us_close']})" if basis.get("us_close") else ""))
             lines += [f"• {r['name']} {_fmt_row(r)}" for r in us["indexes"]]
         fg = us.get("fear_greed")
         if fg:
@@ -890,10 +916,9 @@ class TemplateWriter:
         sectors = us.get("sectors") or []
         if sectors:
             fmt = lambda r: f"• {r['name']}({r['symbol']}) {_fmt_pct(r['change_pct'])}"  # noqa: E731
-            lines.append("\n🔥 오른 업종")
-            lines += [fmt(r) for r in sectors[:3]]
-            lines.append("\n🧊 내린 업종")
-            lines += [fmt(r) for r in sectors[-3:][::-1]]
+            for title, rows in sector_groups(sectors, 3):
+                lines.append(f"\n{'🔥' if title in ('오른 업종', '덜 내린 업종') else '🧊'} {title}")
+                lines += [fmt(r) for r in rows]
         if us.get("bigtech"):
             lines.append("\n🏢 빅테크")
             items = [f"{r['name']} {_fmt_pct(r['change_pct'])}" for r in us["bigtech"]]

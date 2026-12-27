@@ -262,6 +262,25 @@ def week_close_findings(snap: dict) -> list[Finding]:
             for key in ("last_week", "last_week_kr") for r in (snap or {}).get(key) or [] if r.get("want_date") and str(r.get("date")) < r["want_date"]]
 
 
+def week_base_findings(snap: dict) -> list[Finding]:
+    """주간 줄의 비교 기준일 = 마지막 종가가 속한 주 앞의 마지막 거래일(달력으로 다시 계산)인가, 그날 종가를 받았나. 날짜가 하나도 없는 옛 줄은 보지 않음."""
+    out = []
+    for key, r in basis.rows_of(snap or {}):
+        week = key in ("last_week", "last_week_kr")
+        if not (week or key.startswith("us_week_")) or not r.get("symbol") or r["symbol"] in yahoo.ALWAYS_OPEN:
+            continue
+        last, have = (r.get("date"), r.get("week_ago_date")) if week else (r.get("pinned_to"), r.get("base_date"))
+        if not last or not (have or r.get("want_base_date") or r.get("change_pct") is not None or r.get("change_bp") is not None):
+            continue
+        name = _short(r.get("name") or r["symbol"])
+        want = basis.week_base_day(r["symbol"], date.fromisoformat(str(last)[:10]), r.get("extra_holidays") or ())
+        if not have or (week and r.get("week_ago") is None and r.get("want_base_date")):
+            out.append(Finding("data.week_base", f"주간 등락의 기준 종가 없음: {name} {basis.day_label(want)} 종가를 못 받음 → 직접 확인", proven=True))
+        elif str(have)[:10] != want.isoformat():
+            out.append(Finding("data.week_base", f"주간 등락의 기준일이 지난주 마지막 거래일이 아님: {name} 기준 {str(have)[:10]} (맞는 날 {want.isoformat()})", proven=True))
+    return out
+
+
 def coverage_findings(snap: dict, text: str | None = None) -> list[Finding]:
     """있어야 할 섹션이 수집 실패나 작성 중에 조용히 빠졌는가 (안정화 L)."""
     from . import coverage
@@ -599,7 +618,7 @@ def snapshot_findings(snap: dict, closes=None, prev_records: dict | None = None,
     """글이 아니라 저장된 값 자체의 오류 (audit 의 '저장된 값' 열)."""
     snap = snap or {}
     out = [Finding(w.id, w.why, gate=w.gate) for w in wrongs(snap, closes, prev_records, scheduled, morning)]
-    out += undated_findings(snap, closes) + week_close_findings(snap) + flow_sum_findings(snap) + no_ts_findings(snap) + coverage_findings(snap)
+    out += undated_findings(snap, closes) + week_close_findings(snap) + week_base_findings(snap) + flow_sum_findings(snap) + no_ts_findings(snap) + coverage_findings(snap)
     return out + [Finding("releases.result_warnings", w) for w in snap.get("release_warnings") or []]
 
 
@@ -716,23 +735,28 @@ def text_base(text: str, snap: dict, closes=None) -> list[Finding]:
     return out
 
 
+WEEKLY = re.compile(r"지난\s?주|주간")
+
+
 def text_label(text: str, snap: dict) -> list[Finding]:
-    """'(12/23(수) 서울 종가 대비)' 표기 날짜가 그 줄의 실제 기준 날짜와 다름."""
+    """'(12/23(수) 서울 종가 대비)' 표기 날짜가 그 줄의 실제 기준 날짜와 다름. 줄이나 제목이 지난주·주간이면 주간 줄의 기준과 비교."""
     out, now = [], basis.as_of_dt(snap)
     if not now:
         return out
-    rows = [(r, r.get("quote") or basis.quote_of(r), k) for k, r in basis.rows_of(snap) if not k.startswith(("last_week", "us_week"))]
+    rows = {w: [(r, r.get("quote") or basis.quote_of(r), k) for k, r in basis.rows_of(snap) if (_span_of(k) == "week") == w] for w in (False, True)}
     for head, ln, _ in _sections(text):
         m = re.search(r"\(([^()]*(?:\([^()]*\)[^()]*)*(?:종가|정규장 마감) 대비)\)", ln)
-        shown = basis.label_date(m.group(1), now.date()) if m else None
+        week = bool(WEEKLY.search(ln) or WEEKLY.search(head))
+        said = list(basis.VS_DATE.finditer(m.group(1))) if m else []                 # 주간은 '12/24(목) 종가, 12/18(금) 종가 대비'처럼 끝 날짜가 기준
+        shown = basis.label_date(said[-1 if week else 0].group(0), now.date()) if said else None
         if not shown:
             continue
-        for r, q, key in rows:
+        for r, q, key in rows[week]:
             if q["base_date"] and re.search(rf"(?<![가-힣A-Za-z]){re.escape(_short(r['name']))}\s+[\d,]+\.\d", ln):
                 real = date.fromisoformat(q["base_date"][:10])
                 if real != shown:
                     out.append(Finding("text.label", f"기준 표기와 실제 기준이 다름: {_short(r['name'])} '{m.group(1)}' ↔ 실제 {basis.day_label(real)}",
-                                       line=ln.lstrip("•·- "), proven=True, gate=key != "us_stock_quotes"))
+                                       line=ln.lstrip("•·- "), proven=True, gate=not week and key != "us_stock_quotes"))
                 break
     return out
 
@@ -898,6 +922,18 @@ def text_dates(text: str, snap: dict) -> list[Finding]:
     return out
 
 
+def text_session_day(text: str, snap: dict) -> list[Finding]:
+    """'🇺🇸 금요일 미국장' 제목의 요일이 저장된 미국 세션 날짜의 요일과 다름 (주간 / 월요일·휴장 뒤 아침)."""
+    now = basis.as_of_dt(snap)
+    said = (snap.get("us_last_session") or {}).get("session_date") or (snap.get("us_session") or {}).get("date")
+    day, out = basis.label_date(str(said or ""), now.date()) if now else None, []
+    for head, ln, _ in _sections(text) if day else ():
+        m = re.match(r"🇺🇸[^\n]*?([월화수목금토일])요일[^\n]*미국장", ln) if ln == head else None
+        if m and m[1] != basis.WEEKDAYS[day.weekday()]:
+            out.append(Finding("text.session_day", f"미국장 제목의 요일이 실제 세션과 다름: '{m[1]}요일' → {basis.day_label(day)}", ln, proven=True))
+    return out
+
+
 # ---------- J 내용 (자동으로 볼 수 있는 것만) ----------
 VALUATION_MAIN = re.compile(r"(PER|PBR|주가수익비율|주가순자산비율)[^\d\n]{0,12}(\d+(?:\.\d+)?)\s?배")                  # 12/24 배포본이 보던 꼴 (범위는 '종목' 줄과 같음)
 
@@ -923,6 +959,24 @@ def text_quality(text: str, snap: dict) -> list[Finding]:
 # ---------- I·G·H 형식·문구 ----------
 def text_phrases(text: str) -> list[Finding]:
     return [Finding(f"phrase.{h.rule}", h.text) for h in phrases.check(text)]
+
+
+SECTOR_TITLE = re.compile(r"(?:덜\s?)?(오른|내린)\s?업종(?:\s?\([^)\n]*\))?\s*(?=:|$)")
+SIGNED_PCT = re.compile(r"([+-]\d+(?:\.\d+)?)%(?!p)")
+
+
+def text_sector_sign(text: str) -> list[Finding]:
+    """'오른·덜 오른 업종' 아래 음수, '내린·덜 내린 업종' 아래 양수. 제목 아래 줄과 '• 내린 업종: …' 한 줄 꼴 모두."""
+    out = []
+    for head, ln, _ in _sections(text):
+        own = list(SECTOR_TITLE.finditer(ln))
+        top = None if ln == head else next(iter(SECTOR_TITLE.finditer(head)), None)
+        parts = [(m, ln[m.end(): n.start() if n else None]) for m, n in zip(own, [*own[1:], None])] or ([(top, ln)] if top else [])
+        for m, body in parts:
+            bad = next((p[1] for p in SIGNED_PCT.finditer(body) if float(p[1]) and (float(p[1]) > 0) != (m[1] == "오른")), None)
+            if bad:
+                out.append(Finding("text.sector_sign", f"업종 제목과 부호가 반대: '{m[0].strip()}' 아래 '{ln.lstrip('•·- ')[:40]}' ({bad}%)", ln.lstrip("•·- "), proven=True))
+    return out
 
 
 def text_headline(text: str) -> list[Finding]:
@@ -959,10 +1013,11 @@ def check(text: str, snap: dict | None, closes=None, prev_records: dict | None =
         data += flow_sum_findings(snap)
         found += text_flow(text, now_snap, prev_records)
     found += text_release(text, snap, scheduled) + text_dates(text, snap) + text_quality(text, snap) + text_phrases(text) + text_headline(text)
+    found += text_session_day(text, snap) + text_sector_sign(text)
     if ledger_before is not None:
         from . import ledger
         found += [Finding("ledger.repeat", w) for w in ledger.check(text, ledger_before)]
-    out = data + undated_findings(snap, closes) + week_close_findings(snap) + no_ts_findings(snap) + coverage_findings(snap, text) + _cover(data, found)
+    out = data + undated_findings(snap, closes) + week_close_findings(snap) + week_base_findings(snap) + no_ts_findings(snap) + coverage_findings(snap, text) + _cover(data, found)
     seen, uniq = set(), []
     for f in out:
         if (f.cls, f.why) in seen:

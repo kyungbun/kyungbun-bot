@@ -36,7 +36,7 @@ SPEC: dict[str, dict[str, str]] = {
                "checkpoints": "오후장 체크포인트 2개 이내 [문장]", "remark": REMARK},
     "closing": {"headline": HEAD, "features": f"오늘의 특징주 5개 이내 {ITEM} (exclude 종목 제외)",
                 "checkpoints": "관전 포인트 3개 이내 [문장] (일정 줄은 코드가 쓰니 일정을 옮겨 적지 않는다)", "remark": REMARK},
-    "weekly": {"headline": HEAD, "issues": f"금요일 미국장을 움직인 이슈 1~2개 {LINE}",
+    "weekly": {"headline": HEAD, "issues": f"지난주 마지막 미국장을 움직인 이슈 1~2개 {LINE}",
                "reads": "읽어볼 기사 번호 3개 이내 [번호]",
                "checkpoints": "다음 주 주목하는 포인트 3개 이내 [문장]. 한 줄은 '🇰🇷'로 시작하는 한국 시장 포인트", "remark": REMARK},
     "us_close": {"headline": HEAD, "watch_reasons": f"빅테크·관심주 중 이유가 기사로 확인되는 것 {ITEM}",
@@ -133,6 +133,7 @@ def facts(snap: dict) -> tuple[dict[str, str], dict[str, str]]:
     for k, obj, d in (("day.us", "us_session", "직전 미국장"), ("day.kr", "kr_previous_session", "지난 거래일(국내)")):
         s = snap.get(obj) or {}
         put(k, s.get("label") if re.search(r"\d", s.get("label") or "") or s.get("label") == basis.OVERNIGHT else s.get("date"), d)
+    put("day.us", (snap.get("us_last_session") or {}).get("session_date"), "직전 미국장")       # 주간: us_session 이 없음
     for g, items in (("ev", [*(snap.get("today_events") or []), *(snap.get("tomorrow_events") or []), *(snap.get("upcoming_key") or []),
                              *(snap.get("tonight_events") or []), *(snap.get("tonight_us") or [])]),
                      ("off", [c.get("text", "") for c in snap.get("kr_market_closures") or []]),

@@ -74,7 +74,6 @@ def week_rows(symbols: list[tuple[str, str]], last: date, errors: list[str], bar
     """주간 등락: 그 주(월~금) 마지막 세션 last 의 종가 vs 그 주 첫 세션 전 마지막 종가(지난주 마지막 세션).
     수정 종가 비율로 맞춤(분배금·분할). 그 주 일봉이 없으면 그 종목은 빼고 오류. (행, 기준 세션 날짜)."""
     bars_of = bars_of or yahoo.daily_bars
-    monday = last - timedelta(days=last.weekday())
     out, base_day = [], None
     for sym, name in symbols:
         try:
@@ -82,7 +81,7 @@ def week_rows(symbols: list[tuple[str, str]], last: date, errors: list[str], bar
         except Exception as e:  # noqa: BLE001
             errors.append(f"야후 일봉 {sym}: {type(e).__name__}: {e}")
             continue
-        b = basis.previous_us_trading_day(monday)       # 안정화 A: 달력상 지난주 마지막 거래일 (일봉에 없으면 뺌)
+        b = basis.week_base_day(sym, last)              # 안정화 A: 달력상 지난주 마지막 거래일 (일봉에 없으면 뺌)
         if last not in bars or b not in bars:
             errors.append(f"야후 일봉 {sym}: {last.isoformat()} 종가 또는 지난주({b.isoformat()}) 종가 없음 → 뺌")
             continue

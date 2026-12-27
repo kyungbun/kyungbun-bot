@@ -23,7 +23,7 @@ briefings:
     collect: "16:00"
     deadline: "17:30"
     auto_publish_on_timeout: false
-  weekly:             # 일요일 밤 주간 브리핑: 금요일 미국장 + 지난주 성적표 + 다음 주 일정 (일요일에만 실행)
+  weekly:             # 일요일 밤 주간 브리핑: 지난주 마지막 미국장 + 지난주 성적표 + 다음 주 일정 (일요일에만 실행)
     collect: "21:00"
     deadline: "22:30"
     auto_publish_on_timeout: false
