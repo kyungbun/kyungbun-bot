@@ -20,7 +20,7 @@ import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import freshness, newsclean, relevance, remarks, state, usage, validate
+from . import freshness, newsclean, relevance, remarks, state, streaks, usage, validate
 from .config import DATA_DIR, KIND_LABEL
 from .mood import pick_mood
 from .sources import experts, naver, yahoo
@@ -245,6 +245,13 @@ def _upgrade_1221(snap: dict, settings, now: datetime, snap_dir: Path | None) ->
         snap["flow_blocks"] = closingctx.flow_blocks(snap["investor_flows_intraday"], live=True,
                                                      turns=snap.get("flow_turns") or [], runs=snap.get("flow_runs") or [])
     if kind == "closing":
+        for code, r in list((snap.get("other_streak") or {}).items()):         # 12/8~12/9 마감 스냅샷은 방향을 저장하지 않음 → 오늘 금액 부호 (오늘까지 이어진 기록)
+            if isinstance(r, dict) and not r.get("side"):
+                v = streaks.value((snap.get("investor_flows") or {}).get(code), dict(streaks.ACTORS)["기타법인"])
+                if v:
+                    r["side"] = streaks.side_of(v)
+                else:                                                          # 방향을 모르면 일수를 쓰지 않음
+                    snap["other_streak"].pop(code)
         if snap.get("investor_flows") and "flow_blocks" not in snap:
             snap["flow_blocks"] = closingctx.flow_blocks(snap["investor_flows"], live=False,
                                                          streaks=snap.get("flow_streaks") or [],

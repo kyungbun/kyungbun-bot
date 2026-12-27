@@ -133,7 +133,8 @@ def test_E_past_event_in_any_upcoming_section(line, ok):
         got = [f for f in run(text, "E", snap) if "지난 일정" in f.why]
         assert (not got) == ok, (head, line)
         if got:
-            assert got[0].level == "fail" and no_command(text, got)
+            # '이번 주' 섹션의 줄에 날짜가 없으면 며칠 자인지 몰라 ⚠️ (실제 발송본 12/21 아침의 맞는 일정이 ❌ 였음)
+            assert got[0].level == ("warn" if "이번 주" in head and "(" not in line[:9] else "fail") and no_command(text, got)
         # 같은 항목이 저장된 일정에 있으면 데이터 검사가 막고, 그 줄을 지우는 명령을 냄 (일정이 섹션 날짜 없이 저장된 꼴)
         data = [f for f in run(text, "E", {**snap, "today_events": [line[2:]]}) if f.id == "data.past_event"]
         assert bool(data) == (not ok)
@@ -445,3 +446,143 @@ def test_catalog_counts_and_tests_exist():
         assert len(rows) == int(table[k]), k
         assert "근본 원인:" in body and "왜 다시 났나:" in body and "이번 수정:" in body, k
         assert re.search(rf"def test_[A-Z]*{k}[A-Z]*_", src), k
+
+
+# ---------- 배포 게이트가 실제 audit 결과로 C·D·E 악화를 잡는가 ----------
+def _gate_data(folder, *snaps):
+    from kyungbun.config import load_settings
+    (folder / "snapshots").mkdir(parents=True)
+    for s in snaps:
+        (folder / "snapshots" / f"{s['as_of'][:10]}_{s['as_of'][11:16].replace(':', '')}_{s['kind']}.json").write_text(json.dumps(s, ensure_ascii=False), encoding="utf-8")
+    (folder / "drafts.json").write_text("{}", encoding="utf-8")
+    res = audit.run(load_settings(), data_dir=folder)
+    assert not res["errors"], res["errors"]
+    return audit.compact(res)
+
+
+@pytest.mark.parametrize("cls,flip", [("C", True), ("C", False), ("D", None), ("E", None)])
+def test_gate_sees_worse_in_real_audit_run(tmp_path, cls, flip):
+    """C 11일/12일 [실제: 텔레그램 초안, 12/22], D 181K·1671K [실제: 같음, 12/24], E 지난 일정(시각 [임의]).
+    12/24 배포본이 남긴 옛 형식 기록(종류별 합)과 비교해도, 새 형식끼리 비교해도 늘어난 것을 봄. 정상 데이터의 items 는 0건."""
+    from tests import test_data_checks as td
+    from tests.test_stabilize_cases import _hist, bare
+    if cls == "C":
+        good = td._runs("closing", _hist(flip_before=flip))             # False = 연속이 기록 시작일(12/7)부터 이어짐
+        bad = td._off_by_one(good)
+    elif cls == "D":
+        good, bad = (bare("us_close", releases=[td._claims(p)]) for p in ("189K", "1671K"))                            # 189K [임의]
+    else:
+        good, bad = (bare("us_pre", "2026-12-23", tonight_events=[f"{t} 🇺🇸 미국 소비자신뢰지수"]) for t in ("23:59", "00:30"))
+        bad["tonight_events"] = ["22:00 🇺🇸 미국 소비자신뢰지수"]
+    a, b = _gate_data(tmp_path / "a", good), _gate_data(tmp_path / "b", bad)
+    item = next(iter(a["items"]))
+    assert cls not in a["items"][item] and b["items"][item][cls] >= 1, (a["items"], b["items"])
+    old = {"items": a["items"], "errors": 0}
+    assert any(x.startswith(cls) for x in audit.worse(old, b)) and any(x.startswith(cls) for x in audit.worse(a, b))
+    assert audit.worse(old, a) == [] and audit.worse(b, b) == []
+
+
+@pytest.mark.parametrize("flip", [True, False])
+@pytest.mark.parametrize("extra", ["morning", "us_close"])
+def test_gate_sees_closing_runs_with_other_snapshots(tmp_path, extra, flip):
+    """수급이 없는 아침·미국 마감 스냅샷이 같은 날 있어도 마감 11일/12일 [실제: 텔레그램 초안, 12/22 장중]을 셈 (금액 [임의]).
+    12/24 배포본은 이 자료에서 0건 → items 에는 안 넣고 요약에 따로 적음."""
+    from kyungbun.config import load_settings
+    from tests import test_data_checks as td
+    from tests.test_stabilize_cases import _hist, bare
+    good = td._runs("closing", _hist(flip_before=flip))
+    a, b = (_gate_data(tmp_path / n, s, bare(extra, "2026-12-22")) for n, s in (("a", good), ("b", td._off_by_one(good))))
+    item = "2026-12-22 closing"
+    assert "data.run_days" not in a["by_check"][item] and b["by_check"][item]["data.run_days"] == 4
+    assert any("data.run_days" in x for x in audit.worse(a, b)) and "C" not in b["items"][item]
+    assert audit.worse({"items": a["items"], "errors": 0}, b) == []
+    assert "새로 보이게 된 C 4건" in audit.report(audit.run(load_settings(), data_dir=tmp_path / "b"))
+
+
+def test_one_broken_item_does_not_stop_audit(tmp_path, monkeypatch):
+    """저장된 값·발송본 검사에서 한 건이 예외를 내도 나머지는 세고 '검사 오류'로 남음 (자료 [임의])."""
+    from kyungbun.config import load_settings
+    from tests.test_stabilize_cases import bare
+    _gate_data(tmp_path / "a", bare("morning", "2026-12-23"), bare("us_close", "2026-12-24"))
+    draft = {"id": "1", "kind": "morning", "status": "published", "created_at": "2026-12-23T07:45:00+09:00", "text": "제목", "original": "제목",
+             "snapshot_path": "2026-12-23_0745_morning.json"}
+    (tmp_path / "a" / "drafts.json").write_text(json.dumps({"1": draft}, ensure_ascii=False), encoding="utf-8")
+    real = invariants.snapshot_findings
+
+    def broken(snap, *a, **k):
+        if snap["kind"] == "morning":
+            raise KeyError("side")
+        return real(snap, *a, **k)
+    monkeypatch.setattr(invariants, "snapshot_findings", broken)
+    monkeypatch.setattr(audit, "_sent_findings", lambda *a: 1 / 0)
+    res = audit.run(load_settings(), data_dir=tmp_path / "a")
+    assert [x.split(": ")[0] for x in res["errors"]] == ["2026-12-23 morning 저장된 값", "2026-12-23 morning 발송본", "2026-12-23 morning 재현"]
+    assert "2026-12-24 us_close" in res["snapshots"] and "2026-12-24 us_close" in res["by_check"] and "■ 검사 오류 3건" in audit.report(res)
+
+
+PCE_LINE = "22:30 🇺🇸 미국 근원 PCE 물가 (예상 0.2%, 이전 0.3%)"                 # 일정 줄 꼴, 값 [임의]
+
+
+@pytest.mark.parametrize("prior,now,want", [
+    (("us_close", "2026-12-23", {"tonight_events": [PCE_LINE]}), ("us_pre", "2026-12-23"), 0),                       # 12/24 배포본은 프리뷰를 보지 않았음
+    (("us_close", "2026-12-23", {"this_week_events": [{"date": "2026-12-23", "weekday": "수", "items": [PCE_LINE]}]}), ("us_close", "2026-12-24"), 0),
+    (("closing", "2026-12-23", {"tonight_us": ["12/23(수) " + PCE_LINE]}), ("morning", "2026-12-24"), 0),
+    (("closing", "2026-12-23", {"tonight_events": [PCE_LINE + " · 미국 GDP (예상 3.2%, 이전 3.8%)"]}), ("morning", "2026-12-24"), 1),       # 한 줄 두 지표도 한 건
+    (("closing", "2026-12-23", {"tonight_events": [PCE_LINE]}), ("morning", "2026-12-24"), 1),
+], ids=["us_pre", "us_close_week", "morning_tonight_us", "morning_two", "morning_same"])
+def test_gate_counts_missing_release_like_before(tmp_path, prior, now, want):
+    """넓어진 누락 검사가 배포 비교 건수(items)를 늘리지 않음. want = 12/24 배포본(203e630)을 같은 자료에 돌린 건수 (모의 자료).
+    검사 자체는 그대로 걸림(by_check)."""
+    from tests.test_stabilize_cases import bare
+    kind, day, extra = prior
+    got = _gate_data(tmp_path / "a", bare(kind, day, **extra), bare(*now, releases=[]))
+    item = f"{now[1]} {now[0]}"
+    assert got["items"][item].get("D", 0) == want and got["by_check"][item]["data.release_missing"] >= 1, got
+    assert audit.worse({"items": {item: {"D": want} if want else {}}, "errors": 0}, got) == []
+
+
+@pytest.mark.parametrize("where", ["us_macro", "us_stock_quotes", "us_indexes"])
+def test_gate_counts_base_date_like_before(tmp_path, where):
+    """기준 날짜가 틀린 줄: 12/24 배포본은 '미국 종가' 줄만 봤음 → 실시간 유가와 기사 속 종목은 items 에 안 셈. 가격·날짜 [임의]."""
+    from tests.test_stabilize_cases import bare
+    ts = datetime(2026, 12, 24, 6, 40, tzinfo=basis.KST).timestamp()
+    row = {"symbol": "CL=F" if where == "us_macro" else "NVDA", "name": "WTI 유가" if where == "us_macro" else "엔비디아", "price": 102.0, "prev_close": 100.0,
+           "change_pct": 2.0, "base_date": "2026-12-15", "market_time": ts, "basis": "실시간" if where == "us_macro" else "미국 종가"}
+    got = _gate_data(tmp_path / "a", bare("us_close", "2026-12-24", **{where: {"엔비디아": row} if where == "us_stock_quotes" else [row]}))
+    item = "2026-12-24 us_close"
+    assert got["by_check"][item]["data.base_date"] == 1 and got["items"][item].get("A", 0) == (where == "us_indexes"), got
+
+
+def test_replay_of_closing_without_streak_side(tmp_path):
+    """12/8~12/9 마감 스냅샷의 기타법인 기록에는 방향이 없음 [실제: 서버 DM 12/27, 12/9 마감 재현 KeyError 'side'. 그때 코드의 저장 꼴].
+    오늘 금액 부호로 정하고, 금액도 없으면 일수를 쓰지 않음. 금액 [임의]."""
+    from kyungbun.config import load_settings
+    from tests.test_stabilize_cases import bare
+    from kyungbun import regen, writer
+    flow = {"외국인(억원)": -3000, "기관(억원)": 1000, "개인(억원)": 500, "기타법인(억원)": 1500}
+    rec = {"days": 3, "amounts": [["2026-12-09", 1500], ["2026-12-08", 1200], ["2026-12-07", 1300]], "total": 4000, "text": "코스피 기타법인 3거래일 연속"}
+    snap = bare("closing", "2026-12-09", intraday_path={}, investor_flows={"KOSPI": flow}, other_streak={"KOSPI": rec, "KOSDAQ": rec})
+    (tmp_path / "snapshots").mkdir()
+    (tmp_path / "snapshots" / "2026-12-09_1600_closing.json").write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+    got = regen.replay(load_settings(), date(2026, 12, 9), "closing", tmp_path / "snapshots")[0]
+    assert got["other_streak"]["KOSPI"]["side"] == "순매수" and "KOSDAQ" not in got["other_streak"]
+    assert "기타법인 +1,500억 (3일 연속 순매수 · 누적 +4,000억)" in writer.TemplateWriter().write(got, "flat")
+
+
+# ---------- 지난 일정: 날짜가 윗줄에 있을 때 ----------
+WEEK = "📅 이번 주 주요 일정"
+@pytest.mark.parametrize("head,lines,bad", [
+    (WEEK, ["• 12/25(금)", "- 03:00 🇺🇸 미국 증시 조기 폐장 (뉴욕 13:00, 12/24 장)"], False),       # 문장 [실제: 12/21 아침 발송본, 서버 DM 12/27], 날짜 줄의 꼴 [임의]
+    (WEEK, ["• 12/23(수)", "- 00:00 🇺🇸 미국 소비자신뢰지수 (예상 101.6, 이전 103.3)"], False),        # 같음
+    (WEEK, ["- 03:00 🇺🇸 미국 증시 조기 폐장 (뉴욕 13:00, 12/24 장)"], False),                        # 날짜를 끝내 모름 → 확정 안 함
+    (WEEK, ["• 12/20(일)", "- 22:30 🇺🇸 미국 지표"], True),                                         # 날짜 줄이 이미 지난 날 [임의]
+    (WEEK, ["• 12/25(금)", "- 03:00 🇺🇸 조기 폐장", "• 12/21(월) 00:00 🇺🇸 미국 지표"], True),         # 자기 날짜가 있으면 그 날짜 [임의]
+    ("📅 오늘 일정", ["• 00:00 🇺🇸 미국 소비자신뢰지수"], True),                                      # 사례 5 [실제: 텔레그램 초안, 12/23]
+    ("📅 오늘 일정", ["• 12/25(금) 🇰🇷 휴장", "• 00:00 🇺🇸 미국 소비자신뢰지수"], True),                # 날짜만 있는 줄이 아니면 이어받지 않음 [임의]
+])
+def test_E_date_on_line_above(head, lines, bad):
+    text = "☀️ 제목\n인사\n\n" + "\n".join([head, *lines])
+    got = [f for f in invariants.check(text, {"kind": "morning", "as_of": "2026-12-21 07:45 KST"}) if f.id.startswith("text.past")]
+    assert any(f.level == "fail" for f in got) == bad
+    if not bad and len(lines) == 2:                                                              # 날짜 줄이 있으면 아무 말도 안 함
+        assert not got

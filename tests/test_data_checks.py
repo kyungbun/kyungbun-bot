@@ -333,3 +333,125 @@ def test_every_case_is_stopped_by_data_checks():
     """사용자 지시 2026-12-25: 사례 1·2·3·4·11·12 는 데이터 검사로 막힘 (등록부에서 모두 ❌)."""
     for i in ("data.base_date", "data.pct", "data.release_size", "data.release_missing", "data.morning", "data.run_days", "data.stale", "data.quote_time"):
         assert CHECKS[i].group == "data" and CHECKS[i].level == "fail"
+
+
+# ---------- 선물 한 줄에 틀린 값이 둘 이상 (값·시각 모두 [임의]) ----------
+def _two_futures(kind):
+    now = at("2026-12-23", "22:45") if kind == "us_pre" else at("2026-12-24", "16:00" if kind == "closing" else "07:45")
+    base, ts = "2026-12-22" if kind == "us_pre" else "2026-12-23", now.timestamp() - 300
+    rows = [{"symbol": s, "name": n, "price": p, "prev_close": b, "change_pct": (p / b - 1) * 100, "basis": "실시간", "base_date": base, "market_time": ts, "price_ts": ts,
+             "vs": f"{basis.day_label(date.fromisoformat(base))} 미국 정규장 마감 대비 · {datetime.fromtimestamp(ts, basis.KST):%H:%M} 시세"}
+            for s, n, p, b in (("NQ=F", "나스닥100 선물", 26500.0, 26400.0), ("ES=F", "S&P500 선물", 7250.0, 7300.0))]
+    if kind == "morning":
+        for r in rows:
+            r["section"] = "kr_open"
+    snap = {"kind": kind, "as_of": f"{now:%Y-%m-%d %H:%M} KST", "weekday": "목", ("global_markets" if kind == "morning" else "us_futures"): rows}
+    return snap, rows
+
+
+@pytest.mark.parametrize("bad", ["등락률+시각", "두 선물 등락률", "두 선물 시각", "두 선물 기준 날짜 문구", "한 선물에 셋 다"])
+@pytest.mark.parametrize("kind", ["morning", "closing", "us_pre"])
+def test_futures_line_with_two_errors(kind, bad):
+    """명령을 한 번 적용하면 정상 글과 같아짐."""
+    body = lambda t: [x for x in t.splitlines() if not x.startswith("🐱")]                           # 한마디는 쓸 때마다 다름  # noqa: E731
+    snap, rows = _two_futures(kind)
+    want = write(copy.deepcopy(snap))
+    assert not data(want, snap)
+    hm = rows[0]["vs"][-8:-3]
+    for i, r in enumerate(rows):
+        if bad == "두 선물 등락률" or (i == 0 and bad in ("등락률+시각", "한 선물에 셋 다")):
+            r["change_pct"] += 1
+        if bad == "두 선물 시각" or (i == 0 and bad in ("등락률+시각", "한 선물에 셋 다")):
+            r["vs"] = r["vs"].replace(hm, "09:11")
+        if bad == "두 선물 기준 날짜 문구" or (i == 0 and bad == "한 선물에 셋 다"):
+            r["vs"] = "12/18(금)" + r["vs"][r["vs"].index(" "):]
+    text = write(copy.deepcopy(snap))
+    assert body(text) != body(want) and ids(text, snap)
+    assert body(fix(text, snap)) == body(want)
+
+
+@pytest.mark.parametrize("kind", ["closing", "us_pre"])
+def test_hidden_time_of_second_future_is_not_blocked(kind):
+    """줄 끝 괄호는 첫 선물의 것 → 둘째 선물의 시각만 틀렸으면 글은 맞음 (❌ 아님, 명령 없음)."""
+    snap, rows = _two_futures(kind)
+    rows[1]["vs"] = rows[1]["vs"][:-8] + "09:11 시세"
+    text = write(copy.deepcopy(snap))
+    assert not ids(text, snap) and not invariants.commands(text, validate.find(text, snap))
+
+
+def test_futures_line_keeps_error_that_cannot_be_fixed(monkeypatch):
+    """한 선물은 맞는 값을 모르고(기준 날짜 틀림·그날 종가 없음) 다른 선물은 앎 → 아는 것만 고친 뒤에도 남은 오류는 ❌."""
+    snap, rows = _two_futures("closing")
+    rows[0]["vs"] = rows[0]["vs"].replace("15:55", "09:11")
+    rows[1]["change_pct"] += 1
+    real = invariants.row_wrongs
+
+    def unknown(*a, **k):
+        got = real(*a, **k)
+        for w in got:
+            w.frags = [(x, "") for x, _ in w.frags]
+        return got
+    monkeypatch.setattr(invariants, "row_wrongs", unknown)
+    text = write(copy.deepcopy(snap))
+    assert ids(text, snap) == {"data.pct", "data.quote_time"}
+    new = quickedit.apply(text, invariants.commands(text, validate.find(text, snap)))[0]
+    assert "15:55 시세" in new and ids(new, snap) == {"data.pct"}
+
+
+# ---------- 지난주 성적표의 마지막 거래일 ----------
+def test_week_close_missing_blocks_without_command():
+    """5,223.44 는 12/23 종가인데 마지막 거래일은 12/24 [실제: 12/25 08:30 야후 일봉]."""
+    row = {"symbol": "^KS11", "name": "코스피", "price": 5223.44, "change_pct": 3.65, "date": "2026-12-23", "want_date": "2026-12-24"}
+    for kind, key in (("weekly", "last_week"), ("morning", "last_week_kr")):
+        snap = bare(kind, **{key: [row]})
+        text = write(snap)
+        got = [f for f in data(text, snap) if f.id == "data.week_close"]
+        assert len(got) == 1 and got[0].level == "fail" and got[0].cls == "A" and not got[0].command
+        assert any("마지막 거래일 종가가 아님: 코스피" in x for x in validate.check(text, snap))
+        ok = {**snap, key: [{**row, "date": "2026-12-24", "price": 5246.43}]}
+        assert "data.week_close" not in ids(write(ok), ok)
+
+
+# ---------- 같은 날 종가의 출처별 끝자리 차이 ----------
+VIX_REC = {("^VIX", date(2026, 12, 21)): 17.01}                 # 서버 종가 기록 [실제: 서버 DM 12/27 의 +2.00% 에서 역산]
+
+
+def _vix(pct, **kw):
+    """12/22 종가 17.35, 12/21 종가 17.00 [실제: 야후 일봉]. 기준 날짜를 저장하지 않던 때의 줄."""
+    return {"symbol": "^VIX", "name": "VIX(공포지수)", "price": 17.35, "prev_close": 17.35 / (1 + pct / 100), "change_pct": pct, "basis": "미국 종가",
+            "pinned_to": "2026-12-22", **kw}
+
+
+@pytest.mark.parametrize("kind,place", [("morning", "global_markets"), ("us_close", "us_macro"), ("weekly", "last"), ("early", None), ("midday", None),
+                                        ("closing", None), ("us_pre", "us_macro"), ("us_weekly", None)])
+def test_vix_last_digit_is_not_wrong(kind, place, monkeypatch):
+    """12/23 발송본 'VIX 17.35 +2.06%' 는 맞음 → 8종 모두 ❌·명령 0건, 저장값 검사도 0건. 12/18 종가(16.50 [임의]) 대비처럼 정말 다르면 ❌."""
+    from tests.test_stabilize_cases import HM
+    monkeypatch.undo()                                          # 문장 검사까지 모두 켬
+    closes = lambda s, d, folder=None: VIX_REC.get((s, d))                                          # noqa: E731
+    monkeypatch.setattr(collect, "_prev_close_from_snapshots", closes)
+    for pct, bad in ((2.06, False), ((17.35 / 16.50 - 1) * 100, True)):
+        r = _vix(pct)
+        rows = {"us_last_session": {"indexes": [r], "session_date": "12/22(화)"}} if place == "last" else {place or "global_markets": [r]}
+        snap = {"kind": kind, "as_of": f"2026-12-23 {HM[kind]} KST", "weekday": "수", **rows}
+        text = write(copy.deepcopy(snap)) + f"\n📰 재료\n• VIX 17.35 {MARK(pct)}"
+        got = [f for f in validate.find(text, snap) if f.cls == "A" and "VIX" in f.why and not f.id.startswith("data.undated")]
+        stored = [f for f in invariants.snapshot_findings(snap, closes) if f.id == "data.pct"]
+        assert bool(got) == bool(stored) == bad, (kind, pct, [f.why for f in got])
+        if not bad:
+            assert "VIX" not in invariants.commands(text, validate.find(text, snap))
+            assert not [x for x in validate.check(text, snap) + validate.check_us_close_base(text, snap) if "VIX" in x and "기준 날짜 모름" not in x]
+
+
+@pytest.mark.parametrize("base,other,same", [(17.01, 17.00, True), (17.02, 17.00, True), (17.05, 17.00, False), (7318.07, 7321.0, True), (7318.07, 7325.0, False)])
+def test_same_change_boundary(base, other, same):
+    """작은 값은 0.02, 큰 값은 0.05% 까지. 17.00·7,318.07 [실제: 야후 일봉], 나머지 [임의]."""
+    value = base * 1.01
+    shown = round((value / other - 1) * 100, 2)
+    assert basis.same_change(shown, basis.pct(value, base), base) == same
+
+
+@pytest.mark.parametrize("x", US4, ids=[x[0] for x in US4])
+def test_same_change_keeps_real_errors(x):
+    """사례 1·3 의 네 값 [실제: 텔레그램 초안, 12/24] 은 계속 틀림."""
+    assert not basis.same_change(x[4], basis.pct(x[2], x[3]), x[3]) and basis.same_change(x[5], basis.pct(x[2], x[3]), x[3])

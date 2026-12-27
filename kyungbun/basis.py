@@ -93,6 +93,18 @@ def pct(value: float | None, base: float | None) -> float | None:
     return None if value is None or not base else (value / base - 1) * 100
 
 
+def same_change(shown: float, right: float, base: float | None = None) -> bool:
+    """적힌 등락률 shown 이 다시 계산한 right 와 같은 기준으로 볼 만한가 (등락률 대조는 모두 여기서).
+    같은 날 종가도 출처마다 끝자리가 다름 → shown 에서 역산한 기준값과 우리 기준값 base 의 차이가 0.02 와 0.05% 가운데 큰 것(+ 등락률 반올림 오차) 안이면 같음
+    [실제: ^VIX 12/21 종가 야후 일봉 17.00, 스냅샷 기록 17.01 → 17.35 는 +2.06% / +2.00%]. base 를 모르면 등락률 차이로만."""
+    if abs(shown - right) <= TOL + 0.005:
+        return True
+    if not base or shown <= -100:
+        return False
+    value = base * (1 + right / 100)
+    return abs(value / (1 + shown / 100) - base) <= max(0.02, abs(base) * 0.0005) + abs(value) * 0.00005 + 1e-9
+
+
 class BaseMissing(Exception):
     """직전 거래일 종가를 어디서도 못 찾음 → 등락률을 만들지 않는다."""
 

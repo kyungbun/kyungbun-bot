@@ -1134,10 +1134,33 @@ def _split_weekly(snap: dict, rows: list[dict], now: datetime) -> None:
 LAST_WEEK_KR = [("^KS11", "코스피"), ("^KQ11", "코스닥")]
 
 
-def _last_week_kr(errors, today: date) -> list[dict]:
-    """월요일 아침 한 줄용: 지난주 코스피·코스닥 (마지막 종가, 1주 전 대비)."""
-    wk, errs = yahoo.weekly(LAST_WEEK_KR, until=today - timedelta(days=1))
+def _weekly_rows(symbols, closed: date, holidays, errors, **kw) -> list[dict]:
+    """주간 등락. 코스피·코스닥은 달력상 마지막 거래일(closed 까지) 종가가 야후 일봉에 비었으면 네이버의 같은 날짜 종가로 채움.
+    못 채우면 want_date > date 로 남아 발송 전 ❌ (data.week_close).
+    [실제: 12/25 08:30 야후 12/24 일봉이 비어 12/23 값 5,223.44 가 나옴, 네이버 12/24 종가 5,246.43]"""
+    want, codes = basis.previous_trading_day(closed + timedelta(days=1), holidays), {"^KS11": "KOSPI", "^KQ11": "KOSDAQ"}
+
+    def fill(sym, have):
+        if sym not in codes or have >= want.isoformat():
+            return []
+        try:
+            price = naver_close_on(codes[sym], want)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"naver {codes[sym]} {want.isoformat()} 종가: {type(e).__name__}: {e}")
+            return []
+        return [(want, price)] if price else []
+    rows, errs = yahoo.weekly(symbols, fill=fill, **kw)
     errors += errs
+    for r in rows:
+        if r["symbol"] in codes:
+            r["want_date"] = want.isoformat()
+    return rows
+
+
+def _last_week_kr(errors, today: date, holidays=()) -> list[dict]:
+    """월요일 아침 한 줄용: 지난주 코스피·코스닥 (마지막 종가, 1주 전 대비)."""
+    until = today - timedelta(days=1)
+    wk = _weekly_rows(LAST_WEEK_KR, until, holidays, errors, until=until)
     for r in wk:
         r["basis"] = f"{_day_label(date.fromisoformat(r['date']))} 종가, 1주 전 대비"
     return wk
@@ -1359,7 +1382,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         # (지난주 성적표 전체는 일요일 주간 브리핑에서)
         snap["week_start"] = today.weekday() == 0 or (today - kr_day).days >= 3
         if snap["week_start"]:
-            snap["last_week_kr"] = _last_week_kr(errors, today)
+            snap["last_week_kr"] = _last_week_kr(errors, today, settings.extra_holidays)
         nxt = next_trading_day(today, settings.extra_holidays)       # 금요일 아침 → 월요일 일정
         snap.update(morning_events(settings, errors, today, snap["week_start"], next_day=nxt, now=now))   # 12/11: 이미 발표된 실적(코스트코) 제외
         split_released_today(snap, now)          # 12/23 [6]: 00:00~07:45 에 이미 발표된 지표 → 📢 발표 결과로
@@ -1506,9 +1529,8 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         snap["basis"] = {"us_close": f"{day} 미국 종가 기준"}
 
         def _week_rows(errs):
-            rows, e = yahoo.weekly(yahoo.WEEKLY_SYMBOLS)
-            errs += e
-            return rows
+            closed = now.date() if now.hour >= 16 else now.date() - timedelta(days=1)      # 장이 끝나기 전에는 어제까지
+            return _weekly_rows(yahoo.WEEKLY_SYMBOLS, closed, settings.extra_holidays, errs)
         _split_weekly(snap, stage(snap, errors, "주간 등락", _week_rows, B["주간 등락"], []) or [], now)
         start, end = events.next_week_range(now.date())
         snap["next_week_range"] = f"{start.isoformat()} ~ {end.isoformat()}"

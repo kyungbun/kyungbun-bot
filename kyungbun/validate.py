@@ -1780,15 +1780,14 @@ def check_sp_agency(text: str) -> list[str]:
 
 
 
-US_CLOSE_TOL = 0.05   # %p
 
 
 def check_us_close_base(text: str, snap: dict, prev_of=None) -> list[str]:
-    """12/24 긴급: 미국 종가 항목 등락률을 '그날 종가 / 직전 거래일 종가'로 다시 계산해 표시 값과 0.05%p 넘게 다르면 경고.
+    """12/24 긴급: 미국 종가 항목 등락률을 '그날 종가 / 직전 거래일 종가'로 다시 계산해 표시 값과 다르면(basis.same_change) 경고.
     직전 거래일 종가는 앞서 저장한 스냅샷(그 거래일 종가가 찍힌 값)에서 따로 찾음
     [실제: 12/24 아침 S&P500 7,378.44 +0.40% 표시 = 12/21 7,349.16 대비, 맞는 값 +0.82%(12/22 7,318.07 대비) - 사용자 전달]."""
     from datetime import date as _d
-    from . import collect
+    from . import basis, collect
     prev_of = prev_of or collect._prev_close_from_snapshots
     out = []
     for r in (snap or {}).get("global_markets") or []:
@@ -1811,7 +1810,7 @@ def check_us_close_base(text: str, snap: dict, prev_of=None) -> list[str]:
         right = (r["price"] / prev - 1) * 100
         m = re.search(_name_pattern(name) + r"[^\n%]*?([+-]\d+\.\d+)%", text)
         shown = float(m.group(1)) if m else r.get("change_pct")
-        if shown is not None and abs(shown - right) > US_CLOSE_TOL:
+        if shown is not None and not basis.same_change(shown, right, prev):
             out.append(f"미국 종가 등락률 기준일 의심: {name} 표시 {shown:+.2f}% / {r['price']:,.2f} ÷ {want:%m/%d} 종가 {prev:,.2f} = "
                        f"{right:+.2f}% (분배락일이면 차이 날 수 있음) → 직접 확인")
     return out

@@ -227,3 +227,55 @@ def test_sunday_us_three_in_one_line():
     assert ("• 미국: S&P500 7,297.07 🔽-0.01% · 나스닥 24,186.78 🔺+0.24% · 필라델피아 반도체 9,362.48 🔺+1.91%") in text
     from kyungbun import validate
     assert validate.check_numbers(text, s) == []
+
+
+# ---------- 마지막 거래일 일봉이 비었을 때 (12/25~12/27) ----------
+KS = [("2026-12-16", 5000.0), ("2026-12-17", 5050.0), ("2026-12-22", 5200.0), ("2026-12-23", 5223.44)]       # 12/23 [실제: 야후 일봉 12/25], 앞의 셋 [임의]
+
+
+def _kr_week(monkeypatch, bars, naver, day="2026-12-27", errors=None):
+    from datetime import date
+    from kyungbun import collect
+    asked = []
+
+    def close(code, d):
+        asked.append((code, d.isoformat()))
+        if isinstance(naver, Exception):
+            raise naver
+        return naver
+    monkeypatch.setattr(yahoo, "get_json", lambda *a, **k: _chart(bars, "Asia/Seoul"))
+    monkeypatch.setattr(collect, "naver_close_on", close)
+    errors = [] if errors is None else errors
+    return collect._weekly_rows([("^KS11", "코스피")], date.fromisoformat(day), (), errors)[0], asked
+
+
+def test_week_close_filled_from_naver(monkeypatch):
+    """12/25(금) 성탄절 휴장 → 마지막 거래일은 12/24. 네이버 12/24 종가 5,246.43 [실제: 네이버 12/25]. 등락률·기준일도 12/24 기준으로 다시."""
+    r, asked = _kr_week(monkeypatch, [*KS, ("2026-12-24", None)], 5246.43)
+    assert asked == [("KOSPI", "2026-12-24")]
+    assert (r["price"], r["date"], r["want_date"]) == (5246.43, "2026-12-24", "2026-12-24")
+    assert r["week_ago_date"] == "2026-12-17" and abs(r["change_pct"] - (5246.43 / 5050 - 1) * 100) < 1e-9 and r["week_high"] == 5246.43
+
+
+def test_week_close_not_asked_when_present(monkeypatch):
+    r, asked = _kr_week(monkeypatch, [*KS, ("2026-12-24", 5246.43)], AssertionError("부르면 안 됨"))
+    assert asked == [] and r["date"] == "2026-12-24" and r["price"] == 5246.43
+
+
+@pytest.mark.parametrize("naver", [None, RuntimeError("응답 없음")], ids=["그날 줄 없음", "요청 실패"])
+def test_week_close_unfilled_is_blocked(monkeypatch, naver):
+    from kyungbun import invariants
+    errors = []
+    r, _ = _kr_week(monkeypatch, KS, naver, errors=errors)
+    assert r["date"] == "2026-12-23" and r["want_date"] == "2026-12-24" and bool(errors) == bool(naver)
+    got = invariants.week_close_findings({"kind": "weekly", "last_week": [r]})
+    assert [f.id for f in got] == ["data.week_close"] and got[0].level == "fail"
+
+
+def test_monday_morning_uses_same_fill(monkeypatch):
+    from datetime import date
+    from kyungbun import collect
+    monkeypatch.setattr(yahoo, "get_json", lambda *a, **k: _chart(KS, "Asia/Seoul"))
+    monkeypatch.setattr(collect, "naver_close_on", lambda code, d: {"KOSPI": 5246.43, "KOSDAQ": 737.23}[code])      # [실제: 네이버 12/24 종가]
+    got = collect._last_week_kr([], date(2026, 12, 28))
+    assert [(r["price"], r["date"]) for r in got] == [(5246.43, "2026-12-24"), (737.23, "2026-12-24")] and "12/24(목) 종가" in got[0]["basis"]

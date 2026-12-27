@@ -15,6 +15,7 @@ import json
 import re
 import time
 from collections import Counter, defaultdict
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -80,6 +81,27 @@ class Data:
         return releases.scheduled([s for _, _, _, s in self.snaps.values()], snap)
 
 
+def main_missing(data: Data, snap: dict, text: str) -> int:
+    """12/24 배포본이 셌을 '핵심 지표 결과 없음' 건수: 아침·미국 마감만, 앞 30시간 브리핑의 오늘·밤 일정, 일정 한 줄에 하나.
+    배포 비교 건수(items)에만 씀. 지금 검사(releases.scheduled)는 범위가 넓어 그대로 세면 나빠지지 않은 자료도 늘어난 것으로 보임."""
+    now, kind, lines = basis.as_of_dt(snap), snap.get("kind"), {}
+    if not now or kind not in ("morning", "us_close"):
+        return 0
+    for _, _, k, s in data.snaps.values():
+        at0 = basis.as_of_dt(s)
+        if not at0 or market_of(k) != market_of(kind) or not (now - timedelta(hours=30) <= at0 < now):
+            continue
+        for line in map(str, [*(s.get("today_events") or []), *(s.get("tonight_events") or [])]):
+            m, key = invariants.HHMM.match(line), releases.KEY_RESULTS.search(line)
+            if not m or not key or int(m[1]) > 23 or "내일" in line[:4]:
+                continue
+            d = (basis.label_date(line, at0.date()) if invariants.DATED.match(line) else None) or at0.date()
+            if at0 < datetime(d.year, d.month, d.day, int(m[1]), int(m[2]), tzinfo=basis.KST) < now - timedelta(minutes=10):
+                lines[key.group(0)] = line
+    body = "\n".join(invariants.result_lines(text)).replace("미국 3분기 GDP", "미국 GDP")
+    return len({ln for key, ln in lines.items() if key not in body})
+
+
 us_day = invariants.us_day
 
 
@@ -106,6 +128,17 @@ def _same(f) -> tuple[str, str]:
     return f.cls, why.split(" ← '")[0] if checks.CHECKS[f.id].group == "data" else why
 
 
+def _merged(found: list) -> list:
+    """같은 오류가 '저장된 값'과 '글'에서 두 번 나오면 하나만 세되, 대신한 문장 검사(covers)와 배포 비교 여부(gate)는 이어받음."""
+    first: dict = {}
+    for f in found:
+        got = first.setdefault(_same(f), f)
+        if f.covers and (not got.covers or checks.CHECKS[f.covers].origin == "main"):
+            got.covers = f.covers
+        got.gate = got.in_main or f.in_main
+    return list(first.values())
+
+
 def _no_network():
     """audit 은 저장된 데이터만 본다: 실수로라도 외부 요청이 나가면 바로 실패하게."""
     import requests
@@ -123,18 +156,41 @@ def run(settings, since: date = START, data_dir: Path | None = None, budget: flo
     holidays = getattr(settings, "extra_holidays", ()) or ()
     out = {"snapshots": {}, "drafts": {}, "replay": {}, "cases": {k: defaultdict(list) for k in ("snapshots", "drafts", "replay")},
            "counts": Counter(), "skipped": [], "errors": [], "sent": {"blocked": 0, "suspect": [], "phrase": 0},
-           "by_check": {}, "main_items": {}, "watch": {c.id: {"days": {}} for c in checks.watched()}, "holidays": list(holidays)}
+           "by_check": {}, "main_items": {}, "unseen_c": 0, "watch": {c.id: {"days": {}} for c in checks.watched()}, "holidays": list(holidays)}
     prev_cache: dict = {}
+    main_cache: dict = {}
 
     def prev_of(snap):
-        key = str(snap.get("as_of"))[:10] + ("L" if snap.get("investor_flows_intraday") else "C")
+        """이 스냅샷의 전날 마감 수급 기록. 수급이 없는 스냅샷(아침·미국)의 빈 값은 담지 않음 (그날 마감 검사가 꺼졌음, 12/27)."""
+        if snap.get("flow_records_prev") or not (snap.get("investor_flows") or snap.get("investor_flows_intraday")):
+            return _prev_records(data, snap, holidays)
+        key = str(snap.get("as_of"))[:10]
         if key not in prev_cache:
             prev_cache[key] = _prev_records(data, snap, holidays)
         return prev_cache[key]
 
+    def main_prev(snap):
+        """12/24 배포본이 같은 자료에서 썼을 전날 기록: 그때의 열쇠와 호출 순서(초안 → 재현)대로. items 의 C 에만 씀.
+        다시 센 기록의 '중간 기록 없음'은 그때는 몰랐으므로 뺌."""
+        key = str(snap.get("as_of"))[:10] + ("L" if snap.get("investor_flows_intraday") else "C")
+        if key not in main_cache:
+            got = prev_of(snap)
+            if not snap.get("flow_records_prev") and got is prev_cache.get(str(snap.get("as_of"))[:10]):
+                got = {c: {a: r for a, r in rs.items() if not (r.get("ended") == "missing" and r.get("gap"))} for c, rs in got.items()}
+            main_cache[key] = got
+        return main_cache[key]
+
+    @contextmanager
+    def guard(item, what):
+        """한 건이 깨져도 나머지는 계속하고 '검사 오류'로 셈."""
+        try:
+            yield
+        except Exception as e:  # noqa: BLE001
+            out["errors"].append(f"{item} {what}: {type(e).__name__}: {e}")
+
     def add(col, item, found, seen):
         box = out[col].setdefault(item, {})
-        for f in found:
+        for f in _merged(found):
             if _same(f) in seen:
                 continue
             seen.add(_same(f))
@@ -142,7 +198,7 @@ def run(settings, since: date = START, data_dir: Path | None = None, budget: flo
             if col == "replay":
                 ids = out["by_check"].setdefault(item, {})
                 ids[f.id] = ids.get(f.id, 0) + 1
-                if "main" in (checks.CHECKS[f.id].origin, f.covers and checks.CHECKS[f.covers].origin):       # 12/24 배포본과 같은 것끼리 비교할 건수
+                if f.in_main and f.cls != "C":    # C 는 아래 재현에서 그때의 전날 기록으로 따로. 12/24 배포본과 같은 것끼리 비교할 건수
                     old = out["main_items"].setdefault(item, {})
                     old[f.cls] = old.get(f.cls, 0) + 1
             out["cases"][col][f.cls].append(f"{item}: {'❌' if f.level == invariants.FAIL else '⚠️'} {f.why}")
@@ -154,7 +210,8 @@ def run(settings, since: date = START, data_dir: Path | None = None, budget: flo
             continue
         out["counts"]["snapshots"] += 1
         item = f"{day.isoformat()} {kind}"
-        add("snapshots", item, invariants.snapshot_findings(snap, data.close, prev_of(snap), data.scheduled(snap), data.morning(snap)), seen_by["s", item])
+        with guard(item, "저장된 값"):
+            add("snapshots", item, invariants.snapshot_findings(snap, data.close, prev_of(snap), data.scheduled(snap), data.morning(snap)), seen_by["s", item])
     # 2) 초안·발송본 (장부는 그날 앞서 발송한 것으로 다시 만듦)
     sent: dict[str, list] = defaultdict(list)
     for d in data.drafts:
@@ -165,17 +222,17 @@ def run(settings, since: date = START, data_dir: Path | None = None, budget: flo
             out["skipped"].append(f"{item}: 스냅샷 없음 (글만 검사)")
         snap = snap or {"kind": d["kind"], "as_of": str(d["created_at"])[:16].replace("T", " ")}
         before = [x for x in sent[day] if market_of(x["kind"]) == market_of(d["kind"]) and x["kind"] != d["kind"]]
-        try:
+        with guard(item, "초안"):
             for text in dict.fromkeys(t for t in (d.get("original"), d.get("text")) if t):
+                main_prev(snap)                                       # 그때의 호출 순서를 따름
                 found = invariants.check(text, snap, data.close, prev_of(snap), data.scheduled(snap), before, holidays, data.morning(snap))
                 add("drafts", item, found + validate.text_findings(text, snap), seen_by["d", item])
-        except Exception as e:  # noqa: BLE001 - 한 건이 깨져도 나머지는 계속
-            out["errors"].append(f"{item} 초안: {type(e).__name__}: {e}")
         if d.get("status") == "published":
-            ctx = (data, prev_of(snap), before, holidays)
-            found = _sent_findings(d["text"], snap, ctx)
-            _judge_sent(out["sent"], item, found)
-            _watch(out["watch"], date.fromisoformat(day), d, snap, ctx, found)
+            with guard(item, "발송본"):
+                ctx = (data, prev_of(snap), before, holidays)
+                found = _sent_findings(d["text"], snap, ctx)
+                _judge_sent(out["sent"], item, found)
+                _watch(out["watch"], date.fromisoformat(day), d, snap, ctx, found)
             sent[day].append({"kind": d["kind"], "label": KIND_LABEL[d["kind"]], "entries": ledger.entries(d["text"])})
     # 3) 같은 스냅샷을 새 코드로 (숫자 줄). 한마디 기록 파일은 건드리지 않음
     items = sorted({(day, kind) for day, _, kind, _ in data.snaps.values() if day >= since}, reverse=True)
@@ -197,9 +254,20 @@ def run(settings, since: date = START, data_dir: Path | None = None, budget: flo
             out["counts"]["replay"] += 1
             out["by_check"].setdefault(item, {})
             out["main_items"].setdefault(item, {})
-            found = [*invariants.snapshot_findings(snap, data.close, prev_of(snap), data.scheduled(snap), data.morning(snap)),
-                     *invariants.check(text, snap, data.close, prev_of(snap), data.scheduled(snap), None, holidays, data.morning(snap))]
-            add("replay", item, found, seen_by["r", item])
+
+            def find(prev):
+                return [*invariants.snapshot_findings(snap, data.close, prev, data.scheduled(snap), data.morning(snap)),
+                        *invariants.check(text, snap, data.close, prev, data.scheduled(snap), None, holidays, data.morning(snap))]
+            prev, before = prev_of(snap), main_prev(snap)
+            add("replay", item, find(prev), seen_by["r", item])
+            runs = lambda p: sum(f.cls == "C" and f.in_main for f in _merged(find(p)))                                     # noqa: E731
+            now_c = runs(prev)
+            main_c = now_c if before == prev else min(now_c, runs(before))
+            if main_c:
+                out["main_items"][item]["C"] = main_c
+            out["unseen_c"] += now_c - main_c
+            if n := main_missing(data, snap, text):
+                out["main_items"][item]["D"] = out["main_items"][item].get("D", 0) + n
         except Exception as e:  # noqa: BLE001
             out["errors"].append(f"{item} 재현: {type(e).__name__}: {e}")
     out["seconds"] = round(clock() - t0, 1)
@@ -303,6 +371,8 @@ def report(res: dict, since: date = START) -> str:
     out.append(f"합계: {sum(s.values())} / {sum(d.values())} → {sum(r.values())}")
     if fresh:
         out.append(f"새 검사 {sum(fresh.values())}건 (12/24 배포본에 없던 검사, 앞 배포와 비교 안 함): " + ", ".join(f"{i} {n}" for i, n in fresh.most_common(8)))
+    if res.get("unseen_c"):
+        out.append(f"새로 보이게 된 C {res['unseen_c']}건 (12/24 배포본은 전날 기록을 못 읽어 못 세던 것, 옛 형식 기록과 비교 안 함)")
     out.append("(새 코드 열은 숫자 줄만: AI 문장(F·G·H 일부)은 다시 쓰지 않아 비교 대상이 아님. J 는 자동으로 셀 수 있는 것만)")
     for col, title in (("replay", "새 코드에 남은 사례"), ("drafts", "그때 글의 사례"), ("snapshots", "저장된 값의 사례")):
         cases = res["cases"][col]
@@ -318,7 +388,7 @@ def report(res: dict, since: date = START) -> str:
 
 def compact(res: dict) -> dict:
     """배포 비교용: 새 코드 열만. by_check = {항목: {검사 id: 건수}}, ids = 이 코드에 있는 검사.
-    items = {항목: {종류: 건수}} 는 12/24 배포본에 있던 검사만 (옛 형식 기록·옛 autodeploy 와 같은 것끼리 비교). 0건 항목도 남겨 '검사했음'을 표시."""
+    items = {항목: {종류: 건수}} 는 12/24 배포본이 셀 수 있던 범위만 (Finding.gate·main_missing, 옛 형식 기록·옛 autodeploy 와 같은 것끼리 비교). 0건 항목도 남겨 '검사했음'을 표시."""
     return {"commit": res.get("commit", ""), "items": res["main_items"], "by_check": res["by_check"], "ids": sorted(checks.CHECKS), "errors": len(res["errors"]),
             "cases": {k: v[:20] for k, v in res["cases"]["replay"].items()}}
 

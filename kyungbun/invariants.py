@@ -19,9 +19,10 @@ from .config import market_of
 from .sources import yahoo
 
 UNSURE = " (이 숫자가 당일 값인지 확실하지 않음 → 직접 확인)"
-TOL = 0.05                    # %p
 STALE_MIN = 30
 PCT_AFTER = re.compile(r"^\s*(?:[🔺🔽➖]\s*)?([+-]?\d+\.\d+)%(?!p)")
+DATE_ONLY = re.compile(r"^[•·\-\s]*\d{1,2}/\d{1,2}\([월화수목금토일]\)\s*:?$")       # 날짜만 있는 줄 (아래 줄들이 그 날짜를 이어받음)
+MANY_DAYS = re.compile(r"이번\s?주|다음\s?주")                                          # 여러 날을 담는 일정 섹션
 DATED = re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})\(([월화수목금토일])\)")
 DN = re.compile(r"\(D-(\d+)\)")
 HHMM = re.compile(r"^(?:\d{1,2}/\d{1,2}\([월화수목금토일]\)\s*)?(\d{1,2}):(\d{2})(?!\d)")
@@ -40,6 +41,11 @@ class Finding:
     command: str = ""
     proven: bool = False          # 저장된 값·달력으로 다시 계산해 틀렸다고 확인됨 (audit 의 오탐 의심에서 뺌)
     covers: str = ""              # 같은 줄을 말하려던 문장 검사 id (audit 이 앞 배포와 같은 것끼리 비교할 때)
+    gate: bool | None = None      # 12/24 배포본도 셌을 오류인가 (audit 의 items 에만 씀, None 이면 등록부의 origin 대로)
+
+    @property
+    def in_main(self) -> bool:
+        return self.gate if self.gate is not None else CHECKS[self.id].origin == "main"
 
     @property
     def cls(self) -> str:
@@ -60,6 +66,8 @@ class Wrong:
     part: tuple[str, str] | None = None                  # 조각 안에서 이 값만 바꿈 (한 줄에 틀린 값이 둘일 때 명령을 합치려고)
     fix: Callable[[dict], None] | None = None            # 스냅샷 사본에 맞는 값을 넣음
     delete: bool = False                                 # 고칠 것이 아니라 줄을 지움
+    futures: str = ""                                    # 두 선물을 함께 쓰는 줄의 값이면 그 목록 이름 (_join_futures)
+    gate: bool | None = None                             # Finding.gate
 
 
 def eok(s: str) -> int | None:
@@ -134,6 +142,23 @@ def _right_base(key: str, r: dict, q: dict, closes) -> tuple[float | None, str |
     return base, src, want
 
 
+def _main_right(key: str, r: dict, q: dict, closes) -> tuple[float | None, bool]:
+    """12/24 배포본이 본 (맞는 등락률, 기준 날짜가 틀렸나). 그때는 '미국 종가' 줄만 기준 날짜를 봤음 (배포 비교 건수에만 씀)."""
+    day = us_day(r) if r.get("basis") == "미국 종가" and not key.startswith(("last_week", "us_week")) else None
+    want, base = basis.previous_us_trading_day(day) if day else None, q["base"]
+    if want and closes and q["base_date"] != want.isoformat():
+        base = closes(r.get("symbol"), want) or base
+    return basis.pct(q["value"], base), bool(want and q["base_date"] and q["base_date"][:10] != want.isoformat())
+
+
+def _main_row(key: str, r: dict, q: dict, closes) -> bool:
+    """12/24 배포본도 이 줄을 A 오류로 셌을까."""
+    if key == "us_stock_quotes":                         # 그때는 보지 않던 줄
+        return False
+    right, bad_day = _main_right(key, r, q, closes)
+    return bad_day or (right is not None and r.get("change_pct") is not None and abs(right - r["change_pct"]) > basis.TOL + 0.005)
+
+
 def _short(n: str) -> str:
     return re.sub(r"\s*\(.*?\)", "", n or "").replace(" 환율", "").strip()
 
@@ -166,17 +191,18 @@ def _span_of(key: str) -> str:
     return "week" if key.startswith(("last_week", "us_week")) else "pre" if key == "us_premarket" else "day"
 
 
-def _morning_right(sym: str, morning: dict | None, closes, now: datetime) -> tuple[float | None, str]:
-    """(맞는 아침 등락률, 근거): 기준 날짜가 맞는 아침 줄(분배금 반영) → 없으면 저장된 종가끼리 → 없으면 None."""
+def _morning_right(sym: str, morning: dict | None, closes, now: datetime) -> tuple[float | None, str, float | None]:
+    """(맞는 아침 등락률, 근거, 기준값): 기준 날짜가 맞는 아침 줄(분배금 반영) → 없으면 저장된 종가끼리 → 없으면 None."""
     for r in (morning or {}).get("global_markets") or []:
         if r.get("symbol") == sym and r.get("change_pct") is not None:
-            want, have = _expected_base("global_markets", r), (r.get("quote") or basis.quote_of(r))["base_date"]
+            q = r.get("quote") or basis.quote_of(r)
+            want, have = _expected_base("global_markets", r), q["base_date"]
             if want and str(have or "")[:10] == want.isoformat():
-                return r["change_pct"], f"{want:%m/%d} 종가 대비"
+                return r["change_pct"], f"{want:%m/%d} 종가 대비", q["base"]
     day = basis.previous_us_trading_day(now.date())
     prev = basis.previous_us_trading_day(day)
     a, b = (closes(sym, day), closes(sym, prev)) if closes else (None, None)
-    return (basis.pct(a, b), f"{day:%m/%d} ÷ {prev:%m/%d} 종가") if a and b else (None, "")
+    return (basis.pct(a, b), f"{day:%m/%d} ÷ {prev:%m/%d} 종가", b) if a and b else (None, "", None)
 
 
 def _us_break(now: datetime, mins: float) -> bool:
@@ -230,6 +256,12 @@ def undated_findings(snap: dict, closes=None) -> list[Finding]:
     return out
 
 
+def week_close_findings(snap: dict) -> list[Finding]:
+    """지난주 성적표의 코스피·코스닥이 달력상 마지막 거래일(want_date, 수집 때 적음) 종가가 아님: 일봉이 비었고 네이버로도 못 채움."""
+    return [Finding("data.week_close", f"마지막 거래일 종가가 아님: {_short(r.get('name') or r['symbol'])} {r['date']} 값 (마지막 거래일 {r['want_date']} 종가를 못 받음)", proven=True)
+            for key in ("last_week", "last_week_kr") for r in (snap or {}).get(key) or [] if r.get("want_date") and str(r.get("date")) < r["want_date"]]
+
+
 def coverage_findings(snap: dict, text: str | None = None) -> list[Finding]:
     """있어야 할 섹션이 수집 실패나 작성 중에 조용히 빠졌는가 (안정화 L)."""
     from . import coverage
@@ -262,7 +294,7 @@ def row_wrongs(snap: dict, closes, now: datetime | None) -> list[Wrong]:
         stored, right = r.get(field_), None
         if q["value"] is not None and base:
             right = (q["value"] - base) * 100 if rate else basis.pct(q["value"], base)
-        bad_pct = right is not None and stored is not None and known and abs(right - stored) > (1.0 if rate else TOL + 0.005) and (bad_day or not rate)
+        bad_pct = right is not None and stored is not None and known and (bad_day and abs(right - stored) > 1.0 if rate else not basis.same_change(stored, right, base))
         day = want if bad_day else date.fromisoformat(have) if re.fullmatch(r"\d{4}-\d\d-\d\d", have) else None
         vs = _vs_for(r.get("vs"), day, now) if now and day and r.get("vs") else r.get("vs")
         if not (bad_day or bad_pct or vs != r.get("vs")):
@@ -284,11 +316,13 @@ def row_wrongs(snap: dict, closes, now: datetime | None) -> list[Wrong]:
         if r.get("symbol") in writer.FUTURES_ORDER:                               # 선물 두 개는 한 줄에 함께 씀
             same = [x for k, x in rows if k == key]
             a, b = writer.futures_line(same), writer.futures_line([new if x is r else x for x in same]) if new else ""
-            frags = [(a, b)] + ([] if a else frags)
+            frags = [(a, b)] + (frags[-1:] if a else frags)                       # 마지막 꼴 '이름 등락률'은 프리뷰 첫 인사가 씀
         keep = {k: v for k, v in (new or {}).items() if k not in ("name",)}
         out.append(Wrong("data.base_date" if bad_day else "data.pct" if bad_pct else "data.vs", why, _short(name), _forms(f for f in frags if f[0] != f[1]),
                          fix=(lambda s, i=i, keep=keep: list(basis.rows_of(s))[i][1].update(keep)) if new else
-                             (lambda s, i=i, f=field_: list(basis.rows_of(s))[i][1].update({f: None}))))
+                             (lambda s, i=i, f=field_: list(basis.rows_of(s))[i][1].update({f: None})),
+                         futures=key if r.get("symbol") in writer.FUTURES_ORDER else "",
+                         gate=(bad_day or bad_pct) and _main_row(key, r, q, closes)))
     return out
 
 
@@ -305,12 +339,12 @@ def carried_wrongs(snap: dict, closes, morning: dict | None, now: datetime | Non
         """rebuilt(맞는 값) → 고친 조각."""
         if stored is None or not frag:
             return
-        right, src = _morning_right(sym, morning, closes, now)
+        right, src, base = _morning_right(sym, morning, closes, now)
         if right is None:
             old = str(snap.get("as_of", ""))[:10] < UNDATED_FROM
             out.append(Wrong("data.morning_unknown.old" if old else "data.morning_unknown", f"아침 값 기준 확인 못 함: {name} {stored:+.2f}% (기준 날짜·종가 기록 없음) → 직접 확인하거나 빼기",
                              "" if old else name, _forms([(frag, "")])))
-        elif abs(stored - right) > TOL + 0.005:
+        elif not basis.same_change(stored, right, base):
             right = round(right, 2)
             out.append(Wrong("data.morning", f"아침 값이 틀림(앞선 값 재사용): {name} {stored:+.2f}% → {right:+.2f}% ({src})", name, _forms([(frag, rebuilt(right))]),
                              part and (part.format(stored), part.format(right)), lambda s: setter(s, right)))
@@ -319,10 +353,10 @@ def carried_wrongs(snap: dict, closes, morning: dict | None, now: datetime | Non
     ewy_row = lambda v: {"global_markets": [{"symbol": "EWY", "change_pct": v}]}                                          # noqa: E731
     put("EWY", "EWY", sig.get("ewy"), sig.get("text"), lambda v: (collect.morning_signal(ewy_row(v), snap) or {}).get("text", ""),
         lambda s, v: s["since_morning"].update(signal={**sig, **(collect.morning_signal(ewy_row(v), snap) or {}), "futures": sig.get("futures")}))
-    rights = {k: _morning_right(sym, morning, closes, now)[0] for k, sym in (("ewy", "EWY"), ("sox", "^SOX"))} if mvc else {}
+    rights = {k: _morning_right(sym, morning, closes, now) for k, sym in (("ewy", "EWY"), ("sox", "^SOX"))} if mvc else {}
 
     def both(_):
-        vals = {k: mvc.get(k) if mvc.get(k) is None or rights[k] is None or abs(mvc[k] - rights[k]) <= TOL + 0.005 else round(rights[k], 2) for k in rights}
+        vals = {k: mvc.get(k) if mvc.get(k) is None or rights[k][0] is None or basis.same_change(mvc[k], rights[k][0], rights[k][2]) else round(rights[k][0], 2) for k in rights}
         got = morning_vs_close([{"symbol": "EWY", "change_pct": vals["ewy"]}, {"symbol": "^SOX", "change_pct": vals["sox"]}], snap.get("kr_indexes"), mvc.get("semis") or {})
         return (got or {}).get("text", "")
     for k, sym, name in (("ewy", "EWY", "EWY"), ("sox", "^SOX", "필라델피아 반도체")):
@@ -405,7 +439,7 @@ def release_wrongs(snap: dict, scheduled, body: str) -> list[Wrong]:
             if releases.KEY_RESULTS.search(k) and k not in have:
                 # 글에서 고칠 줄이 없음(빈 조각). 사람이 그 지표를 더해 썼으면 맞는지 코드가 모름 → 고쳐 쓴 줄
                 out.append(Wrong("data.release_missing" + (checks.REWORDED if k in said else ""),
-                                 f"핵심 지표 결과 없음: {at:%m/%d %H:%M} '{name[:40]}' 이 일정에 있었는데 저장된 발표 결과에 없음", k, [("", "")]))
+                                 f"핵심 지표 결과 없음: {at:%m/%d %H:%M} '{name[:40]}' 이 일정에 있었는데 저장된 발표 결과에 없음", k, [("", "")], gate=False))      # 배포 비교 건수는 audit.main_missing 이 따로 셈
                 break
     return out
 
@@ -457,6 +491,12 @@ def _live_rows(snap: dict):
             yield key, r, r.get("quote") or basis.quote_of(r)
 
 
+def _main_break(now: datetime, mins: float) -> bool:
+    """12/24 배포본이 오래된 시세를 세지 않던 시간 (종목을 가리지 않았음, 배포 비교 건수에만 씀)."""
+    et = now.astimezone(basis.ET)
+    return (et.hour in (17, 18) and mins <= 120) or et.weekday() == 5 or (et.weekday() == 6 and et.hour < 19)
+
+
 def stale_wrongs(snap: dict, now: datetime | None) -> list[Wrong]:
     """K: 실시간 시세가 작성 시각보다 30분 넘게 오래됨. 그 시장이 쉬는 시간의 마지막 값과 '휴장 전' 표기는 제외."""
     from . import writer
@@ -470,7 +510,8 @@ def stale_wrongs(snap: dict, now: datetime | None) -> list[Wrong]:
         name = r.get("name") or r.get("symbol") or ""
         out.append(Wrong("data.stale.premarket" if key == "us_premarket" else "data.stale",
                          f"오래된 시세: {name} {datetime.fromtimestamp(q['ts'], basis.KST):%m/%d %H:%M} 값 ({mins:.0f}분 전)", _short(name),
-                         _forms((x, "") for x in [f"{name} {writer.price_text(r)}", f"{name} {writer._fmt_level(r.get('price'))}", *(a for a, _ in writer.row_texts(r, None))])))
+                         _forms((x, "") for x in [f"{name} {writer.price_text(r)}", f"{name} {writer._fmt_level(r.get('price'))}", *(a for a, _ in writer.row_texts(r, None))]),
+                         gate=key not in ("us_premarket", "us_stock_quotes") and not _main_break(now, mins)))
     return out
 
 
@@ -501,10 +542,11 @@ def time_wrongs(snap: dict, now: datetime | None) -> list[Wrong]:
         for r in rows:
             m = collect.FUT_TIME_SUFFIX.search(r.get("vs") or "")
             if m and r.get("price_ts") and hm(r["price_ts"]) not in m.group(0):
-                new = {**r, "vs": r["vs"][: m.start()] + f" · {hm(r['price_ts'])} 시세"}
+                stamp = lambda x, t=hm(r["price_ts"]): x["vs"][: collect.FUT_TIME_SUFFIX.search(x["vs"]).start()] + f" · {t} 시세"      # noqa: E731
+                new = {**r, "vs": stamp(r)}
                 out.append(Wrong("data.quote_time", f"선물 시각이 시세 시각과 다름: {r.get('name')} '{m.group(0)[3:]}' → {hm(r['price_ts'])}", _short(r.get("name")),
-                                 [(writer.futures_line(rows), writer.futures_line([new if x is r else x for x in rows]))],
-                                 fix=lambda s, key=key, sym=r["symbol"], vs=new["vs"]: [x.update(vs=vs) for x in s[key] if x.get("symbol") == sym]))
+                                 [f for f in [(writer.futures_line(rows), writer.futures_line([new if x is r else x for x in rows]))] if f[0] != f[1]],
+                                 fix=lambda s, key=key, sym=r["symbol"], stamp=stamp: [x.update(vs=stamp(x)) for x in s[key] if x.get("symbol") == sym], futures=key))
     ts = {r.get("name"): r.get("price_ts") or r.get("market_time") for r in snap.get("us_futures") or []}
     for i, x in enumerate(snap.get("futures_since_closing") or []):
         if ts.get(x.get("name")) and x.get("now_hm") and x["now_hm"] != hm(ts[x["name"]]):
@@ -524,20 +566,40 @@ def flow_sum_findings(snap: dict) -> list[Finding]:
     return out
 
 
+def _join_futures(snap: dict, bad: list[Wrong]) -> None:
+    """두 선물은 한 줄에 함께 씀 → 그 줄에 틀린 값이 둘 이상이면 모두 고친 줄 하나로 (하나만 고친 명령이 나머지를 ⚠️ 로 내리지 않게).
+    맞는 값을 모르는 것이 섞였으면, 아는 것만 고친 줄에서도 그 오류는 '틀린 조각 그대로'로 남김."""
+    from . import writer
+    for key in dict.fromkeys(w.futures for w in bad if w.futures):
+        mine = [w for w in bad if w.futures == key]
+        line = lambda s: writer.futures_line([r for k, r in basis.rows_of(s) if k == key and r.get("symbol") in writer.FUTURES_ORDER])       # noqa: E731
+        known = [w for w in mine if all(b for _, b in w.frags)]                      # 빈 목록 = 줄에 안 보이는 값(둘째 선물의 기준 문구)
+        if len(mine) < 2 or not known or not line(snap):
+            continue
+        fixed = copy.deepcopy(snap)
+        for w in known:
+            w.fix(fixed)
+        for w in mine:
+            whole = _forms([(line(snap), line(fixed))])
+            w.frags = whole + [f for f in w.frags if f[0] not in [a for a, _ in whole]] if w in known else w.frags + _forms([(line(fixed), "")])
+
+
 def wrongs(snap: dict, closes=None, prev_records: dict | None = None, scheduled=None, morning: dict | None = None, body: str = "") -> list[Wrong]:
     """저장된 값의 오류 전부 (글을 보지 않음. body 는 사람이 더해 쓴 지표 이름을 가리는 데만)."""
     now = basis.as_of_dt(snap)
     out = row_wrongs(snap, closes, now) + carried_wrongs(snap, closes, morning, now)
     if market_of(snap.get("kind", "")) == "kr":
         out += run_wrongs(snap, prev_records)
-    return out + release_wrongs(snap, scheduled, body) + event_wrongs(snap, now) + stale_wrongs(snap, now) + time_wrongs(snap, now)
+    out += release_wrongs(snap, scheduled, body) + event_wrongs(snap, now) + stale_wrongs(snap, now) + time_wrongs(snap, now)
+    _join_futures(snap, out)
+    return out
 
 
 def snapshot_findings(snap: dict, closes=None, prev_records: dict | None = None, scheduled=None, morning: dict | None = None) -> list[Finding]:
     """글이 아니라 저장된 값 자체의 오류 (audit 의 '저장된 값' 열)."""
     snap = snap or {}
-    out = [Finding(w.id, w.why) for w in wrongs(snap, closes, prev_records, scheduled, morning)]
-    out += undated_findings(snap, closes) + flow_sum_findings(snap) + no_ts_findings(snap) + coverage_findings(snap)
+    out = [Finding(w.id, w.why, gate=w.gate) for w in wrongs(snap, closes, prev_records, scheduled, morning)]
+    out += undated_findings(snap, closes) + week_close_findings(snap) + flow_sum_findings(snap) + no_ts_findings(snap) + coverage_findings(snap)
     return out + [Finding("releases.result_warnings", w) for w in snap.get("release_warnings") or []]
 
 
@@ -554,14 +616,14 @@ def place(text: str, w: Wrong) -> list[Finding]:
     hits = [(a, b) for a, b in w.frags if _has(text, a)]
     hits = [(a, b) for a, b in hits if not any(a != x and a in x for x, _ in hits)]
     if ("", "") in w.frags:                                                       # 글에 있어야 할 것이 없음
-        return [Finding(w.id, w.why, line=w.name, proven=True)]
+        return [Finding(w.id, w.why, line=w.name, proven=True, gate=w.gate)]
     out = []
     for a, b in hits:
         cmds: list[str] = [f"- {a}"] if w.delete else []
         if b and not w.delete:
             part = tuple(next((p for p in (f, _norm(" " + f).strip()) if p in x), "") for f, x in zip(w.part, (a, b))) if w.part else ("", "")
             cmds = [_swap(a, *part)] if all(part) else _segments(a, b)
-        f = Finding(w.id, w.why + (f" ← '{a[:50]}'" if len(hits) > 1 else ""), line=a, proven=True)
+        f = Finding(w.id, w.why + (f" ← '{a[:50]}'" if len(hits) > 1 else ""), line=a, proven=True, gate=w.gate)
         f.command = cmds[0] if len(cmds) == 1 else "\n".join(cmds)
         out.append(f)
     if out or any(_has(text, b) for _, b in w.frags if b) or not _named(text, w.name) or w.id + checks.REWORDED not in CHECKS:
@@ -599,7 +661,7 @@ def slot_findings(text: str, snap: dict, bad: list[Wrong]) -> list[Finding]:
                 continue
             runs = k.endswith(".days")
             id_ = ("data.run_days" if k in new else "data.run_unknown") if runs else "data.pct"
-            f = Finding(id_, f"AI 문장에 넣은 값이 틀림: {desc.get(k, k)} {old[k]} → {new.get(k) or '확인 못 함'} ← '{u['text'][:40]}'", line=u["text"], proven=True)
+            f = Finding(id_, f"AI 문장에 넣은 값이 틀림: {desc.get(k, k)} {old[k]} → {new.get(k) or '확인 못 함'} ← '{u['text'][:40]}'", line=u["text"], proven=True, gate=False)
             if k in new and u["text"].count(old[k]) == 1:
                 f.command = _swap(u["text"], old[k], new[k])
             out.append(f)
@@ -608,6 +670,13 @@ def slot_findings(text: str, snap: dict, bad: list[Wrong]) -> list[Finding]:
 
 # ==================== 문장 검사: 글을 해석 (명령 없음) ====================
 # ---------- A·B 기준일·등락률 ----------
+def _main_off(shown: float, cands) -> bool:
+    """12/24 배포본이 보던 줄·기준값으로도 등락률이 다른가."""
+    seen = [c[6] if c[6] is not None else c[1].get("change_pct") for c in cands if c[4] != "us_stock_quotes"]
+    seen = [v for v in seen if v is not None]
+    return bool(seen) and all(abs(shown - v) > basis.TOL + 0.005 for v in seen)
+
+
 def text_base(text: str, snap: dict, closes=None) -> list[Finding]:
     """글의 '이름 가격 등락률'을 값·기준값으로 다시 계산. closes(symbol, 날짜) → 따로 저장된 그날 종가 (있으면 줄의 기준값보다 이것을 믿음)."""
     from .writer import _fmt_num
@@ -620,7 +689,7 @@ def text_base(text: str, snap: dict, closes=None) -> list[Finding]:
         right, stored = basis.pct(q["value"], base), r.get("change_pct")
         if right is None and stored is None:
             continue
-        by.setdefault((_short(r["name"]), _fmt_num(q["value"])), []).append((right if right is not None else stored, r, src, right is not None, key))
+        by.setdefault((_short(r["name"]), _fmt_num(q["value"])), []).append((right if right is not None else stored, r, src, right is not None, key, base, _main_right(key, r, q, closes)[0]))
     for head, ln, _ in _sections(text):
         for (name, price), all_cands in by.items():
             for m in re.finditer(re.escape(name) + r"(?:\([^)]*\))?\s+" + re.escape(price) + r"(?:원|달러)?", ln):
@@ -635,14 +704,15 @@ def text_base(text: str, snap: dict, closes=None) -> list[Finding]:
                     cands = [c for c in all_cands if _span_of(c[4]) == span]
                     if not cands:
                         continue
-                off = lambda cs: not any(abs(shown - c[0]) <= TOL + 0.005 for c in cs)                                     # noqa: E731
+                off = lambda cs: not any(basis.same_change(shown, c[0], c[5]) for c in cs)                                  # noqa: E731
                 if not off(cands):
                     continue
                 sure = use != numuse.UNKNOWN and off(all_cands)
                 right, _, src, *_ = cands[0]
                 out.append(Finding("text.base" if sure else "text.base.wide",
                                    f"등락률이 다시 계산한 값과 다름: {name} {price} {shown:+.2f}% → {right:+.2f}%" + (f" (기준 {src})" if src else "") + ("" if sure else UNSURE),
-                                   line=ln[m.start(): m.end() + p.end()], proven=sure and len({round(c[0], 2) for c in cands if c[3]}) == 1))
+                                   line=ln[m.start(): m.end() + p.end()], proven=sure and len({round(c[0], 2) for c in cands if c[3]}) == 1,
+                                   gate=sure and _main_off(shown, all_cands)))
     return out
 
 
@@ -651,18 +721,18 @@ def text_label(text: str, snap: dict) -> list[Finding]:
     out, now = [], basis.as_of_dt(snap)
     if not now:
         return out
-    rows = [(r, r.get("quote") or basis.quote_of(r)) for k, r in basis.rows_of(snap) if not k.startswith(("last_week", "us_week"))]
+    rows = [(r, r.get("quote") or basis.quote_of(r), k) for k, r in basis.rows_of(snap) if not k.startswith(("last_week", "us_week"))]
     for head, ln, _ in _sections(text):
         m = re.search(r"\(([^()]*(?:\([^()]*\)[^()]*)*(?:종가|정규장 마감) 대비)\)", ln)
         shown = basis.label_date(m.group(1), now.date()) if m else None
         if not shown:
             continue
-        for r, q in rows:
+        for r, q, key in rows:
             if q["base_date"] and re.search(rf"(?<![가-힣A-Za-z]){re.escape(_short(r['name']))}\s+[\d,]+\.\d", ln):
                 real = date.fromisoformat(q["base_date"][:10])
                 if real != shown:
                     out.append(Finding("text.label", f"기준 표기와 실제 기준이 다름: {_short(r['name'])} '{m.group(1)}' ↔ 실제 {basis.day_label(real)}",
-                                       line=ln.lstrip("•·- "), proven=True))
+                                       line=ln.lstrip("•·- "), proven=True, gate=key != "us_stock_quotes"))
                 break
     return out
 
@@ -685,12 +755,12 @@ def text_morning(text: str, snap: dict, closes=None, morning: dict | None = None
             for m in rx.finditer(ln):
                 if _other_name(m["gap"]):
                     continue
-                right, src = known = known or _morning_right(sym, morning, closes, now)
+                right, src, base = known = known or _morning_right(sym, morning, closes, now)
                 reused = any(r.get("symbol") == sym and v is not None and abs(float(m["pct"]) - v) < 0.005
                              for r in (morning or {}).get("global_markets") or [] for v in (r.get("change_pct"), r.get("rechecked_from")))
                 use, _ = numuse.percent(ln, (m.start(), m.start("gap")), (m.start("pct"), m.end()), "" if head == ln else head,
                                         (session, now.date()), (basis.previous_us_trading_day(session),), _names(), reused=reused)
-                if use == numuse.PERIOD or (right is not None and abs(float(m["pct"]) - right) <= TOL + 0.005):
+                if use == numuse.PERIOD or (right is not None and basis.same_change(float(m["pct"]), right, base)):
                     continue
                 line, both = m.group(0), closes and closes(sym, session) and closes(sym, basis.previous_us_trading_day(session))
                 if right is None:
@@ -727,15 +797,17 @@ def text_flow(text: str, snap: dict, prev_records: dict | None = None) -> list[F
         sure, run, turn = rec.get("ended") == "flip", RUN.search(ln), TURN.search(ln)
         id_, ok = ("text.flow", True) if sure else ("text.flow.wide", rec.get("ended") == "start")
         if rec.get("ended") == "missing" and rec.get("gap") and (turn or (run and rec["side"] == streaks.side_of(real))):
-            out.append(Finding("text.flow.wide", f"연속 일수 확인 못 함: {name} '{(turn or run).group(0)}' - {rec['gap'][5:].replace('-', '/')} 마감 수급 기록 없음 → 일수 빼기", line, proven=True))
+            days = streaks.expected(rec, real)[0]                                 # 배포 비교 건수에는 12/24 배포본처럼 일수가 다를 때만
+            main = bool(turn and (int(turn.group(1)) != rec["days"] or turn.group(2) != rec["side"])) or bool(run and int(run.group(1)) != days)
+            out.append(Finding("text.flow.wide", f"연속 일수 확인 못 함: {name} '{(turn or run).group(0)}' - {rec['gap'][5:].replace('-', '/')} 마감 수급 기록 없음 → 일수 빼기", line, proven=True, gate=main))
             continue
         days, total = streaks.expected(rec, real)
         if turn and (int(turn.group(1)) != rec["days"] or turn.group(2) != rec["side"]):
-            out.append(Finding(id_, f"전환 전 연속 일수가 전날 마감 기록과 다름: {name} {turn.group(1)}일 → {rec['days']}일", line, proven=ok))
+            out.append(Finding(id_, f"전환 전 연속 일수가 전날 마감 기록과 다름: {name} {turn.group(1)}일 → {rec['days']}일", line, proven=ok, gate=True))
         if run and int(run.group(1)) != days:
-            out.append(Finding(id_, f"연속 일수가 전날 마감 기록과 이어지지 않음: {name} {run.group(1)}일 → {days}일 (전날 {rec['days']}일 {rec['side']})", line, proven=ok))
+            out.append(Finding(id_, f"연속 일수가 전날 마감 기록과 이어지지 않음: {name} {run.group(1)}일 → {days}일 (전날 {rec['days']}일 {rec['side']})", line, proven=ok, gate=True))
         elif run and run.group(3) and closing and abs(eok(run.group(3)) - total) > 5:
-            out.append(Finding(id_, f"누적이 전날 누적 + 오늘과 다름: {name} {run.group(3).strip()} → {fmt_eok(total)}", line, proven=ok))
+            out.append(Finding(id_, f"누적이 전날 누적 + 오늘과 다름: {name} {run.group(3).strip()} → {fmt_eok(total)}", line, proven=ok, gate=True))
     return out
 
 
@@ -776,7 +848,7 @@ def text_release(text: str, snap: dict, scheduled: list[tuple[datetime, str]] | 
             key = releases.KEY_RESULTS.search(name)
             first = key and key.group(0) not in joined.replace("미국 3분기 GDP", "미국 GDP")
             out.append(Finding("text.release_missing" if first else "text.release_missing.wide",
-                               f"핵심 지표 결과 없음: {at:%m/%d %H:%M} '{name[:40]}' 이 일정에 있었는데 발표 결과에 없음", gone[0]))
+                               f"핵심 지표 결과 없음: {at:%m/%d %H:%M} '{name[:40]}' 이 일정에 있었는데 발표 결과에 없음", gone[0], gate=False))
     return out
 
 
@@ -785,8 +857,15 @@ def text_dates(text: str, snap: dict) -> list[Finding]:
     now, out = basis.as_of_dt(snap), []
     if not now:
         return out
+    under = None                                                     # 바로 위 날짜 줄의 날짜
     for head, ln, first in _sections(text):
         line = ln.lstrip("•·- ")
+        if ln == head:
+            under = None
+        elif DATE_ONLY.match(ln):
+            under = basis.label_date(line, now.date())
+        elif DATED.match(line):
+            under = None
         for m in DATED.finditer(ln):
             d = basis.label_date(m.group(0), now.date())
             if re.search(r"작년|지난해|재작년|20\d\d년", ln[: m.start()]):      # 다른 해의 날짜: 요일을 올해 달력으로 볼 수 없음
@@ -803,7 +882,8 @@ def text_dates(text: str, snap: dict) -> list[Finding]:
         t = HHMM.match(line)
         if not t or int(t.group(1)) > 23:
             continue
-        day = basis.label_date(line, now.date()) if DATED.match(line) else None
+        day = basis.label_date(line, now.date()) if DATED.match(line) else under
+        unsure = not day and bool(MANY_DAYS.search(head))            # 며칠 자 일정인지 글에 없음 → 지났다고 확정하지 않음 (⚠️)
         if not day:
             day = basis.label_date(head, now.date()) if DATED.search(head) else now.date()
             if re.search(r"내일|다음 거래일", head) and not DATED.search(head):
@@ -812,7 +892,9 @@ def text_dates(text: str, snap: dict) -> list[Finding]:
                 day += timedelta(days=1)
         at = datetime.combine(day, datetime.min.time(), basis.KST) + timedelta(hours=int(t.group(1)), minutes=int(t.group(2)))
         if at <= now:
-            out.append(Finding("text.past", f"이미 지난 일정이 '{head[:14]}'에 있음: '{line[:45]}' (작성 {now:%m/%d %H:%M})", line, proven=True))
+            out.append(Finding("text.past.wide" if unsure else "text.past", f"이미 지난 일정이 '{head[:14]}'에 있음: '{line[:45]}' (작성 {now:%m/%d %H:%M})"
+                               + (" (날짜가 안 적혀 확실하지 않음 → 직접 확인)" if unsure else ""), line, proven=not unsure,
+                               gate=not unsure and (day != under or bool(DATED.match(line)) or (t.group(0) <= f"{now:%H:%M}" and not re.search(r"내일|다음 거래일|밤", head)))))
     return out
 
 
@@ -856,7 +938,9 @@ def _cover(data: list[Finding], found: list[Finding]) -> list[Finding]:
     for t in found:
         d = next((d for d in data if t.line and d.line and d.cls == t.cls and CHECKS[t.id].group == "text" and (t.line in d.line or d.line in t.line)), None)
         if d:
-            d.covers = d.covers or t.id
+            if not d.covers or t.id == CHECKS[d.id].replaces:                     # 여러 문장 검사가 겹치면 그 데이터 검사가 대신하기로 한 것(replaces)
+                d.covers = t.id
+            d.gate = d.in_main or t.in_main
         else:
             left.append(t)
     return left
@@ -878,7 +962,7 @@ def check(text: str, snap: dict | None, closes=None, prev_records: dict | None =
     if ledger_before is not None:
         from . import ledger
         found += [Finding("ledger.repeat", w) for w in ledger.check(text, ledger_before)]
-    out = data + undated_findings(snap, closes) + no_ts_findings(snap) + coverage_findings(snap, text) + _cover(data, found)
+    out = data + undated_findings(snap, closes) + week_close_findings(snap) + no_ts_findings(snap) + coverage_findings(snap, text) + _cover(data, found)
     seen, uniq = set(), []
     for f in out:
         if (f.cls, f.why) in seen:

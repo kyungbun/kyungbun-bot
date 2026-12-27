@@ -32,7 +32,7 @@
 - 12/21 · 12238cc · 월요일 선물 시각(휴장 전 시세)과 '간밤'·'전일' 표기
 - 12/21 · 556504a · 프리마켓이 목요일 종가 대비(테슬라 +5.92%, 금요일 종가 대비 +1.26%)
 - 12/22 · e6cbfa3 · '전일' 표기를 월요일만 고쳐 화요일에 재발
-- 12/24 · da4501c · 야후 일봉 12/22 누락 → 이틀 전 종가와 비교(S&P500 +0.40%, 맞는 값 +0.82%) (점검에서 더 찾음: 고침 명령이 기준 날짜만 바꾸고 등락률은 그대로 둘 수 있었음 → 둘을 함께 바꿈)
+- 12/24 · da4501c · 야후 일봉 12/22 누락 → 이틀 전 종가와 비교(S&P500 +0.40%, 맞는 값 +0.82%) (점검에서 더 찾음: 고침 명령이 기준 날짜만 바꾸고 등락률은 그대로 둘 수 있었음 → 둘을 함께 바꿈; 주간 미리보기에서 야후 12/24 국내 지수 일봉이 비어 12/23 종가가 마지막 종가로 나옴 → 네이버로 채우고 못 채우면 ❌; 선물 한 줄에 틀린 값이 둘이면 명령이 하나만 고침)
 
 근본 원인: 등락률을 만드는 곳이 여러 곳(야후 응답 값, 네이버 응답 값, 일봉, 5분봉)이고 기준값에 날짜가 붙어 있지 않아 "무엇과 비교했는지"를 코드가 모름. '전일' 같은 말은 날짜 계산과 따로 글자로 씀.
 
@@ -42,7 +42,7 @@
 
 이번 수정: `basis.py` 한곳에서 달력·기준 날짜·등락률·'전일/간밤' 표기. 모든 시세 줄에 (값, 기준값, 기준 날짜, 시세 시각) `quote`. 검사: 모든 등락률 재계산(0.05%p), 기준 날짜 = 달력상 직전 거래일, 기준 표기 ↔ 실제 기준, '전일·간밤' 글자는 basis 밖 코드에서 금지(테스트). 16개 사례 점검에서 더함: 일봉에도 앞선 스냅샷에도 직전 종가가 없으면 등락률을 비움(야후 값을 두지 않음), 실시간 줄(VIX·금리·원자재)도 같은 규칙, 기준 날짜 모름은 실패(12/24 전 스냅샷은 경고). 비운 금리 줄도 '%'는 그대로(I).
 
-검사: 데이터 ❌ `data.base_date` `data.pct` `data.undated` `data.vs` `validate.week_vs_day` `snap.warnings` / 데이터 ⚠️ `data.undated.old` / 문장 ❌ `text.base` `text.label` `validate.check_numbers` `validate.check_block_basis` `validate.check_morning_basis` `validate.check_basis_dates` `validate.check_ewy_price` `validate.check_range_claims` `validate.check_article_prices` `validate.check_mover_pcts` `validate.check_us_intraday` `validate.check_us_pre_paths` / 문장 ⚠️ `text.base.wide` `validate.check_us_close_base`
+검사: 데이터 ❌ `data.base_date` `data.pct` `data.undated` `data.week_close` `data.vs` `validate.week_vs_day` `snap.warnings` / 데이터 ⚠️ `data.undated.old` / 문장 ❌ `text.base` `text.label` `validate.check_numbers` `validate.check_block_basis` `validate.check_morning_basis` `validate.check_basis_dates` `validate.check_ewy_price` `validate.check_range_claims` `validate.check_article_prices` `validate.check_mover_pcts` `validate.check_us_intraday` `validate.check_us_pre_paths` / 문장 ⚠️ `text.base.wide` `validate.check_us_close_base`
 
 ## B. 앞선 값 재사용
 발생
@@ -64,7 +64,7 @@
 발생
 - 12/15 · 68ec1a9 · 기타법인 연속을 5거래일만 거슬러 봄
 - 12/17 · 1697b0a · 5,000억 기준에서 기록이 끊김(b10ed04 와 같은 날)
-- 12/22 · e6cbfa3 · 거슬러 보는 범위가 장중 10일·마감 20일 → 같은 날 11일/12일 (점검에서 더 찾음: 12/7 기록 하나만 빠져도 같은 '11일'이 확정으로 나갈 수 있었음)
+- 12/22 · e6cbfa3 · 거슬러 보는 범위가 장중 10일·마감 20일 → 같은 날 11일/12일 (점검에서 더 찾음: 12/7 기록 하나만 빠져도 같은 '11일'이 확정으로 나갈 수 있었음; 12/8~12/9 마감 스냅샷에 방향이 없어 재현이 멈춤; audit 이 같은 날 아침 스냅샷의 빈 기록을 마감에 써서 마감 일수를 세지 못했음)
 - 12/22 · e6cbfa3 · 장중 흐름에 오늘을 넣는지가 주체마다 다름
 
 근본 원인: 연속 계산이 `other_streak`·`flow_streaks`·`flow_turns`·`flow_runs` 네 벌. 범위·끊기는 기준·오늘 포함 여부가 각자 다름.
@@ -109,7 +109,7 @@
 - 12/21 · 12238cc · 12/23 00:00 지표·GDP 누락, 휴장 이름('25일 연말 휴장')
 - 12/21 · 12238cc · '거래일은 24일 하루'(이번 주 범위 없음)
 - 12/22 · e6cbfa3 · 같은 시각 실업수당 누락
-- 12/23 · d02e984 · 이미 지난 00:00 지표가 '오늘 일정'에 남음
+- 12/23 · d02e984 · 이미 지난 00:00 지표가 '오늘 일정'에 남음 (점검에서 더 찾음: '이번 주 일정'에서 날짜가 윗줄에 있는 맞는 일정을 지난 일정으로 막던 오탐)
 - 12/24 · 74421e0 · 오늘 밤 미국장 줄 시각 표기
 
 근본 원인: 일정이 문자열 목록이라 "브리핑 시각 전인가"를 한곳에서 거르지 못함. 섹션마다 날짜 범위를 따로 계산.
@@ -120,7 +120,7 @@
 
 이번 수정: 일정 줄은 코드가 씀. 검사: 브리핑 시각 전 일정이 모든 '일정' 섹션에 없음, 요일, D-N. 16개 사례 점검에서 더함: 남은 거래일 수·날짜는 '이번 주' 같은 범위가 없으면 경고(전 종류), AI 칸은 거래일 수를 직접 못 씀, 휴장 이름 대조를 주간 브리핑에도.
 
-검사: 데이터 ❌ `data.past_event` / 문장 ❌ `text.weekday` `text.dday` `text.past` `validate.check_calendar_labels` `validate.check_calendar_failed` `validate.check_ahead_events` `validate.check_upcoming_kept` `validate.check_checkpoint_events` `validate.check_released_in_today` `validate.check_trading_days` `validate.check_holiday_claims` `validate.check_dates` `validate.check_remark_events` / 문장 ⚠️ `text.day_scope`
+검사: 데이터 ❌ `data.past_event` / 문장 ❌ `text.weekday` `text.dday` `text.past` `validate.check_calendar_labels` `validate.check_calendar_failed` `validate.check_ahead_events` `validate.check_upcoming_kept` `validate.check_checkpoint_events` `validate.check_released_in_today` `validate.check_trading_days` `validate.check_holiday_claims` `validate.check_dates` `validate.check_remark_events` / 문장 ⚠️ `text.past.wide` `text.day_scope`
 
 ## F. 반복
 발생
@@ -226,7 +226,7 @@
 - 12/10 · f144b78 · 선물 5분봉이 늦게 와서 반응 값 없음
 - 12/13 · 22c0a64 · 주간 수집이 3분을 넘김
 - 12/20 · 8eb5718 · 주간 브리핑 미도착(승인 없으면 마감에 취소)
-- 12/24 · 4405085 · 10:00 초안 #0e837be3 이 10:30 자동 취소, 시간대 밖 /run 발송 불가(12/23 요청 때 반영 안 됨) (점검에서 더 찾음: 배포 게이트가 `python deploy/autodeploy.py` 로 돌 때 kyungbun 을 찾지 못함, 작업 환경에서 재현)
+- 12/24 · 4405085 · 10:00 초안 #0e837be3 이 10:30 자동 취소, 시간대 밖 /run 발송 불가(12/23 요청 때 반영 안 됨) (점검에서 더 찾음: 배포 게이트가 `python deploy/autodeploy.py` 로 돌 때 kyungbun 을 찾지 못함, 작업 환경에서 재현; 게이트가 데이터 검사로 바뀐 C·D·E 의 증가를 세지 않음)
 - 12/24 · 74421e0 · 16:00 마감에 13:55 선물 시세
 
 근본 원인: 마감 = 취소라는 설계, 시세 시각을 저장만 하고 보지 않음.
@@ -279,6 +279,7 @@ audit 요약 첫 줄의 "오탐 의심"은 발송본에 뜬 ❌ 가운데 저장
 - **새 말투·내부 문구 (G·H)**: 목록에 없는 표현은 통과. 나오면 `phrases.yaml` 에 어미·유형 단위로 더함.
 - **시세 시각이 없는 줄 (K)**: 출처가 시각을 주지 않으면 30분 검사를 못 하고 경고만 함.
 - **빠진 줄 가운데 안 보는 것 (L)**: 프리마켓·기사 속 종목·업종은 값이 없으면 줄을 생략하는 것이 정해진 동작이라 검사하지 않음. 급락 이유 기사가 실제로 없으면 숫자만 나가고 관리자 메모.
+- **기준값이 우연히 비슷한 날 (A)**: 다른 날 종가라도 맞는 기준값과 0.02 또는 0.05% 안이면 출처 끝자리 차이로 보고 넘어감(등락률 차이도 그만큼 작음. 값이 40보다 작으면 0.05%p 보다 클 수 있음).
 - **서머타임 아침 원자재 (A)**: 2027-03-15 부터 07:45 는 뉴욕 18:45 라, 새 거래일 일봉이 없으면 기준일을 정할 수 없어 WTI·금 등락률이 빈칸으로 나감(가격은 나옴). 야후 일봉에 언제 생기는지는 확인 못 함.
 - **예전 스냅샷**: 12/24 이전 것은 기준 날짜가 없어 audit 이 앞뒤 스냅샷의 종가로만 대조. 대조할 값이 없으면 세지 못함.
 - **이름이 다른 문장에 있는 지수 PER (J)**: "코스피는 저평가 상태다. 12개월 선행 PER은 3.5배"처럼 지수 이름이 앞 문장에만 있으면 경고만 함.
