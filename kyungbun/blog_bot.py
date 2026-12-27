@@ -14,6 +14,8 @@ from .config import KIND_LABEL
 
 log = logging.getLogger(__name__)
 TICK_SECONDS = 60
+OFF = "📝 블로그 초안은 Claude 앱으로 받도록 꺼져 있어요 (config blog.enabled)"
+OFF_SWITCH = "📝 전체 스위치(config blog.enabled)가 꺼져 있어요"
 
 
 def kinds_help() -> str:
@@ -101,6 +103,9 @@ class BlogMixin:
 
     async def blog_button(self, bot, parts: list[str]):
         """blog:<re|short|final>:<종류>:<날짜>"""
+        if not blog.enabled(self.s):
+            await self._tell_admin(bot, OFF)
+            return
         try:
             _, act, kind, iso = parts
             day = date.fromisoformat(iso)
@@ -133,6 +138,9 @@ class BlogMixin:
     async def cmd_blog(self, update, context):
         if not self._is_admin(update):
             return
+        if not blog.enabled(self.s):
+            await self._tell_admin(context.bot, OFF)
+            return
         if got := await self._blog_args(update, context, "/blog kr_close 2026-12-24"):
             await self._tell_admin(context.bot, f"📝 {blog.KINDS[got[0]][0]} {blog.short(got[1])} 초안을 만드는 중입니다 (1~2분)")
             await self._blog_make(context.bot, *got)
@@ -140,6 +148,9 @@ class BlogMixin:
     async def cmd_blogcheck(self, update, context):
         """검증만: 저장된 초안이 있으면 그 글을, 없으면 AI 없이 만든 글을 지금 다시 검증."""
         if not self._is_admin(update):
+            return
+        if not blog.enabled(self.s):
+            await self._tell_admin(context.bot, OFF)
             return
         if not (got := await self._blog_args(update, context, "/blogcheck kr_close 2026-12-24")):
             return
@@ -159,14 +170,16 @@ class BlogMixin:
     async def _blog_switch(self, update, context, on: bool):
         if not self._is_admin(update):
             return
+        if not blog.enabled(self.s):
+            await self._tell_admin(context.bot, OFF_SWITCH)
+            return
         args = list(context.args or [])
         if len(args) != 1 or args[0] not in blog.KINDS:
             await update.message.reply_text(f"사용법: /blog{'on' if on else 'off'} us_close\n종류: {kinds_help()}")
             return
         blog.set_enabled(args[0], on)
         c = blog.cfg(self.s)
-        off = " (config 의 blog.enabled 가 꺼져 있어 자동으로는 만들지 않음)" if on and not c["enabled"] else ""
-        await update.message.reply_text(f"📝 {blog.KINDS[args[0]][0]} 자동 초안 {'켬' if on else '끔'} · 시각 {c['kinds'][args[0]]['at']:%H:%M}{off}")
+        await update.message.reply_text(f"📝 {blog.KINDS[args[0]][0]} 자동 초안 {'켬' if on else '끔'} · 시각 {c['kinds'][args[0]]['at']:%H:%M}")
 
     def blog_status(self, now: datetime) -> str:
         try:

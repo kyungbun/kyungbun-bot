@@ -13,24 +13,6 @@ items:
   - id: 2026-12-27-weekbase-replay-weekly
     cmd: replaycheck 2026-12-27 --kind weekly
     why: "12/27 주간 글 재현: 미국장 요일·업종 제목만 확인. 저장된 등락률은 옛 값(12/17 대비) 그대로라 '기준일이 지난주 마지막 거래일이 아님' ❌ 가 나오는 것이 정상 (AI 없음)"
-  - id: 2026-12-27-blog-kr-close-1224
-    cmd: blog kr_close 2026-12-24 --no-ai
-    why: "블로그 국내 마감: 실제 12/24 발송본으로 만든 글과 교차검증. ❌ 0건인지, 수급이 확정치와 얼마나 다른지, 다음 거래일이 12/28(월)인지 (AI 없음, 저장·발송 안 함)"
-  - id: 2026-12-27-blog-kr-close-1222
-    cmd: blog kr_close 2026-12-22 --no-ai
-    why: "블로그 국내 마감: 실제 12/22 발송본 형식을 빠짐없이 읽는지 (AI 없음)"
-  - id: 2026-12-27-blog-kr-close-1221
-    cmd: blog kr_close 2026-12-21 --no-ai
-    why: "블로그 국내 마감: 실제 12/21 발송본 형식을 빠짐없이 읽는지 (AI 없음)"
-  - id: 2026-12-27-blog-holiday-1225
-    cmd: blog kr_close 2026-12-25 --no-ai
-    why: "블로그 국내 마감: 휴장일에는 안내 한 줄만 나오는지"
-  - id: 2026-12-27-blog-weekly-1226
-    cmd: blog weekly 2026-12-26 --no-ai
-    why: "블로그 주간 시황: 실제 12/21~12/24 발송본으로 주간 등락·수급 합계가 다시 계산한 값과 같은지, 미국 주간 섹션이 있는지 (AI 없음)"
-  - id: 2026-12-27-blog-calendar-1227
-    cmd: blog calendar 2026-12-27 --no-ai
-    why: "블로그 경제 일정: 12/28 주 일정이 두 출처와 맞는지 (AI 없음)"
   - id: 2026-12-25-split-preview-weekly
     cmd: preview weekly --no-ai
     why: "12/27(일) 21:00 주간 브리핑 전 점검: 데이터 검사 ❌ / 문장 검사 ⚠️ 로 나눈 뒤 지금 데이터로 만든 주간 초안에 ❌ 가 없는지 (AI 없이, 발송 안 함)"

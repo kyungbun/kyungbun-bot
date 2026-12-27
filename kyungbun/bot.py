@@ -17,8 +17,8 @@ from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler,
 
 from . import alerts, channels, citations, events, flash, regen, repeat, sentlog, stockflow, usage, validate, quickedit
 from . import daystate, invariants, ledger, us_earnings
-from . import us_calendar
-from .blog_bot import TICK_SECONDS as BLOG_TICK, BlogMixin
+from . import blog, us_calendar
+from .blog_bot import OFF as BLOG_OFF, TICK_SECONDS as BLOG_TICK, BlogMixin
 from .collect import build_snapshot, save_snapshot
 from .config import ALL_KINDS, ASSETS_DIR, DATA_DIR, KIND_LABEL, KINDS, MARKET_FLAG, ROOT, US_KINDS, Settings, market_of
 from .basis import is_trading_day
@@ -1226,6 +1226,9 @@ class BriefingBot(BlogMixin):
         args = list(context.args or [])
         kind = args[0] if args else ""
         from . import postcheck
+        if kind == "blog" and not blog.enabled(self.s):     # /run blog 로도 초안을 보내지 않음
+            await self._tell_admin(context.bot, BLOG_OFF)
+            return
         if kind in postcheck.WHITELIST:          # 읽기 전용 점검 명령 (배포 뒤 점검과 같은 화이트리스트)
             await self._run_readonly(update, args)
             return
@@ -1640,7 +1643,10 @@ class BriefingBot(BlogMixin):
                                         name="us_earnings")
         if flash.cfg(self.s)["enabled"] and self.channel_for("flash"):
             app.job_queue.run_repeating(self.job_flash, interval=60, first=45, name="flash")
-        app.job_queue.run_repeating(self.blog_tick, interval=BLOG_TICK, first=55, name="blog")
+        if blog.enabled(self.s):                 # 시각·발표 트리거(release·bigtech)를 모두 이 job 하나가 봄
+            app.job_queue.run_repeating(self.blog_tick, interval=BLOG_TICK, first=55, name="blog")
+        else:
+            log.info("blog: off")
         return app
 
 

@@ -65,6 +65,11 @@ def _overrides() -> dict:
         return {}
 
 
+def enabled(settings) -> bool:
+    """전체 스위치 (config blog.enabled). 꺼져 있으면 봇은 예약·명령·버튼을 모두 쉬게 함."""
+    return bool(((getattr(settings, "raw", {}) or {}).get("blog") or {}).get("enabled", False))
+
+
 def cfg(settings) -> dict:
     raw = (getattr(settings, "raw", {}) or {}).get("blog") or {}
     if str(raw.get("deliver_to", "admin")) != "admin":
@@ -77,7 +82,7 @@ def cfg(settings) -> dict:
             raise ValueError(f"config blog.kinds.{k}: 모르는 요일·조건 {when!r}")
         h, m = map(int, str(c.get("at") or at).split(":"))
         kinds[k] = {"enabled": bool(over.get(k, c.get("enabled", False))), "at": time(h, m), "when": when}
-    return {"enabled": bool(raw.get("enabled", False)), "kinds": kinds}
+    return {"enabled": enabled(settings), "kinds": kinds}
 
 
 def set_enabled(kind: str, on: bool) -> None:
@@ -1140,9 +1145,9 @@ def due(now: datetime, settings, pid: int) -> list[tuple[str, str]]:
 
 
 def status_line(settings, now: datetime) -> str:
+    if not enabled(settings):
+        return "• 📝 블로그 초안: 꺼짐 (Claude 앱 예약 작업 사용)"
     c, runs = cfg(settings), load_runs().get(now.date().isoformat()) or {}
-    if not c["enabled"]:
-        return "• 📝 블로그 초안: 꺼짐 (config)"
     word = {"done": "✅ 보냄", "skipped": "➖ 없음", "waiting": "⏳ 승인 대기", "running": "✍️ 작성 중", "failed": "🚨 실패"}
     parts = []
     for kind, k in c["kinds"].items():

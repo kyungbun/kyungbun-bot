@@ -59,7 +59,9 @@
 
 봇 명령어: `/status` `/run morning|early|midday|closing|weekly|us_close|us_pre|us_weekly [날짜|live]` `/setchannel us @아이디` `/pause` `/resume` `/help`
 
-## 네이버 블로그 초안
+## 네이버 블로그 초안 (꺼 둠)
+
+2026-12-27 부터 초안은 Claude 앱 예약 작업으로 받고, 봇의 전송은 꺼 두었습니다(`config.yaml` 의 `blog.enabled`). 아래는 다시 켰을 때의 동작입니다.
 
 카테고리별 일정에 맞춰 블로그 글 초안과 교차검증 결과를 관리자 DM 으로 보냅니다(채널 발송 없음). 주기표와 명령은 [docs/blog_strategy.md](docs/blog_strategy.md).
 `/blog kr_close 2026-12-24` `/blogcheck kr_close 2026-12-24` `/blogon us_close` `/blogoff us_close`

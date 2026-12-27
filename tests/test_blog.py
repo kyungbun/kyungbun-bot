@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from tests.test_bot_flow import ADMIN, CHANNEL, FakeBot, update_for
+from tests.test_bot_flow import ADMIN, CHANNEL, FakeBot, botmod, make_settings, update_for
 from tests.test_bot_flow import setup  # noqa: F401
 
 from tests import blog_material as B
@@ -18,11 +18,15 @@ from kyungbun import blog, blog_bot, blog_check, blog_dart, config, flash, postc
 D24, NOW = date(2026, 12, 24), datetime(2026, 12, 27, 21, 0, tzinfo=B.KST)
 DAYS = [date(2026, 12, d) for d in (18, 21, 22, 23, 24)]
 
+FIRST = ("kr_close", "weekly", "calendar", "release")
+
 
 @pytest.fixture
 def s():
     st = config.load_settings()
     st.extra_holidays = B.HOL
+    kinds = {k: {**v, "enabled": k in FIRST} for k, v in st.raw["blog"]["kinds"].items()}       # 운영 설정은 꺼짐: 켰을 때의 동작을 시험
+    st.raw = {**st.raw, "blog": {**st.raw["blog"], "enabled": True, "kinds": kinds}}
     B.save_states()
     rows = [B.draft("closing", d, B.closing(d)) for d in DAYS]
     rows += [B.draft("morning", d, B.morning(d), "07:50") for d in DAYS[2:]]
@@ -394,3 +398,48 @@ def test_old_files_removed_and_cost(s):
     assert not old.exists() and blog.file_of(D24, "kr_close").exists()
     rep = blog.cost_report([{"purpose": "blog_kr_close", "input": 6000, "output": 1500, "usd": 0.027}])            # [임의]
     assert "국내 마감: 호출 1회, 평균 입력 6,000·출력 1,500 토큰" in rep and "주간 시황: 기록 없음" in rep
+
+
+# ---------- 전체 스위치 끔 (2026-12-27 사용자 요청: 초안은 Claude 앱 예약 작업으로 받음) ----------
+def test_config_is_off():
+    raw = config.load_settings().raw["blog"]
+    assert raw["enabled"] is False and set(raw["kinds"]) == set(blog.KINDS) and not any(k["enabled"] for k in raw["kinds"].values())
+
+
+@pytest.mark.parametrize("on,count", [(False, 0), (True, 1)])
+def test_job_only_when_enabled(on, count, caplog):
+    st = make_settings()
+    st.raw = {"blog": {"enabled": on}}
+    with caplog.at_level("INFO"):
+        app = botmod.BriefingBot(st).build()
+    assert sum(j.name == "blog" for j in app.job_queue.jobs()) == count and ("blog: off" in caplog.text) is not on
+
+
+def test_off_answers_one_line_without_any_call(b, monkeypatch):
+    bot, fb = b
+    bot.s.raw = {**bot.s.raw, "blog": config.load_settings().raw["blog"]}
+    blog.set_enabled("kr_close", True)                       # 예전에 /blogon 으로 켠 기록이 남아 있어도
+    calls = []
+    for mod, name in ((blog, "generate"), (blog_check, "run"), (blog_bot, "recheck"), (postcheck, "run")):
+        monkeypatch.setattr(mod, name, lambda *a, **k: calls.append(a))
+    bot.writer = SimpleNamespace(_ask=lambda *a, **k: calls.append(a))
+    up, c = update_for(ADMIN, message=SimpleNamespace(text="")), ctx(fb, "kr_close", "2026-12-24")
+
+    async def answer_():
+        return None
+    acts = [lambda: bot.cmd_blog(up, c), lambda: bot.cmd_blogcheck(up, c), lambda: bot.cmd_run(up, ctx(fb, "blog", "kr_close", "2026-12-24", "--no-ai"))]
+    acts += [lambda a=a: bot.on_button(update_for(ADMIN, callback_query=SimpleNamespace(data=f"blog:{a}:kr_close:2026-12-24", answer=answer_)), c)
+             for a in ("re", "short", "final")]
+    for act in acts:
+        fb.sent.clear()
+        asyncio.run(act())
+        assert [m.text for m in fb.sent] == ["📝 블로그 초안은 Claude 앱으로 받도록 꺼져 있어요 (config blog.enabled)"]
+    before = blog._overrides()
+    for act in (bot.cmd_blogon, bot.cmd_blogoff):
+        fb.sent.clear()
+        asyncio.run(act(up, ctx(fb, "us_close")))
+        assert len(fb.sent) == 1 and "전체 스위치(config blog.enabled)가 꺼져 있어요" in fb.sent[0].text
+    fb.sent.clear()
+    asyncio.run(bot.blog_tick(ctx(fb)))
+    assert not fb.sent and not calls and blog._overrides() == before
+    assert "블로그 초안: 꺼짐 (Claude 앱 예약 작업 사용)" in bot.blog_status(at(24, "21:00"))
