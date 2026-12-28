@@ -461,7 +461,7 @@ class BriefingBot(BlogMixin):
         try:
             with open(d.snapshot_path, encoding="utf-8") as f:
                 return json.load(f)
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError):
             return None
 
     # ---------- 브리핑 만들기 ----------
@@ -806,11 +806,11 @@ class BriefingBot(BlogMixin):
             if new is None:
                 await msg.reply_text("✋ 아무것도 바꾸지 않았다옹.\n" + "\n".join(f"• {e}" for e in errs))
                 return
-            d.text = new if d.kind in ("flash", "us_earn") else finalize(new)
+            d.text = new if d.kind in ("flash", "us_earn") else finalize(new, self._load_snapshot(d))
             await msg.reply_text("✂️ AI 없이 고쳤다옹 (검증 다시 돌림):\n" + "\n".join(f"• {x}" for x in done))
             await self._send_preview(context.bot, d, meter=meter)
             return
-        d.text = text if d.kind == "us_earn" else finalize(text)
+        d.text = text if d.kind == "us_earn" else finalize(text, self._load_snapshot(d))
         await self._send_preview(context.bot, d, meter=meter)
 
     BANG_GUIDE = "✏️ 수정하려면 고칠 초안 메시지를 길게 눌러 '답장'으로 보내 주세요"

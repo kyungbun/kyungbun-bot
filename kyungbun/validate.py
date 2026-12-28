@@ -1744,6 +1744,59 @@ def check_week_wrap_numbers(text: str, snap: dict) -> list[str]:
     return out
 
 
+SCHED_HEAD = re.compile(r"남은\s?일정|주요\s?일정|^[📅⏳👀]\s?(?:[^\n]*\s)?일정(?:\s?\(|$)|일정\s?\(")
+SCHED_LINE = re.compile(r"\d{1,2}/\d{1,2}|\d{1,2}:\d{2}|D-\d|\([월화수목금토일]\)|[월화수목금토일]요일|오늘\s?밤|내일|새벽|불러오지\s?못했|일정이\s?없습니다")
+
+
+def check_schedule_lines(text: str, snap: dict | None = None) -> list[str]:
+    """12/28 [I]5 (종류 E): 일정 섹션(📅·⏳·'이번 주 남은 일정')의 줄은 날짜·시각·D-N 이 있는 일정이어야 함
+    [실제: 12/28 16:00 마감 '👀 이번 주 남은 일정'에 반도체 규제 해석·장중 흐름·환율/선물 요약 3줄]."""
+    out = []
+    for head, lines in _sections(text).items():
+        if not SCHED_HEAD.search(head) or "체크포인트" in head or "주목" in head:
+            continue
+        for ln in lines:
+            if not SCHED_LINE.search(ln):
+                out.append(f"일정 섹션에 일정이 아닌 줄: '{ln[:40]}' ({head[:20]}) → 일정만, 없으면 섹션째 빼기")
+    return out
+
+
+CP_EVENT = re.compile(r"FOMC|CPI|PPI|PCE|GDP|ISM|PMI|JOLTS|ADP|고용|실업|소매판매|금리\s?결정|의사록|회의|기자회견|연설|청문회|"
+                      r"만기|휴장|폐장|배당|실적|발표|상장|공모|입찰|선거|정상회담|옵션|선물\s?만기|리밸런싱")
+CP_GENERIC = {"코스피", "코스닥", "외국인", "기관", "개인", "반도체", "환율", "원/달러", "미국", "국내", "증시", "선물"}
+
+
+def check_checkpoint_info(text: str, snap: dict | None = None) -> list[str]:
+    """12/28 [I]3 (종류 J): 체크포인트 줄마다 숫자·일정·종목 중 하나는 있어야 함 (정보 없는 문장 금지)
+    [실제: 12/28 07:45 아침 체크포인트 '…이번 주 거래일 범위 밖의 일정도 함께 보입니다']."""
+    names = {n for n in _snap_names(snap or {}) if len(n) >= 2 and n not in CP_GENERIC}
+    out = []
+    for head, lines in _sections(text).items():
+        if "체크포인트" not in head and "주목하는 포인트" not in head:
+            continue
+        for ln in lines:
+            body = ln.lstrip("•-·🇰🇷 ").strip()
+            if re.search(r"\d", body) or CP_EVENT.search(body) or any(n in body for n in names):
+                continue
+            out.append(f"체크포인트에 정보 없는 줄: '{ln[:40]}' → 숫자·일정·종목 중 하나를 넣거나 줄 빼기")
+    return out
+
+
+def _snap_names(obj, depth: int = 0) -> set[str]:
+    """스냅샷 안의 종목·지표 이름 (name 키)."""
+    if depth > 4:
+        return set()
+    if isinstance(obj, dict):
+        got = {str(obj["name"]).strip()} if isinstance(obj.get("name"), str) else set()
+        for v in obj.values():
+            if isinstance(v, (dict, list)):
+                got |= _snap_names(v, depth + 1)
+        return got
+    if isinstance(obj, list):
+        return set().union(*(_snap_names(v, depth + 1) for v in obj[:200])) if obj else set()
+    return set()
+
+
 def check_feature_quality(text: str) -> list[str]:
     """12/24 [7]: 특징주·강세·약세 종목 줄 품질."""
     return [f"특징주 '{ln.lstrip('•-· ')[:30]}': {p}" for head, ls in _sections(text).items()
@@ -1968,6 +2021,8 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_bond_drivers(text, snap)           # 12/23 [17]
     fails += check_flow_changes(text, snap)           # 12/24 [5]
     fails += check_feature_quality(text)              # 12/24 [7]
+    fails += check_schedule_lines(text, snap)         # 12/28 [I]5
+    fails += check_checkpoint_info(text, snap)        # 12/28 [I]3
     fails += check_remark_week(text, snap)[0]         # 12/24 [10]
     fails += check_week_wrap_numbers(text, snap)
     fails += check_released_in_today(text, snap)      # 12/23 [6]

@@ -258,3 +258,18 @@ items:
   - id: 2026-12-25-split-replay-morning-1221
     cmd: replaycheck 2026-12-21 --kind morning
     why: "사례 12: 국장 출발 신호 제목의 선물 시각이 12/19(토) 06:59 인지, 시세 시각이 없는 옛 스냅샷이면 '시세 시각 모름' ⚠️ 인지 (AI 없음)"
+  - id: 2026-12-28-review-recheck-7d
+    cmd: recheck --days 7
+    why: "12/28 검토 [I] (H6): 최근 7일 발송본을 새 규칙(지정학 큰 사건·메타 문장·체크포인트 정보·일정 섹션·괄호·특징주 가격 서술)으로 재검사 → 새로 실패하게 된 발송본 목록 (AI 없음)"
+  - id: 2026-12-28-review-preview-closing
+    cmd: preview closing --no-ai
+    why: "12/28 검토 [I]5·7: 지금 데이터로 마감 - '👀 이번 주 남은 일정' 섹션 생략(남은 게 휴장·⏳ 와 겹치는 일정뿐), 특징주에 아침 신호 대비 종목 없음 (AI 없이, 발송 안 함)"
+  - id: 2026-12-28-review-replay-morning
+    cmd: replaycheck 2026-12-28 --kind morning
+    why: "12/28 검토 [I]1·2·3·6: 아침 재현 - 톱뉴스 1곳 지정학 기사 빠짐, 한마디 메타 문장·체크포인트 정보 없는 줄 ❌, '지난 목요일(12/24)' 한 괄호 (AI 없음)"
+  - id: 2026-12-28-review-replay-early
+    cmd: replaycheck 2026-12-28 --kind early
+    why: "12/28 검토 [I]4: 10:00 재현 - 기타법인 값이 추정이면 '기타법인(추정)'으로 자동 표시, 검증 실패 없음 (AI 없음)"
+  - id: 2026-12-28-review-replay-closing
+    cmd: replaycheck 2026-12-28 --kind closing
+    why: "12/28 검토 [I]5·6·7: 마감 재현 - 일정 섹션 생략, '(12/24(목) 서울 종가 대비 · 12/28 16:00 기준)' 한 괄호, 특징주 중복·가격 서술 이유 삭제 (AI 없음)"

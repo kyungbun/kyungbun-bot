@@ -122,7 +122,7 @@
 
 이번 수정: 일정 줄은 코드가 씀. 검사: 브리핑 시각 전 일정이 모든 '일정' 섹션에 없음, 요일, D-N. 16개 사례 점검에서 더함: 남은 거래일 수·날짜는 '이번 주' 같은 범위가 없으면 경고(전 종류), AI 칸은 거래일 수를 직접 못 씀, 휴장 이름 대조를 주간 브리핑에도.
 
-검사: 데이터 ❌ `data.past_event` / 문장 ❌ `text.weekday` `text.dday` `text.past` `validate.check_calendar_labels` `validate.check_calendar_failed` `validate.check_ahead_events` `validate.check_upcoming_kept` `validate.check_checkpoint_events` `validate.check_released_in_today` `validate.check_trading_days` `validate.check_holiday_claims` `validate.check_dates` `validate.check_remark_events` / 문장 ⚠️ `text.past.wide` `text.day_scope`
+검사: 데이터 ❌ `data.past_event` / 문장 ❌ `text.weekday` `text.dday` `text.past` `validate.check_calendar_labels` `validate.check_calendar_failed` `validate.check_ahead_events` `validate.check_upcoming_kept` `validate.check_checkpoint_events` `validate.check_released_in_today` `validate.check_trading_days` `validate.check_holiday_claims` `validate.check_dates` `validate.check_remark_events` `validate.check_schedule_lines` / 문장 ⚠️ `text.past.wide` `text.day_scope`
 
 ## F. 반복
 발생
@@ -180,7 +180,7 @@
 
 이번 수정: AI 는 정해진 칸의 문장만 쓰고(`slots.py`) 섹션 제목·데이터 줄은 코드가 씀 + `phrases.yaml` 내부 문구 검사. 함께 찾은 문제: 코드가 만든 '결과 확인 못 함' 줄이 금지 문구에 걸려 지워지고 있었음(고침).
 
-검사: 문장 ❌ `phrase.banned_line` `phrase.label_leak` `phrase.instruction` `phrase.article_meta` `phrase.rule_leak` `phrase.source_state` `validate.check_cleanliness` `validate.check_repro_block`
+검사: 문장 ❌ `phrase.banned_line` `phrase.label_leak` `phrase.instruction` `phrase.article_meta` `phrase.rule_leak` `phrase.meta_compare` `phrase.source_state` `validate.check_cleanliness` `validate.check_repro_block`
 
 ## I. 형식
 발생
@@ -200,7 +200,7 @@
 
 이번 수정: 숫자 줄은 모두 코드 템플릿, AI 문장의 숫자는 자리표시자만(밖에 쓰면 실패). `phrases.yaml` 단위·소수·1조·화살표 검사, 헤드라인 두 문장. 16개 사례 점검에서 더함: 달러 단위는 화살표가 없는 문장(답장 수정·한마디)에서도 검사, 금리 판정은 `yahoo.is_rate` 하나로(bp 를 비워도 '4.21%')·'N년물 금리' 뒤 '%' 없는 숫자와 화살표 없는 달러 값은 경고.
 
-검사: 문장 ❌ `text.headline` `phrase.jo` `phrase.decimals` `phrase.signal_dup` `phrase.arrow_sign` `phrase.fx_unit` `phrase.usd_unit` `validate.check_role` `validate.check_live_title` `validate.check_rate_decimals` `validate.check_price_decimals` `validate.check_checkpoint_numbers` `validate.check_tonight_preview` `validate.check_us` / 문장 ⚠️ `text.sector_sign` `phrase.fx_unit.wide` `phrase.usd_unit_plain` `phrase.rate_unit` `validate.check_headline_index`
+검사: 문장 ❌ `text.headline` `phrase.jo` `phrase.decimals` `phrase.signal_dup` `phrase.arrow_sign` `phrase.fx_unit` `phrase.usd_unit` `phrase.paren_nest` `phrase.paren_double` `validate.check_role` `validate.check_live_title` `validate.check_rate_decimals` `validate.check_price_decimals` `validate.check_checkpoint_numbers` `validate.check_tonight_preview` `validate.check_us` / 문장 ⚠️ `text.sector_sign` `phrase.fx_unit.wide` `phrase.usd_unit_plain` `phrase.rate_unit` `validate.check_headline_index`
 
 ## J. 출처·내용 품질
 발생
@@ -222,7 +222,7 @@
 
 이번 수정: 종목 등락률·언론사 이름은 코드가 넣고, 근거 기사·등락률이 없거나 ±3% 미만인 강세·약세 종목은 뺌. 도메인 출처·'+5%대'는 실패, PER·PBR 이상값은 수집에서 빼고 글에 있으면 경고(지수·종목 모두), 지금 지수와 반대인 전문가 줄도 경고. 내용의 옳고 그름은 못 막음.
 
-검사: 데이터 ❌ `validate.news_age` / 문장 ❌ `phrase.domain` `phrase.rough_pct` `validate.check_stock_reasons` `validate.stockflow.check` `validate.check_driver_lines` `validate.check_theme_outcome` `validate.check_materials` `validate.check_night_futures` `validate.check_weekly_kr_point` `validate.check_remark_facts` `validate.check_sp_agency` `validate.check_bond_drivers` `validate.check_feature_quality` `validate.check_mover_threshold` `validate.check_fact_sources` `validate.check_experts` `validate.attribution.check` `validate.usnews.check_moves` / 문장 ⚠️ `text.valuation` `text.valuation.wide` `text.expert_direction` `validate.core_theme_warnings` `validate.person_warnings` `validate.valuation_warnings`
+검사: 데이터 ❌ `validate.news_age` / 문장 ❌ `phrase.domain` `phrase.rough_pct` `validate.check_stock_reasons` `validate.stockflow.check` `validate.check_driver_lines` `validate.check_theme_outcome` `validate.check_materials` `validate.check_night_futures` `validate.check_weekly_kr_point` `validate.check_remark_facts` `validate.check_sp_agency` `validate.check_bond_drivers` `validate.check_feature_quality` `validate.check_mover_threshold` `validate.check_fact_sources` `validate.check_experts` `validate.attribution.check` `validate.usnews.check_moves` `validate.check_checkpoint_info` / 문장 ⚠️ `text.valuation` `text.valuation.wide` `text.expert_direction` `validate.core_theme_warnings` `validate.person_warnings` `validate.valuation_warnings`
 
 ## K. 운영 흐름
 발생

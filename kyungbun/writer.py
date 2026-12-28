@@ -210,12 +210,31 @@ def one_paren(text: str) -> str:
     return PCT_THEN_PAREN.sub(r"\1\2", text)
 
 
+# 12/28 [I]6 괄호 중첩·기준 괄호 두 번을 한 괄호로 (종류 I, 발송 전에 코드가 고침 → 남으면 phrases paren_nest·paren_double 실패)
+_WD = r"\([월화수목금토일]\)"
+_LBL = rf"(?:[^()\n]|{_WD})*?(?:대비|기준|시세)"
+DOUBLE_LABEL = re.compile(rf"\(({_LBL})\)\s?\(({_LBL})\)")
+SESSION_IN_LABEL = re.compile(r"(?:지난|직전|전)\s?거래일\((지난\s?[월화수목금토일]요일\(\d{1,2}/\d{1,2}\))\)")
+NESTED_DATE = re.compile(r"\(([^()\n]*?)\((\d{1,2}/\d{1,2})\)\)")
+
+
+def fix_parens(text: str) -> str:
+    """'지난 거래일(지난 목요일(12/24))' → '지난 목요일(12/24)', '(… 지난 목요일(12/24))' → '(… 지난 목요일 12/24)',
+    '(12/24(목) 서울 종가 대비) (12/28 16:00 기준)' → '(12/24(목) 서울 종가 대비 · 12/28 16:00 기준)'."""
+    text = SESSION_IN_LABEL.sub(r"\1", text)
+    text = NESTED_DATE.sub(lambda m: f"({m[1].rstrip()} {m[2]})", text)
+    prev = None
+    while prev != text:
+        prev, text = text, DOUBLE_LABEL.sub(r"(\1 · \2)", text)
+    return text
+
+
 SURPRISE_GLUE = re.compile(r"(예상\s?(?:상회|하회))\(?([+-]\d+(?:\.\d+)?%)\)?")
 
 
 def clean(text: str) -> str:
     """금지 문구가 든 줄 삭제, 마크다운 링크는 글자만, 맨 URL 제거."""
-    text = one_paren(normalize_arrows(text))
+    text = fix_parens(one_paren(normalize_arrows(text)))
     text = SURPRISE_GLUE.sub(r"\1 \2", text)            # '예상 상회+7.9%' → '예상 상회 +7.9%' (12/15 [E])
     text = MD_LINK.sub(lambda m: m.group(1).removeprefix("www."), text)
     text = URL.sub("", text)
@@ -252,6 +271,9 @@ SECTOR_NAME = re.compile(r"^(?:[가-힣A-Za-z0-9]+\s)?[가-힣A-Za-z0-9]*(?:(?<!
 TAUTOLOGY = re.compile(r"(?:상승|하락|오름|내림|낙)\s?폭이\s?(?:가장\s?)?(?:컸|크|큰)|가장\s?(?:많이|크게)\s?(?:올|오르|내리|내렸|떨어)|"
                        r"(?:상승|하락)률\s?(?:1위|상위|최대)|마감\s?시황에서")
 # 내부·메타 표현 [실제: 사용자 전달 12/24 마감 '마감 분석 기사에서 상승 마감 확인']
+# 12/28 [I]7 가격만 서술한 이유는 이유가 아님 [실제: 12/28 16:00 마감 특징주 셀트리온 '22만2000원을 기록']
+PRICE_ONLY = re.compile(r"^(?:주가(?:는|가)?\s?|장중\s?|종가\s?|한때\s?)*[\d,.]+\s?(?:만\s?[\d,.]*\s?)?(?:천\s?)?원(?:선)?(?:을|를|에|으로|까지|대)?\s?"
+                        r"(?:기록|마감|도달|돌파|형성|거래|올라|오르|상승|하락|내려|터치|회복)?[가-힣]*\.?\s*(?:\([^)]*\))?$")
 FEATURE_META = re.compile(r"(?:분석\s?)?기사(?:에서|로|를\s?통해)|(?:상승|하락)\s?마감\s?확인|확인됨|확인\s?(?:\(|$)|데이터(?:에서|로)")
 
 
@@ -271,6 +293,8 @@ def feature_line_problem(line: str) -> str:
         return "등락률 없음"
     if TAUTOLOGY.search(_reason(body)):
         return "이유 반복"                 # 12/24 [7]: 이유가 같은 말의 반복이면 그 종목을 넣지 않음
+    if PRICE_ONLY.match(_reason(body).strip()):
+        return "가격 서술"                 # 12/28 [I]7: '22만2000원을 기록'은 이유가 아님 → 그 종목을 넣지 않음
     return ""
 
 
@@ -357,6 +381,24 @@ EMPTY_LINE = re.compile(r"^\s*[•·-]?\s*\(?\s*(?:등록된|예정된|예정|�
 _STOCK_PCT = re.compile(r"([가-힣A-Za-z][가-힣A-Za-z0-9&]*)\s*[🔺🔽➖]?\s*([+-]\d+\.\d{2})%")
 
 
+def drop_feature_dups(text: str) -> str:
+    """12/28 [I]7 (종류 F): 특징주 줄의 종목이 앞 섹션(🌅 아침 신호 대비 등)에서 이미 등락률과 함께 나왔으면 특징주에서 뺌
+    [실제: 12/28 16:00 마감 삼성전자·SK하이닉스가 '아침 신호 대비'와 '특징주'에 중복]."""
+    seen, out, inside = set(), [], False
+    for line in text.split("\n"):
+        st = line.strip()
+        if st and not st.startswith(("•", "-", "·")):
+            inside = bool(FEATURE_HEAD.search(st))
+        elif inside and st.startswith(("•", "-", "·")):
+            name = PCT.split(re.split(r"\s[-–—]\s|:", st.lstrip("•-· "), maxsplit=1)[0], maxsplit=1)[0].strip(" 🔺🔽➖")
+            if name and name in seen:
+                continue
+        elif st.startswith(("•", "-", "·")):
+            seen |= {n for n, _ in _STOCK_PCT.findall(st)}
+        out.append(line)
+    return drop_empty_sections("\n".join(out))
+
+
 def drop_dup_stock_lines(text: str) -> str:
     """12/24 [4]: 같은 섹션에서 앞줄에 이미 나온 '종목 등락률'만 되풀이하는 줄은 지움
     [실제: 사용자 전달 12/24 10:00 '삼성전자 🔺+0.72% · SK하이닉스 🔺+0.17% (간밤 …)' 와 '반도체: 삼성전자 🔺+0.72%, SK하이닉스 🔺+0.17%']."""
@@ -378,8 +420,24 @@ def drop_dup_stock_lines(text: str) -> str:
     return "\n".join(out)
 
 
-def finalize(text: str) -> str:
-    text = re.sub(r"\n{3,}", "\n\n", drop_dup_stock_lines(drop_bad_drivers(drop_bad_features(clean(text)))).strip())
+OTHER_NO_EST = re.compile(r"기타법인(?!\s?\(추정\))(?=[^\n]{0,40}?(?:[+-]?\d[\d,]*\s?억|조|\d+\s?거래일|연속|순매수|순매도))")
+
+
+def fix_other_estimate(text: str, snap: dict | None) -> str:
+    """12/28 [I]4 (종류 C): 기타법인 값이 추정이면 '기타법인' → '기타법인(추정)' (AI 없이, 작성 직후). 판정은 validate 와 같은 기준."""
+    if not snap:
+        return text
+    flows = list((snap.get("investor_flows") or {}).values()) + list((snap.get("investor_flows_intraday") or {}).values())
+    est = any(isinstance(f, dict) and f.get("기타법인(억원)") is None for f in flows) or any(
+        (v or {}).get("estimated") for v in (snap.get("other_streak") or {}).values())
+    if not est:
+        return text
+    return "\n".join(ln if "추정" in ln else OTHER_NO_EST.sub("기타법인(추정)", ln) for ln in text.split("\n"))
+
+
+def finalize(text: str, snap: dict | None = None) -> str:
+    text = fix_other_estimate(text, snap)
+    text = re.sub(r"\n{3,}", "\n\n", drop_feature_dups(drop_dup_stock_lines(drop_bad_drivers(drop_bad_features(clean(text)))))).strip()
     if DISCLAIMER not in text:
         text += "\n\n" + DISCLAIMER
     if len(text) > MAX_CHARS:
@@ -540,7 +598,7 @@ class ClaudeWriter:
                   f"고친 브리핑 본문만 출력해라.\n\n수정 요청: {instruction}\n\n초안:\n{draft}"
                   + (f"\n\n참고 DATA:\n{data}" if data else ""))
         kind = (snap or {}).get("kind", "")
-        text = finalize(self._ask(prompt, "AI 수정", system=system_for(kind)))
+        text = finalize(self._ask(prompt, "AI 수정", system=system_for(kind)), snap)
         shown = " ".join(slots.facts(snap)[0].values()) if snap and kind in slots.SPEC else ""
         news = " ".join(f"{n.get('title', '')} {n.get('summary', '')}" for n in (snap or {}).get("news") or [])
         made_up = slots.new_numbers(text, draft, instruction, shown, news, DISCLAIMER)
@@ -696,6 +754,18 @@ def turn_sentence(t: dict, when: str) -> str:
     return f"{t['actor']}가 {t['days']}거래일 연속 {t['prev_side']} 뒤 {when}{t['side']}로 돌아섰습니다."
 
 
+SCHEDULE_HEAD = re.compile(r"남은\s?일정|주요\s?일정|^\W*\s?일정|일정\s?\(|일정$")
+HOLIDAY_ONLY = re.compile(r"휴장|폐장|성탄절|신정|설날|추석|연말")
+
+
+def week_rest_lines(snap: dict) -> list[str]:
+    """12/28 [I]5 (종류 E): 마감 '👀 이번 주 남은 일정' 줄. 휴장뿐이거나 '⏳ 다가오는 주요 일정'·'📅 다음 거래일 일정'에 이미 쓰는
+    일정은 빼고, 남는 게 없으면 [] → 섹션째 생략 [실제: 12/28 16:00 마감 이 섹션에 일정 없이 본문 요약 3줄]."""
+    shown = {re.sub(r"\s", "", str(e)) for e in (snap.get("upcoming_key") or []) + (snap.get("tomorrow_events") or [])}
+    rows = [x if isinstance(x, str) else str((x or {}).get("text") or "") for x in snap.get("week_rest_events") or []]
+    return [r for r in rows if r and not HOLIDAY_ONLY.search(r) and re.sub(r"\s", "", r) not in shown]
+
+
 class TemplateWriter:
     """숫자 줄은 모두 여기서 씀. slots 없으면 AI 없이 숫자만으로 만드는 비상용 초안, 있으면 AI 문장 칸(slots.resolve)을 끼워 넣음."""
 
@@ -703,8 +773,8 @@ class TemplateWriter:
         kind = snap["kind"]
         text = self._us(snap, mood, slots_) if kind in US_MAX_CHARS else self._kr(snap, mood, slots_)
         if slots_ is None:
-            return finalize(text)
-        return finalize(slots.arrange(text, kind))
+            return finalize(text, snap)
+        return finalize(slots.arrange(text, kind), snap)
 
     @staticmethod
     def _greeting(slots_, fallback: str) -> str:
@@ -740,7 +810,10 @@ class TemplateWriter:
             self._section(out, "🏢 대형주 흐름", [" · ".join(f"{c['name']} {_fmt_pct(c['change_pct'])}" for c in caps)])
         title = {"morning": "🇰🇷 오늘 국장 체크포인트", "midday": "👀 오후장 체크포인트", "weekly": "👀 다음 주 경분이가 주목하는 포인트",
                  "closing": f"👀 {snap.get('checkpoint_title') or '내일 체크포인트'}"}.get(kind, "")
-        self._section(out, title, s.get("checkpoints"))
+        if kind == "closing" and SCHEDULE_HEAD.search(title):
+            self._section(out, title, week_rest_lines(snap))   # 12/28 [I]5: 일정 섹션은 코드가 일정 줄만 (없으면 섹션째 생략)
+        else:
+            self._section(out, title, s.get("checkpoints"))
         return out
 
     def _kr(self, snap: dict, mood: str, slots_: dict | None = None) -> str:

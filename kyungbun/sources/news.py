@@ -37,11 +37,20 @@ CRYPTO_SOURCE = re.compile(r"이코노미블록|economyblock|블록미디어|blo
 CRYPTO_TOPIC = re.compile(r"비트코인|가상자산|가상화폐|암호화폐|코인|이더리움|블록체인|스테이블", re.I)
 
 
+# 12/28 [I]1: 톱뉴스(seoultopnews.kr)·호주 톱뉴스(topdigital.com.au) [실제: 12/28 구글 뉴스 검색 - 같은 날 드라마 시청률·날씨·
+# 구청 보도자료·'[오늘 증시 전망]'을 함께 내는 종합 매체, 트럼프가 공화당 의원들에게 보낸 메시지를 '백악관 경고'로 바꿔 씀
+# (같은 사건: 연합뉴스·뉴스핌·한국경제 '트럼프, 與의원들에 … 경고')] → 시황·사건 근거 매체에서 뺌
+LOW_SOURCE = re.compile(r"^(?:호주\s?)?톱뉴스$")
+LOW_DOMAIN = re.compile(r"seoultopnews\.kr|topdigital\.com\.au", re.I)
+
+
 def excluded_source(src: str, url: str = "", title: str = "") -> str:
     """모든 섹션 공통 제외 매체: 사유, 아니면 ''."""
     s = f"{src or ''} {url or ''}".strip()
     if NON_ECON_SOURCE.search(src or "") or NON_ECON_DOMAIN.search(s):
         return f"비경제 매체({src or url})"
+    if LOW_SOURCE.match((src or "").strip()) or LOW_DOMAIN.search(s):
+        return f"종합·연예 혼합 매체({src or url}) - 시황·사건 근거 제외"
     if CRYPTO_SOURCE.search(s) and not CRYPTO_TOPIC.search(title or ""):
         return f"가상자산 위주 매체({src or url}) - 증시 사건 근거 제외"
     return ""
