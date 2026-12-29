@@ -175,11 +175,11 @@ def test_us_close_snapshot_and_template_pass_validation():
     nas = next(r for r in snap["us_indexes"] if r["symbol"] == "^IXIC")
     assert round(nas["change_pct"], 2) == 2.17 and nas["basis"] == "미국 종가"
     assert [r["symbol"] for r in snap["us_sectors"]] == ["XLK", "XLF", "XLV", "XLE"]
-    assert snap["us_open"]["text"] == "23:30 개장"            # 12/18 금 겨울: 뉴욕 09:30 = 한국 23:30
+    assert snap["us_open"]["text"] == "23:30 미국 정규장 개장"            # 12/18 금 겨울: 뉴욕 09:30 = 한국 23:30
     text = TemplateWriter().write(snap, mood.pick_mood(snap))
     assert text.startswith("☀️ 12/18(금)") and "🇺🇸 미국 12/17(목) 장 마감 (종가 기준)" in text
     assert "• 나스닥 23,500.00 🔺+2.17%" in text and "• 엔비디아 180.00달러 🔺+4.65%" in text
-    assert "• 강한 업종: 기술(XLK)" in text and text.index("23:00 🇺🇸 미국 신규 실업수당") < text.index("23:30 개장")
+    assert "• 강한 업종: 기술(XLK)" in text and text.index("23:00 🇺🇸 미국 신규 실업수당") < text.index("23:30 미국 정규장 개장")
     assert text.endswith(DISCLAIMER) and len(text) <= 2200
     assert "코스피" not in text and "EWY" not in text
     assert validate.check(text, snap) == []

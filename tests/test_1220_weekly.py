@@ -40,9 +40,10 @@ def test_next_week_failed_days_skip_holiday_and_ff_covered(monkeypatch):
     monkeypatch.setattr(ffcal, "fetch", lambda: FF)
     items, errs = econcal.collect(date(2026, 12, 21), date(2026, 12, 27), lambda d: d.weekday() < 5)
     failed = sorted(e.split(": ", 1)[1] for e in errs if e.startswith(econcal.DAY_FAILED))
-    # 12/21(FF 가 그날을 다룸, 미국 지표 없음)·12/25(크리스마스)는 실패 아님. FF 범위 밖(12/23·12/24)만 실패
-    assert "2026-12-21" not in failed and "2026-12-25" not in failed
-    assert "2026-12-23" in failed and "2026-12-24" in failed
+    # 12/25(크리스마스)는 실패 아님. 12/29 [J]1: 12/21(FF 가 그날을 다루지만 미국 지표 0건)도 나스닥 실패면 '확인 못 함'
+    # [실제: 12/29 07:18 미국장 마감 - 나스닥 ReadTimeout 을 '지표 없음'으로 봄 → 사용자 지시로 실패 처리]
+    assert "2026-12-25" not in failed
+    assert "2026-12-21" in failed and "2026-12-23" in failed and "2026-12-24" in failed
     assert any("크리스마스" in e or "Christmas" in e for e in errs)
 
 

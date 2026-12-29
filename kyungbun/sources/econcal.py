@@ -532,11 +532,11 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
                     errors.append(f"econ calendar {d}: 나스닥 {type(e).__name__} → 보조 캘린더(ForexFactory)로 대체")
                 elif us_holiday(d):          # 12/20: 크리스마스(12/25)를 '일정을 불러오지 못했습니다'로 표시했음
                     errors.append(f"econ calendar {d}: 나스닥 {type(e).__name__}, 미국 공휴일({us_holiday(d)})이라 지표 없음으로 봄")
-                elif ffcal.covers(ff_rows, d):
-                    errors.append(f"econ calendar {d}: 나스닥 {type(e).__name__}, ForexFactory 에 그날 미국 대상 지표 없음 → 지표 없음으로 봄")
                 else:
+                    # 12/29 [J]1: 응답 실패는 '없음'이 아니라 '확인 못 함' (ForexFactory 에 그날 미국 지표가 없어도 나스닥을 못 받았으면 실패)
+                    # [실제: 12/29 07:18 미국장 마감 - 나스닥 ReadTimeout 인데 'ForexFactory 에 미국 지표 없음 → 지표 없음으로 봄']
                     failed_days += 1
-                    errors.append(f"econ calendar {d}: {type(e).__name__}: {e} (보조 캘린더에도 없음)")
+                    errors.append(f"econ calendar {d}: {type(e).__name__}: {e} (보조 캘린더에도 없음 → 일정 확인 못 함)")
                     errors.append(f"{DAY_FAILED}: {d.isoformat()}")
             try:
                 earn = parse_earnings(_rows(EARN_URL, d), d, min_cap_billion, earnings_per_day)

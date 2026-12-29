@@ -195,8 +195,26 @@ def _same_big(a: str, b: str) -> bool:
     return len(ta & tb) >= 3
 
 
-def confirm_big_events(rows: list[dict]) -> tuple[list[dict], list[dict], list[str]]:
-    """(남길 기사, 뺀 큰 사건 기사, 관리자 경고). 큰 사건 단어가 있는 기사는 같은 사건을 다룬 다른 매체 기사가 있어야 남김."""
+def major_sources() -> list[str]:
+    """config.yaml news.major_sources (12/29 [J]3)."""
+    try:
+        import yaml
+        from .config import ROOT
+        return list(((yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8")) or {}).get("news") or {}).get("major_sources") or [])
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _is_major(src: str, major: list[str]) -> bool:
+    s = (src or "").strip()
+    return any(m and (m == s or (len(m) >= 3 and m.lower() in s.lower()) or s.startswith(m + " ")) for m in major)
+
+
+def confirm_big_events(rows: list[dict], major: list[str] | None = None) -> tuple[list[dict], list[dict], list[str]]:
+    """(남길 기사, 뺀 큰 사건 기사, 관리자 경고). 큰 사건 단어가 있는 기사는 같은 사건을 다룬 다른 매체 기사가 있어야 남김.
+    12/29 [J]3: 지정학 사건은 통신사·주요 일간/경제지(config news.major_sources) 1곳 이상이 있어야 남김
+    [실제: 12/29 아침 '미국의 쿠바 공습'이 오피니언뉴스·theconnectmoney 두 곳으로 통과, 한국경제 보도는 12:30 에야]."""
+    major = major_sources() if major is None else major
     keep, dropped, warns = [], [], []
     for r in rows:
         t = r.get("title", "")
@@ -204,7 +222,12 @@ def confirm_big_events(rows: list[dict]) -> tuple[list[dict], list[dict], list[s
             keep.append(r)
             continue
         srcs = {x.get("source") for x in rows if x.get("source") and _same_big(t, x.get("title", ""))}
-        if len(srcs | {r.get("source")}) >= BIG_MIN_SOURCES:
+        srcs |= {r.get("source")}
+        if "지정학" in _big(t) and major and not any(_is_major(s, major) for s in srcs if s):
+            dropped.append(r)
+            warns.append(f"지정학 사건 기사에 주요 매체 없음({', '.join(sorted(s for s in srcs if s))})이라 뺌: {t[:50]}")
+            continue
+        if len(srcs) >= BIG_MIN_SOURCES:
             keep.append(r)
         else:
             dropped.append(r)

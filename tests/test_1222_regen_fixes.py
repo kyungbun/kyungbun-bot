@@ -282,8 +282,8 @@ def test_u2_us_pre_schedule_section():
     empty = TemplateWriter().write(_us_pre_snap([], False), "flat")
     assert "📅" not in empty                                             # 개장 시각은 제목에만
     has = TemplateWriter().write(_us_pre_snap(["12/22(화) 00:00 🇺🇸 미국 소비자신뢰지수"], False), "flat")  # [임의]
-    assert "📅 오늘 밤 일정 (한국 시간, 발표 전인 것만)\n• 23:30 개장\n• 12/22(화) 00:00 🇺🇸 미국 소비자신뢰지수" in has
-    only_open = "🌙 제목 (개장 23:30)\n🙂 인사\n\n📅 오늘 밤 일정\n• 23:30 개장"                  # [실제: 12/21 us_pre 초안 형태]
+    assert "📅 오늘 밤 일정 (한국 시간, 발표 전인 것만)\n• 23:30 미국 정규장 개장\n• 12/22(화) 00:00 🇺🇸 미국 소비자신뢰지수" in has
+    only_open = "🌙 제목 (개장 23:30)\n🙂 인사\n\n📅 오늘 밤 일정\n• 23:30 미국 정규장 개장"                  # [실제: 12/21 us_pre 초안 형태]
     assert any("개장 줄만" in f for f in validate.check_us_failures(only_open, _us_pre_snap([], False)))
 
 
@@ -291,7 +291,7 @@ def test_u2_us_close_keeps_open_line_with_failure():
     snap = {"kind": "us_close", "as_of": "2026-12-22 06:30 KST", "weekday": "화", "us_open": {"text": "23:30 개장"},
             "us_session": {"label": "간밤", "date": "12/21(월)"}, "basis": {}, "tonight_events": [], "calendar_failed": True}
     text = TemplateWriter().write(snap, "flat")
-    assert "📅 오늘 밤 일정 (한국 시간)\n• 23:30 개장\n• 일정을 불러오지 못했습니다" in text
+    assert "📅 오늘 밤 일정 (한국 시간)\n• 23:30 미국 정규장 개장\n• 일정을 불러오지 못했습니다" in text
 
 
 # ---------- U3 범위 표현 ----------

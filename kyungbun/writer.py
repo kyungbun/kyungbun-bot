@@ -12,6 +12,8 @@ from datetime import date
 
 import anthropic
 
+from . import josa
+
 from . import basis as basis_mod, phrases, remarks, slots, usage
 from .sources import yahoo
 from .mood import MONDAY_WORD, MOODS, WEEKLY_LINES
@@ -115,10 +117,12 @@ US_RULES = [
     "프리마켓 등락은 기사에서 옮기거나 추측하지 않는다.",
     "이 채널은 미국 주식 채널이다: 코스피·코스닥 지수, 국내 수급(외국인·기관·개인 순매수), EWY, 사이드카는 쓰지 않는다.",
     "DATA tonight_events 는 한국 시간으로 정리된 미국 일정 목록이다: 하나도 빼거나 더하지 않고 그대로 쓴다. "
-    "일정 섹션 첫 줄은 DATA us_open.text 그대로('23:30 개장' 또는 '미국 휴장(사유)'). 단 us_pre 는 제목에 개장 시각이 있으므로 "
+    "일정 섹션 첫 줄은 DATA us_open.text 그대로('23:30 미국 정규장 개장' 또는 '미국 휴장(사유)'). 단 us_pre 는 제목에 개장 시각이 있으므로 "
     "DATA tonight_events 가 있을 때만 일정 섹션을 쓰고, 비었으면 섹션을 생략한다. DATA calendar_failed 가 true 면 일정 섹션 자리에 "
     "'📅 일정' 제목과 '• 일정을 불러오지 못했습니다' 한 줄을 쓴다(개장 줄 한 줄만 남기지 않는다). "
     "DATA errors·release_warnings 의 수집 실패(나스닥 응답 없음 등)는 본문에 쓰지 않는다.",
+    "지수 성격을 비교할 때는 그 성격의 지수끼리만: 대형주는 S&P500·다우·나스닥100, 중소형주는 러셀2000. 필라델피아 반도체·업종 ETF 는 업종이라 "
+    "대형주·중소형주 비교의 근거로 쓰지 않는다. 'VIX 수준이 높지 않은 구간'처럼 기준 없는 수준 판단을 쓰지 않고 값과 변화만 쓴다.",
 ]
 SLOT_COMMON = (3, 4, 9, 12, 26, 30, 31)          # 문장 칸에도 필요한 규칙 (권유 금지·말투·한마디·귀속·인과·S&P·이벤트)
 US_MAX_CHARS = {"us_close": "2,200", "us_pre": "2,000", "us_weekly": "2,500"}   # 12/23: 프리뷰 보강으로 1,500 → 2,000
@@ -234,7 +238,7 @@ SURPRISE_GLUE = re.compile(r"(예상\s?(?:상회|하회))\(?([+-]\d+(?:\.\d+)?%)
 
 def clean(text: str) -> str:
     """금지 문구가 든 줄 삭제, 마크다운 링크는 글자만, 맨 URL 제거."""
-    text = fix_parens(one_paren(normalize_arrows(text)))
+    text = josa.fix(fix_parens(one_paren(normalize_arrows(text))))      # 12/29 [J]5 숫자 뒤 조사
     text = SURPRISE_GLUE.sub(r"\1 \2", text)            # '예상 상회+7.9%' → '예상 상회 +7.9%' (12/15 [E])
     text = MD_LINK.sub(lambda m: m.group(1).removeprefix("www."), text)
     text = URL.sub("", text)
@@ -274,6 +278,8 @@ TAUTOLOGY = re.compile(r"(?:상승|하락|오름|내림|낙)\s?폭이\s?(?:가�
 # 12/28 [I]7 가격만 서술한 이유는 이유가 아님 [실제: 12/28 16:00 마감 특징주 셀트리온 '22만2000원을 기록']
 PRICE_ONLY = re.compile(r"^(?:주가(?:는|가)?\s?|장중\s?|종가\s?|한때\s?)*[\d,.]+\s?(?:만\s?[\d,.]*\s?)?(?:천\s?)?원(?:선)?(?:을|를|에|으로|까지|대)?\s?"
                         r"(?:기록|마감|도달|돌파|형성|거래|올라|오르|상승|하락|내려|터치|회복)?[가-힣]*\.?\s*(?:\([^)]*\))?$")
+# 12/29 [J]6 [실제: 12/29 16:00 마감 'LG에너지솔루션·SK스퀘어 - 마감 기사에서 강세 종목으로 언급됐습니다']
+MENTION_ONLY = re.compile(r"언급(?:됐|되었|된|돼|되며|되고)|이름을\s?올(?:렸|린)|거론(?:됐|되었|된)|(?:강세|약세|상승|하락|주목)\s?종목으로\s?(?:꼽|소개|분류)")
 FEATURE_META = re.compile(r"(?:분석\s?)?기사(?:에서|로|를\s?통해)|(?:상승|하락)\s?마감\s?확인|확인됨|확인\s?(?:\(|$)|데이터(?:에서|로)")
 
 
@@ -295,6 +301,8 @@ def feature_line_problem(line: str) -> str:
         return "이유 반복"                 # 12/24 [7]: 이유가 같은 말의 반복이면 그 종목을 넣지 않음
     if PRICE_ONLY.match(_reason(body).strip()):
         return "가격 서술"                 # 12/28 [I]7: '22만2000원을 기록'은 이유가 아님 → 그 종목을 넣지 않음
+    if MENTION_ONLY.search(_reason(body)):
+        return "언급만"                    # 12/29 [J]6: '기사에서 강세 종목으로 언급됐습니다'는 이유가 아님 → 그 종목 제외
     return ""
 
 
@@ -320,10 +328,39 @@ def drop_bad_features(text: str) -> str:
         st = line.strip()
         if st and not st.startswith(("•", "-", "·")):
             inside = bool(FEATURE_HEAD.search(st))
-        elif inside and st.startswith(("•", "-", "·")) and feature_line_problem(st):
-            continue
+        elif inside and st.startswith(("•", "-", "·")):
+            if feature_line_problem(st):
+                continue
+            line = fix_reason_pcts(line)
         out.append(line)
     return drop_empty_sections("\n".join(out))
+
+
+REASON_PCT = re.compile(r"\s?(?:장중\s?)?[+-]?\d+(?:\.\d+)?\s?%\s?(?:대|넘게|이상|가까이|안팎|수준|가량|정도|씩)?(?:으로|로|의|에|까지|가량)?\s?")
+
+
+def fix_reason_pcts(line: str) -> str:
+    """12/29 [J]6 (종류 J): 특징주 이유 문장 속 등락률이 그 줄의 지금 등락률과 다르면 그 숫자를 지움
+    [실제: 12/29 12:30 'HD현대에너지솔루션 🔺+28.60% - … 15% 안팎으로 상승']."""
+    body = line.strip().lstrip("•-· ")
+    parts = re.split(r"(\s[-–—]\s)", body, maxsplit=1)
+    if len(parts) < 3:
+        return line
+    head, sep, reason = parts
+    now = PCT.search(head)
+    if not now:
+        return line
+    cur = abs(float(re.sub(r"[^\d.]", "", now.group(0))))
+
+    def rep(m: re.Match) -> str:
+        v = abs(float(re.search(r"\d+(?:\.\d+)?", m.group(0)).group(0)))
+        return m.group(0) if abs(v - cur) <= 0.05 else " "
+    new = re.sub(r"\s{2,}", " ", REASON_PCT.sub(rep, reason)).strip()
+    if new == reason:
+        return line
+    lead = line[: len(line) - len(line.lstrip())]
+    bullet = line.strip()[0] if line.strip()[0] in "•-·" else ""
+    return f"{lead}{bullet + ' ' if bullet else ''}{head}{sep}{new}"
 
 
 CAL_FAILED = "일정을 불러오지 못했습니다"
@@ -435,8 +472,23 @@ def fix_other_estimate(text: str, snap: dict | None) -> str:
     return "\n".join(ln if "추정" in ln else OTHER_NO_EST.sub("기타법인(추정)", ln) for ln in text.split("\n"))
 
 
+def drop_unconfirmed_big(text: str, snap: dict | None) -> str:
+    """12/29 [J]3 (종류 J): 주요 매체 확인이 안 돼 뺀 큰 사건(DATA big_event_dropped)과 같은 사건을 말하는 줄은 지움 (관리자 경고는 수집 때)."""
+    dropped = (snap or {}).get("big_event_dropped") or []
+    if not dropped:
+        return text
+    from . import usnews
+    keep = []
+    for ln in text.split("\n"):
+        st = ln.strip()
+        if st.startswith(("•", "-", "·")) and usnews._big(st) and any(usnews._same_big(st, d.get("title", "")) for d in dropped):
+            continue
+        keep.append(ln)
+    return drop_empty_sections("\n".join(keep))
+
+
 def finalize(text: str, snap: dict | None = None) -> str:
-    text = fix_other_estimate(text, snap)
+    text = drop_unconfirmed_big(fix_other_estimate(text, snap), snap)
     text = re.sub(r"\n{3,}", "\n\n", drop_feature_dups(drop_dup_stock_lines(drop_bad_drivers(drop_bad_features(clean(text)))))).strip()
     if DISCLAIMER not in text:
         text += "\n\n" + DISCLAIMER
@@ -709,6 +761,16 @@ def price_text(r: dict) -> str:
     return _fmt_num(r.get("price")) + ("원" if r.get("symbol") == "KRW=X" else "달러" if r.get("symbol") in DOLLAR_SYMBOLS else "")
 
 
+def _rate_base(r: dict) -> str:
+    if r.get("basis") == "주간" or r.get("week_ago") is not None:       # 주간 줄은 섹션 제목에 기준(…대비)
+        return ""
+    try:
+        d = date.fromisoformat(str(r.get("base_date") or r.get("prev_close_date") or "")[:10])
+    except ValueError:
+        return ""
+    return f"{basis_mod.day_label(d)} 미국 종가 대비"
+
+
 def _fmt_row(r: dict) -> str:
     """가격 + 등락. 금리는 bp(0.01%p) 단위."""
     if yahoo.is_rate(r):
@@ -716,7 +778,8 @@ def _fmt_row(r: dict) -> str:
         if bp is None:                       # 기준을 몰라 비운 변화 → 수준만
             return price_text(r)
         mark = "🔺" if bp > 0 else "🔽" if bp < 0 else ""
-        return f"{_fmt_num(r.get('price'))}% ({mark}{bp:+.1f}bp)"
+        base = _rate_base(r)                 # 12/29 [J]4: 브리핑마다 기준이 보이게 '12/24(목) 미국 종가 대비'
+        return f"{_fmt_num(r.get('price'))}% ({mark}{bp:+.1f}bp" + (f" · {base}" if base else "") + ")"
     # 12/21 [6]: 원/달러 값엔 모든 섹션에서 '원'. 12/21 regen [K7]②: EWY 는 '125.38달러' [실제: 12/21 아침 수정 전 발송본]
     # 12/23 [7]: 원자재도 '달러' [실제: 사용자 전달 12/23 아침 'WTI 유가 84.52', '금 3,615.80']
     return f"{price_text(r)} {_fmt_pct(r.get('change_pct'))}" + (f" ({r['vs']})" if r.get("vs") else "")
@@ -756,6 +819,22 @@ def turn_sentence(t: dict, when: str) -> str:
 
 SCHEDULE_HEAD = re.compile(r"남은\s?일정|주요\s?일정|^\W*\s?일정|일정\s?\(|일정$")
 HOLIDAY_ONLY = re.compile(r"휴장|폐장|성탄절|신정|설날|추석|연말")
+
+
+CP_TOMORROW = re.compile(r"\d{1,2}/\d{1,2}|\d{1,2}:\d{2}|D-\d|내일\s?(?:새벽|오전|밤|장\s?(?:시작|초반|개장))|"
+                         r"FOMC|CPI|PPI|PCE|GDP|ISM|PMI|JOLTS|ADP|고용|실업수당|소매판매|금리\s?결정|의사록|기자회견|연설|청문회|"
+                         r"만기|휴장|폐장|배당락|실적\s?발표|상장|공모|입찰|선거|정상회담|리밸런싱|발표")
+
+
+def tomorrow_point(line: str, snap: dict) -> bool:
+    """12/29 [J]7 (종류 J): 마감 '내일 체크포인트' 줄에 내일 일정(날짜·시각·지표·실적) 또는 내일 확인할 데이터(DATA tomorrow_events 의
+    이름)가 있나 [실제: 12/29 16:00 마감 세 줄이 모두 본문 반복(외국인 방향·장중 흐름·환율)]."""
+    t = line if isinstance(line, str) else str((line or {}).get("text") or "")
+    if CP_TOMORROW.search(t):
+        return True
+    names = [re.sub(r"^(?:\d{1,2}/\d{1,2}\([월화수목금토일]\)\s*)?(?:\d{1,2}:\d{2}\s*)?(?:\S+\s)?", "", str(e)).split(" (")[0]
+             for e in (snap.get("tomorrow_events") or []) + (snap.get("upcoming_key") or [])]
+    return any(len(n) >= 3 and n in t for n in names)
 
 
 def week_rest_lines(snap: dict) -> list[str]:
@@ -812,6 +891,8 @@ class TemplateWriter:
                  "closing": f"👀 {snap.get('checkpoint_title') or '내일 체크포인트'}"}.get(kind, "")
         if kind == "closing" and SCHEDULE_HEAD.search(title):
             self._section(out, title, week_rest_lines(snap))   # 12/28 [I]5: 일정 섹션은 코드가 일정 줄만 (없으면 섹션째 생략)
+        elif kind == "closing":                                # 12/29 [J]7: 내일 일정·내일 확인할 데이터가 있는 줄만, 없으면 섹션째 생략
+            self._section(out, title, [x for x in s.get("checkpoints") or [] if tomorrow_point(x, snap)])
         else:
             self._section(out, title, s.get("checkpoints"))
         return out
@@ -1104,7 +1185,8 @@ class TemplateWriter:
         events = list(snap.get("tonight_events") or [])
         # 12/21 [U2]: us_pre 는 제목에 개장 시각 → 일정이 있을 때만 섹션(첫 줄 개장). 수집 실패면 '📅 일정 / 일정을 불러오지 못했습니다'
         show_open = kind == "us_close" or bool(events)
-        items = ([op["text"]] if op.get("text") and show_open else []) + events
+        open_text = re.sub(r"^(\d{1,2}:\d{2}) 개장", r"\1 미국 정규장 개장", op.get("text") or "")     # 옛 스냅샷 '23:30 개장'
+        items = ([open_text] if open_text and show_open else []) + events
         # 시각순: 'HH:MM …' 은 시각대로, 날짜가 붙은 다음 날 일정·'미국 휴장'은 뒤 (원래 순서 유지)
         items.sort(key=lambda t: (0, t[:5]) if re.match(r"\d\d:\d\d", t) else (1, ""))
         cal = [f"• {e}" for e in items]

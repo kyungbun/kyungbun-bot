@@ -43,7 +43,8 @@ def closing(day, **slot):
             "flow_turns": turns}
     # 특징주·이유·체크포인트·일정 [임의]
     slot = {"headline": "", "remark": "오늘도 수고하셨습니다.", "features": [{"name": "가나전자", "line": "가나전자 🔺+7.10% - 신제품 공개 (임의일보)"}],
-            "checkpoints": ["외국인 수급이 이어지는지", "환율 흐름", "반도체 대형주"], **slot}
+            # 12/29 [J]7: 마감 내일 체크포인트는 내일 일정·데이터가 있는 줄만 남음 → 그런 줄로 [임의]
+            "checkpoints": ["22:30 미국 실업수당 발표 뒤 외국인 수급", "다음 거래일 장 시작 원/달러 1,330원선", "FOMC 의사록 공개 뒤 반도체 대형주"], **slot}
     return TemplateWriter().write(snap, "up", slot)
 
 

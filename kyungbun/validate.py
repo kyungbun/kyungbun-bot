@@ -10,7 +10,7 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import numuse, phrases, writer
+from . import josa, numuse, phrases, writer
 from .sources import yahoo
 from .freshness import MAX_AGE_HOURS
 
@@ -1613,7 +1613,8 @@ def check_us_failures(text: str, snap: dict) -> list[str]:
     if snap.get("kind") == "us_pre":
         op = (snap.get("us_open") or {}).get("text") or ""
         for head, lines in _sections(text).items():
-            if head.startswith("📅") and lines and all(op and op in ln for ln in lines):
+            if head.startswith("📅") and lines and all((op and op in ln) or re.match(r"^•\s?\d{1,2}:\d{2}\s(?:미국\s?정규장\s)?개장", ln)
+                                                       for ln in lines):
                 out.append("일정 섹션에 개장 줄만: 일정이 없는 것처럼 보임 → 일정이 없으면 섹션 생략, 수집 실패면 '📅 일정 / • 일정을 불러오지 못했습니다'")
         if snap.get("calendar_failed") and CAL_FAILED_TEXT in text:
             sec = next((h for h, b in _sections(text).items() if any(CAL_FAILED_TEXT in x for x in b)), "")
@@ -1649,6 +1650,39 @@ def check_price_decimals(text: str, snap: dict) -> list[str]:
                 if len(m.group(2) or "") != 3:
                     out.append(f"가격 소수 자리: '{n} {m.group(1)}{m.group(2) or ''}' → 소수 둘째 자리")
     return sorted(set(out))
+
+
+LARGE_CAP = {"^GSPC": "S&P500", "^DJI": "다우", "^NDX": "나스닥100"}
+SMALL_CAP = {"^RUT": "러셀2000"}
+SECTOR_IDX = re.compile(r"필라델피아\s?반도체|반도체\s?지수|SOX|업종\s?지수|XL[A-Z]\b")
+CAP_DIVERGE = re.compile(r"대형주[^.\n]{0,40}?(?:중소형주|소형주|중소형)|(?:중소형주|소형주|중소형)[^.\n]{0,40}?대형주")
+DIVERGE_WORD = re.compile(r"달랐|다르|달리|엇갈|갈렸|갈려|반대|차이|대비(?:됐|되)")
+
+
+def check_index_character(text: str, snap: dict) -> list[str]:
+    """12/29 [J]2 (종류 J): '대형주와 중소형주 흐름이 달랐다' 같은 지수 성격 비교는 그 성격의 지수끼리만.
+    대형주 = S&P500·다우·나스닥100, 중소형주 = 러셀2000. 업종 지수(필라델피아 반도체 등)를 대형주·중소형주 근거로 쓰면 실패
+    [실제: 12/29 07:18 미국장 마감 한마디 '대형주와 중소형주 사이 흐름이 달랐고' - 근거는 필라델피아 반도체 vs 러셀2000, S&P500 도 하락]."""
+    rows = {r.get("symbol"): r for k in ("us_indexes", "global_markets") for r in (snap or {}).get(k) or [] if isinstance(r, dict)}
+    pct = {s: rows[s].get("change_pct") for s in rows if rows[s].get("change_pct") is not None}
+    out = []
+    for sent in re.split(r"(?<=[.!?다])\s+|\n", text):
+        if not CAP_DIVERGE.search(sent):
+            continue
+        if SECTOR_IDX.search(sent):
+            out.append(f"업종 지수를 대형주·중소형주 비교 근거로 씀: '{sent.strip()[:50]}' → S&P500·다우 대 러셀2000 으로만")
+            continue
+        if not DIVERGE_WORD.search(sent):
+            continue
+        large = {LARGE_CAP[s]: pct[s] for s in LARGE_CAP if s in pct}
+        small = pct.get("^RUT")
+        if small is None or not large:
+            out.append(f"대형주·중소형주 비교인데 S&P500·러셀2000 값이 없음: '{sent.strip()[:50]}'")
+            continue
+        same = [f"{n} {v:+.2f}%" for n, v in large.items() if (v > 0) == (small > 0) and v != 0 and small != 0]
+        if len(same) == len(large):
+            out.append(f"대형주·중소형주 방향이 같음({', '.join(same)} · 러셀2000 {small:+.2f}%): '{sent.strip()[:40]}' → '흐름이 달랐다' 쓰지 않음")
+    return out
 
 
 def check_us(text: str, snap: dict) -> list[str]:
@@ -1773,6 +1807,10 @@ def check_checkpoint_info(text: str, snap: dict | None = None) -> list[str]:
     out = []
     for head, lines in _sections(text).items():
         if "체크포인트" not in head and "주목하는 포인트" not in head:
+            continue
+        if (snap or {}).get("kind") == "closing" and "내일" in head:      # 12/29 [J]7: 마감은 내일 일정·내일 확인할 데이터만
+            out += [f"내일 체크포인트에 내일 일정·데이터 없는 줄: '{ln[:40]}' → 내일 일정·지표를 넣거나 줄 빼기(없으면 섹션 생략)"
+                    for ln in lines if not writer.tomorrow_point(ln, snap)]
             continue
         for ln in lines:
             body = ln.lstrip("•-·🇰🇷 ").strip()
@@ -2023,6 +2061,8 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_feature_quality(text)              # 12/24 [7]
     fails += check_schedule_lines(text, snap)         # 12/28 [I]5
     fails += check_checkpoint_info(text, snap)        # 12/28 [I]3
+    fails += check_index_character(text, snap)        # 12/29 [J]2
+    fails += josa.problems(text)                      # 12/29 [J]5 (보통은 writer.clean 이 고침)
     fails += check_remark_week(text, snap)[0]         # 12/24 [10]
     fails += check_week_wrap_numbers(text, snap)
     fails += check_released_in_today(text, snap)      # 12/23 [6]
@@ -2150,6 +2190,8 @@ def check_us_kind(text: str, snap: dict, judge=None, attribution_judge=None) -> 
     fails += attribution.check(text, snap, attribution_judge)
     fails += check_time_words(text, snap.get("kind"))
     fails += check_us(text, snap)
+    fails += check_index_character(text, snap)       # 12/29 [J]2
+    fails += josa.problems(text)                      # 12/29 [J]5
     fails += check_range_claims(text, snap)           # 12/21 [U3]
     fails += check_us_failures(text, snap)            # 12/21 [U1][U2][U4]
     fails += check_us_pre_movers(text, snap)          # 12/23 [1]

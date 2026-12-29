@@ -216,7 +216,8 @@ def rebase_live(rows: list[dict], symbols, bars_of, rates=(), extra=None, prev_c
             continue
         old = r.get("change_pct")
         if rate:
-            r.update(prev_close=round(base, 2), change=r["price"] - base, change_bp=round((r["price"] - base) * 100, 1))
+            raw = r.get("price_raw") if r.get("price_raw") is not None else r["price"]      # 12/29 [J]4: 반올림 전 값으로
+            r.update(prev_close=round(base, 2), change=raw - base, change_bp=round((raw - base) * 100, 1))
         else:
             set_change(r, r["price"], base, want)
             if old is not None and abs(old - r["change_pct"]) > TOL:

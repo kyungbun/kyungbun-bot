@@ -355,6 +355,9 @@ def quotes(symbols: list[tuple[str, str]]) -> tuple[list[dict], list[str]]:
                 q["change_bp"] = round(q["change"] * 100, 1)
                 q["change_pct"] = None
                 # 12/14 [D]: 금리 수준은 소수 둘째 자리로 (아침 '4.883%' / 주간 '4.88%' 섞임). bp 는 반올림 전 값으로 계산
+                # 12/29 [J]4: 반올림 전 값을 남김 → 기준가를 바꿔 bp 를 다시 셀 때도 반올림 전 값으로
+                # [실제: 12/29 07:18 미국장 마감 5.04% +1.2bp (=5.04-5.028) vs 아침 +0.8bp (=5.036-5.028, 야후 일봉)]
+                q["price_raw"] = q.get("price")
                 q["price"] = round(q["price"], 2) if q.get("price") is not None else None
                 q["prev_close"] = round(q["prev_close"], 2) if q.get("prev_close") is not None else None
             if sym in FLAT_FALLBACK and q.get("change") == 0 and q.get("price") is not None:

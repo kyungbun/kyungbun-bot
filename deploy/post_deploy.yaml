@@ -273,3 +273,18 @@ items:
   - id: 2026-12-28-review-replay-closing
     cmd: replaycheck 2026-12-28 --kind closing
     why: "12/28 검토 [I]5·6·7: 마감 재현 - 일정 섹션 생략, '(12/24(목) 서울 종가 대비 · 12/28 16:00 기준)' 한 괄호, 특징주 중복·가격 서술 이유 삭제 (AI 없음)"
+  - id: 2026-12-29-review-recheck-7d
+    cmd: recheck --days 7
+    why: "12/29 검토 [J] (H6): 최근 7일 발송본을 새 규칙(지수 성격 비교·수준 판단·숫자 뒤 조사·마감 내일 체크포인트·지정학 주요 매체·일정 응답 실패)으로 재검사 → 새로 실패하게 된 발송본 목록 (AI 없음)"
+  - id: 2026-12-29-review-preview-closing
+    cmd: preview closing --no-ai
+    why: "12/29 검토 [J]4·6·7: 지금 데이터로 마감 - 미국 10년물 줄 '(🔺+N.Nbp · MM/DD(요일) 미국 종가 대비)', 특징주 '언급만' 제외, 내일 일정 없는 체크포인트 섹션 생략 (AI 없이, 발송 안 함)"
+  - id: 2026-12-29-review-replay-us-close
+    cmd: replaycheck 2026-12-29 --kind us_close
+    why: "12/29 검토 [J]1·2·4·5: 07:18 미국장 마감 재현 - 나스닥 실패면 '일정을 불러오지 못했습니다'+'23:30 미국 정규장 개장', 대형주·중소형주 비교 검사, 10년물 bp 가 아침과 같은지, '5,183.64를' (AI 없음)"
+  - id: 2026-12-29-review-replay-morning
+    cmd: replaycheck 2026-12-29 --kind morning
+    why: "12/29 검토 [J]3·4: 아침 재현 - '미국의 쿠바 공습'(오피니언뉴스·theconnectmoney) 줄 삭제·관리자 경고, 10년물 bp·기준 표기 (AI 없음)"
+  - id: 2026-12-29-review-replay-closing
+    cmd: replaycheck 2026-12-29 --kind closing
+    why: "12/29 검토 [J]6·7: 마감 재현 - LG에너지솔루션·SK스퀘어 '언급만' 제외, 내일 체크포인트 본문 반복 줄 삭제(남는 줄 없으면 섹션 생략) (AI 없음)"

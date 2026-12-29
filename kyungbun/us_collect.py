@@ -141,7 +141,7 @@ def open_info(et_day: date, settings: Settings) -> dict:
     is_early = uc.is_early_close(et_day, early)
     close_t = uc.EARLY_CLOSE if is_early else uc.CLOSE
     o, c = uc.kst_hm(et_day, uc.OPEN), uc.kst_hm(et_day, close_t)
-    text = f"{o} 개장" + (f" · 조기 폐장 {c} (뉴욕 13:00)" if is_early else "")
+    text = f"{o} 미국 정규장 개장" + (f" · 조기 폐장 {c} (뉴욕 13:00)" if is_early else "")     # 12/29 [J]1: '23:30 개장'만 남지 않게 이름
     return {"et_date": et_day.isoformat(), "closed": False, "open_kst": o, "close_kst": c, "early_close": is_early,
             "dst": uc.is_dst(et_day), "text": text}
 
@@ -231,7 +231,8 @@ def ff_retry(et_day: date, fetch=None) -> list[dict] | None:
         return None
     if not ffcal.covers(rows, et_day):
         return None
-    return econcal.parse_econ(ffcal.to_nasdaq_rows(rows, et_day), econcal.econ_query_day(et_day))
+    got = econcal.parse_econ(ffcal.to_nasdaq_rows(rows, et_day), econcal.econ_query_day(et_day))
+    return got or None              # 12/29 [J]1: 보조 캘린더에 그날 지표가 0건이면 '없음'으로 보지 않고 여전히 실패(확인 못 함)
 
 
 def _tonight(settings: Settings, now: datetime, errors: list[str], calendar_items=None,
