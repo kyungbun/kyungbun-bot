@@ -5,7 +5,7 @@
 - 12/16 [F]·12/17 [G]·12/18 [H] 의 요청 원문은 저장소에 없다. 항목 이름은 커밋 메시지·테스트·`docs/verification_log.md` 에서 되살린 것이다.
 - 시작 기준: main = staging = `9080d89` (2026-12-29), 테스트 1807개 통과 [실제: 작업 환경 실행].
 
-**다음 할 일: [B]**
+**다음 할 일: [C]**
 
 ## 1. 앞선 요청
 
@@ -16,7 +16,7 @@
 | F3 | PPI 발표 결과·flashlog | 완료 | f4527aa · `releases.TARGETS` · `test_ppi_is_release_target`, `test_ppi_rows_reach_morning_release_lines` |
 | F4 | '앞둔' 일정 검증 | 완료 | f4527aa · `validate.check_ahead_events` · `test_ahead_event_not_in_schedule_fails` |
 | F5 | EWY 줄 가격 필수 | 완료 | f4527aa · `test_ewy_line_without_price_fails` |
-| F6 | 한마디 원칙(기준 시점·수급 인과) | 부분 | b10ed04 · `remarks.flow_cause` · 수급 주체와 지수 낱말이 함께 있을 때만 잡음. 기준 시점이 다른 비교는 막는 코드 없음 → B1·B4 |
+| F6 | 한마디 원칙(기준 시점·수급 인과) | 완료 | b10ed04 + 1/1 [B] · `facts._same`, `remarks.CAUSE_ANY` · `test_facts.py` |
 | F7 | 본문 중복 의심 좁힘 | 완료 | dba204c · `remarks.body_overlap` · `test_body_overlap_only_pure_repeat` |
 | F8 | 전환 줄 괄호 | 완료 | dba204c · `closingctx.turn_tail` · `test_turn_line_no_korean_days` |
 | F9 | 한국 수출 비발표일 제외 | 완료 | f4527aa · `test_korea_exports_off_schedule_dropped` |
@@ -31,7 +31,7 @@
 | H2 | 실업수당 수정치·속보 재확인 | 완료 | ee72a5f · `flash.g1_failed` · `test_dol_revised_previous_used`, `test_flash_ok_asks_again_when_g1_failed` |
 | H3 | 네 마녀·토요일 새벽·금요일 다음 주 D-N | 완료 | ee72a5f · `econcal.us_quad_witching` · `test_us_quad_witching`, `test_friday_*` |
 | H4 | 미국 종가 고정·EWY 거슬러 보기·전문가 줄 | 완료 | ed84bb7 · `collect.pin_us_close` · `test_pin_*`, `test_prev_sent_skips_priceless_morning` |
-| H5 | 규칙 문구·틀 반복 | 부분 | ed84bb7 · `remarks.RULE_LEAK`·`frame_repeat` · 틀 반복은 경고만, 12/29~31 '프리마켓 … 갈립니다' 못 잡음 → B2 |
+| H5 | 규칙 문구·틀 반복 | 완료 | ed84bb7 + 1/1 [B] · 같은 틀은 후보에서 뺌 `facts.select` · `test_real_failures.py` B-1218-ratio·B-1230-us_pre |
 | H6 | 배포마다 최근 발송본 재검사 | 완료 | ed84bb7 · `recheck` · `test_recheck_lists_only_new_failures`, `test_every_deploy_item_runs_once_per_commit` |
 | I1 | 지정학 큰 사건·톱뉴스 제외 | 완료 | f8890dd · `test_J_geopolitics_needs_two_sources`, `test_J_topnews_excluded_source` |
 | I2 | 메타 문장 | 완료 | f8890dd · `phrases.yaml` · `test_H_meta_sentences_fail_everywhere` |
@@ -41,7 +41,7 @@
 | I6 | 괄호 | 완료 | f8890dd · `writer.fix_parens` · `test_I_parens_fixed_and_checked` |
 | I7 | 특징주 중복·가격 이유 | 부분 | f8890dd · `writer.drop_feature_dups` · 재료·특징주 사이 같은 기사(URL) 중복은 남음 → F3 |
 | J1 | 일정 실패='확인 못 함'·'미국 정규장 개장' | 완료 | 7900aff · `test_E_nasdaq_timeout_is_unconfirmed_not_empty`, `test_E_open_line_named` |
-| J2 | 지수 성격 | 부분 | 7900aff · `validate.check_index_character` · 스냅샷 값이 있을 때만, 만든 뒤에 거름 → B1 |
+| J2 | 지수 성격 | 완료 | 7900aff + 1/1 [B] · 후보 생성 때 성격 고정, 이름 없는 성격 비교 ❌ · `test_index_character_labels` |
 | J3 | 지정학 주요 매체 | 부분 | 7900aff · 미국·주간 뉴스에서는 경고가 버려짐 → E3 |
 | J4 | 금리 bp 기준 | 완료 | 7900aff · `basis.rebase_live` · `test_A_rate_bp_from_raw_value` (모든 브리핑 표기는 G3) |
 | J5 | 숫자 뒤 조사 | 부분 | 7900aff · `josa.fix` · '원·억·달러·bp' 같은 단위 뒤는 못 고침 → G6 |
@@ -52,12 +52,12 @@
 
 | 항목 | 내용 | 상태 | 근거·남은 것 |
 |---|---|---|---|
-| B1 | 사실 후보(FactCandidate) 계산·생성 단계 검증 | 없음 | |
-| B2 | 후보 거르기(본문·최근 5개·전날 같은 시간대) | 없음 | 틀 반복 경고(`frame_repeat`)만 있음 |
-| B3 | AI 는 후보 id 를 골라 1~2문장 | 없음 | |
-| B4 | 한마디 검증 → 재작성 1회 → 템플릿 문장 | 부분 | 감정·권유·규칙 문구 검사는 있음. 숫자 일치·일반 인과·템플릿 대체 없음 |
-| B5 | 작성 규칙 9 다시 쓰기(예시 없이) | 없음 | |
-| B6 | 실제 문제 문장 고정 자료 테스트 | 없음 | |
+| B1 | 사실 후보(FactCandidate) 계산·생성 단계 검증 | 완료 | `facts.candidates`·`_same`·`relation`·`CHARACTER` · `test_different_base_never_compared`, `test_index_character_labels`, `test_other_corp_always_labeled` |
+| B2 | 후보 거르기(본문·최근 5개·전날 같은 시간대) | 완료 | `facts.select`·`remarks.FRAMES` · `test_filters`, `test_replay_looks_only_at_earlier_posts` |
+| B3 | AI 는 후보 id 를 골라 1~2문장 | 완료 | `slots.prompt`(cands)·`facts.listing` · `test_ai_picks_an_id` |
+| B4 | 한마디 검증 → 재작성 1회 → 템플릿 문장 | 완료 | `writer.remark_problems`·`facts.problems`·`validate.check_remark_fact` · `test_two_failures_fall_back_to_code_sentence` |
+| B5 | 작성 규칙 9 다시 쓰기(예시 없이) | 완료 | `writer.RULES[9]` · `test_rule9_has_no_quoted_examples` |
+| B6 | 실제 문제 문장 고정 자료 테스트 | 완료 | `tests/fixtures/real_failures.yaml` · `tests/test_real_failures.py` (12/18·12/30 정상 문장은 원문이 없어 같은 유형 [임의]) |
 | C1 | 첫 문장(숫자·앞둔 일정·전망 꼬리) | 부분 | 숫자·앞둔 일정은 있음. 전망 꼬리 없음 |
 | C2 | 체크포인트 줄마다 앞으로의 항목 | 부분 | 국내만 |
 | C3 | 섹션 제목–내용, '다가오는 일정' | 부분 | 일정 줄 검사는 국내만, 제목 자동 없음 |

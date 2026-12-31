@@ -18,7 +18,7 @@
 | G 말투 | 7 | `phrases.py` + `phrases.yaml` |
 | H 내부 문구 | 6 | `phrases.py` + `phrases.yaml`, 자리표시자 작성기 |
 | I 형식 | 9 | 코드 템플릿 + `phrases.py` 형식 검사 |
-| J 출처·내용 품질 | 11 | 일부만: `slots`, `phrases`, `invariants` 내용(밸류에이션·전문가 방향은 경고) |
+| J 출처·내용 품질 | 12 | 일부만: `facts`(한마디), `slots`, `phrases`, `invariants` 내용(밸류에이션·전문가 방향은 경고) |
 | K 운영 흐름 | 5 | `invariants` 시세 시각, `audit`, `test_stabilize_catalog` |
 | L 빠진 내용 | 1 | `coverage.py`, `invariants` 섹션 대조 |
 
@@ -45,7 +45,7 @@
 
 이번 수정: `basis.py` 한곳에서 달력·기준 날짜·등락률·'전일/간밤' 표기. 모든 시세 줄에 (값, 기준값, 기준 날짜, 시세 시각) `quote`. 검사: 모든 등락률 재계산(0.05%p), 기준 날짜 = 달력상 직전 거래일, 기준 표기 ↔ 실제 기준, '전일·간밤' 글자는 basis 밖 코드에서 금지(테스트). 16개 사례 점검에서 더함: 일봉에도 앞선 스냅샷에도 직전 종가가 없으면 등락률을 비움(야후 값을 두지 않음), 실시간 줄(VIX·금리·원자재)도 같은 규칙, 기준 날짜 모름은 실패(12/24 전 스냅샷은 경고). 비운 금리 줄도 '%'는 그대로(I).
 
-검사: 데이터 ❌ `data.base_date` `data.pct` `data.undated` `data.week_close` `data.week_base` `data.vs` `validate.week_vs_day` `snap.warnings` / 데이터 ⚠️ `data.undated.old` / 문장 ❌ `text.base` `text.label` `validate.check_numbers` `validate.check_block_basis` `validate.check_morning_basis` `validate.check_basis_dates` `validate.check_ewy_price` `validate.check_range_claims` `validate.check_article_prices` `validate.check_mover_pcts` `validate.check_us_intraday` `validate.check_us_pre_paths` / 문장 ⚠️ `text.base.wide` `text.session_day` `validate.check_us_close_base`
+검사: 데이터 ❌ `data.base_date` `data.pct` `data.remark` `data.undated` `data.week_close` `data.week_base` `data.vs` `validate.week_vs_day` `snap.warnings` / 데이터 ⚠️ `data.undated.old` / 문장 ❌ `text.base` `text.label` `validate.check_numbers` `validate.check_block_basis` `validate.check_morning_basis` `validate.check_basis_dates` `validate.check_ewy_price` `validate.check_range_claims` `validate.check_article_prices` `validate.check_mover_pcts` `validate.check_us_intraday` `validate.check_us_pre_paths` / 문장 ⚠️ `text.base.wide` `text.session_day` `validate.check_us_close_base`
 
 ## B. 앞선 값 재사용
 발생
@@ -167,7 +167,7 @@
 
 이번 수정: `phrases.yaml` 목록을 모든 줄에 적용(섹션 구분 없음), 국내·미국 같음.
 
-검사: 문장 ❌ `phrase.advice` `phrase.emotion` `phrase.forecast` `phrase.evaluative` `validate.check_remark_tone` `validate.check_headline_rules` `validate.check_time_words` `validate.check_break_words` / 문장 ⚠️ `validate.remark_ending_warnings`
+검사: 문장 ❌ `phrase.advice` `phrase.emotion` `phrase.forecast` `phrase.forecast_tail` `phrase.evaluative` `validate.check_remark_tone` `validate.check_headline_rules` `validate.check_time_words` `validate.check_break_words` / 문장 ⚠️ `validate.remark_ending_warnings`
 
 ## H. 내부 문구 노출
 발생
@@ -223,6 +223,7 @@
 - 12/24 · 74421e0 · 신규 상장 기사를 재료로, '+5%대', 등락을 되풀이하는 이유
 - 12/28 · f8890dd · 아침 '백악관의 대만 공격 불가피 경고'(톱뉴스 1곳), 체크포인트 '…범위 밖의 일정도 함께 보입니다', 셀트리온 '22만2000원을 기록' → 큰 사건 2곳 규칙에 지정학·톱뉴스 제외 매체, 체크포인트 줄에 숫자·일정·종목 ❌(`validate.check_checkpoint_info`), 가격 서술 이유는 그 종목 삭제
 - 12/29 · 7900aff · 미국장 마감 한마디 '대형주와 중소형주 사이 흐름이 달랐고'(근거는 필라델피아 반도체 vs 러셀2000, S&P500 도 하락)·'VIX 수준이 높지 않은 구간', 아침 '미국의 쿠바 공습'(오피니언뉴스·theconnectmoney), 특징주 '15% 안팎으로 상승'(지금 +28.60%)·'강세 종목으로 언급됐습니다', 마감 내일 체크포인트가 본문 반복 → 지수 성격 비교 ❌(`validate.check_index_character`)·수준 판단 ❌(`phrase.level_claim`), 지정학은 주요 매체 1곳 이상(config `news.major_sources`), 이유 속 다른 등락률 삭제·'언급만' 종목 제외, 내일 일정·데이터 없는 체크포인트 줄 삭제·❌
+- 1/1 · bdbe57d · 12/16~12/31 한마디 묶음: 수급과 지수의 인과 단정('갈랐습니다'·'받친 모습'), 기간이 다른 누적을 '같은 기간'으로, 반대 방향을 '같습니다'로, 의미 없는 결합('같은 시간에 나타났습니다'), 같은 비교 틀 연속(반도체지수 N배, 프리마켓 방향) → 숫자 고르기·비교를 코드로 옮김(`facts.py` 사실 후보: 기준 시점·기간이 같을 때만, 방향은 부호로), AI 는 후보 하나를 옮기기만, 두 번 어긋나면 코드 문장
 
 근본 원인: 기사 내용의 옳고 그름은 코드로 계산할 수 없음. 매체·주제 목록과 숫자 대조로만 거름.
 
@@ -232,7 +233,7 @@
 
 이번 수정: 종목 등락률·언론사 이름은 코드가 넣고, 근거 기사·등락률이 없거나 ±3% 미만인 강세·약세 종목은 뺌. 도메인 출처·'+5%대'는 실패, PER·PBR 이상값은 수집에서 빼고 글에 있으면 경고(지수·종목 모두), 지금 지수와 반대인 전문가 줄도 경고. 내용의 옳고 그름은 못 막음.
 
-검사: 데이터 ❌ `validate.news_age` / 문장 ❌ `phrase.domain` `phrase.rough_pct` `validate.check_stock_reasons` `validate.stockflow.check` `validate.check_driver_lines` `validate.check_theme_outcome` `validate.check_materials` `validate.check_night_futures` `validate.check_weekly_kr_point` `validate.check_remark_facts` `validate.check_sp_agency` `validate.check_bond_drivers` `validate.check_feature_quality` `validate.check_mover_threshold` `validate.check_fact_sources` `validate.check_experts` `validate.attribution.check` `validate.usnews.check_moves` `validate.check_checkpoint_info` `validate.check_index_character` `phrase.level_claim` / 문장 ⚠️ `text.valuation` `text.valuation.wide` `text.expert_direction` `validate.core_theme_warnings` `validate.person_warnings` `validate.valuation_warnings`
+검사: 데이터 ❌ `validate.news_age` / 문장 ❌ `phrase.domain` `phrase.rough_pct` `validate.check_stock_reasons` `validate.stockflow.check` `validate.check_driver_lines` `validate.check_theme_outcome` `validate.check_materials` `validate.check_night_futures` `validate.check_weekly_kr_point` `validate.check_remark_facts` `validate.check_sp_agency` `validate.check_bond_drivers` `validate.check_feature_quality` `validate.check_mover_threshold` `validate.check_fact_sources` `validate.check_experts` `validate.attribution.check` `validate.usnews.check_moves` `validate.check_checkpoint_info` `validate.check_index_character` `validate.check_remark_fact` `phrase.level_claim` / 문장 ⚠️ `text.valuation` `text.valuation.wide` `text.expert_direction` `validate.core_theme_warnings` `validate.person_warnings` `validate.valuation_warnings`
 
 ## K. 운영 흐름
 발생
