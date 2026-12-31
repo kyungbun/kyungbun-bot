@@ -5,7 +5,7 @@
 - 12/16 [F]·12/17 [G]·12/18 [H] 의 요청 원문은 저장소에 없다. 항목 이름은 커밋 메시지·테스트·`docs/verification_log.md` 에서 되살린 것이다.
 - 시작 기준: main = staging = `9080d89` (2026-12-29), 테스트 1807개 통과 [실제: 작업 환경 실행].
 
-**다음 할 일: [E]**
+**다음 할 일: [F]**
 
 ## 1. 앞선 요청
 
@@ -67,10 +67,10 @@
 | D3 | 실적 같은 출처·ECB 금리 각각 | 완료 | `earnings_line`('일정 때 예상')·`_labels`(ECB 예금금리·기준금리) · `test_1215_e.py`, `test_1218_morning_claims_and_ecb_results` |
 | D4 | 이전 값 '(수정)' 자동 | 완료 | `releases.mark_revised`·`last_actuals`, 속보도 같은 `is_revised` · `test_revised_previous` |
 | D5 | 12/15·17·18·31 회귀 테스트 | 완료 | `test_every_scheduled_release_is_settled` (12/15·12/16·12/18·12/31 일정 [실제], 일부 값 [임의]) |
-| E1 | 출처 등급 목록 하나(config) | 부분 | 주요 목록은 config, 제외 목록은 코드에 있음 |
-| E2 | 모든 섹션 같은 목록 | 부분 | 뉴스·전문가·검증. 관심주 사유(TIKR) 통과 |
-| E3 | 큰 사건 = 2곳 + 주요 1곳 | 부분 | 지정학만 |
-| E4 | 야간선물 수치 인용 금지 | 부분 | `validate.check_night_futures` 국내만, 자동 삭제 없음 |
+| E1 | 출처 등급 목록 하나(config) | 완료 | `config.yaml` news.major_sources·excluded_sources, `sources/grade.py` · `test_only_one_list`, 매체 확인 근거는 verification_log [E] |
+| E2 | 모든 섹션 같은 목록 | 완료 | `news.allowed`(모든 검색 결과)·`relevance.why_unrelated`·`releases.news_texts`·`flash.articles_for`·`check_night_futures`(본문 인용) · `tests/test_source_grade.py` |
+| E3 | 큰 사건 = 2곳 + 주요 1곳 | 완료 | `usnews.confirm_big_events`(모든 큰 사건 2곳+주요 1곳, 주간·미국 채널·관심주 사유도) · E-1217-deal·E-1229-cuba·E-deal-small |
+| E4 | 야간선물 수치 인용 금지 | 완료 | `news.NIGHT_FUTURES`(기사째 수집 제외)·`tidy.run`(줄 삭제)·`check_night_futures`(국내·미국 ❌) · E-1215-night |
 | F1 | 사유 인정 기준(원인만) | 부분 | J6 참고 |
 | F2 | 사유 문장 안 등락률 삭제 | 부분 | 다른 값만 삭제, 같은 값은 남김 |
 | F3 | 같은 종목·기사 한 섹션에만 | 부분 | I7 참고 |
