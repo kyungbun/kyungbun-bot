@@ -127,6 +127,47 @@ def stale(sentence: str, body: str, snap: dict) -> bool:
     return any(i == n for i, *_ in third_times(f"제목\n{body}\n{remarks.MARK} {sentence}", snap))
 
 
+# ---------- 같은 종목은 한 섹션에만 (2027-01-01 [F]3) ----------
+# 우선순위: 테마의 결말 > 아침 신호 > 특징주(강세·약세 종목) > 재료·이슈 > 대형주 흐름. 뒤 순위 섹션에서 뺌
+RANK = ((re.compile(r"테마의 결말"), 0), (re.compile(r"아침 신호"), 1), (re.compile(r"특징주|강세\s?종목|약세\s?종목"), 2),
+        (re.compile(r"^📰(?!.*(?:프리마켓|읽어볼)).*재료"), 3), (re.compile(r"대형주 흐름"), 4))
+KINDS_ONCE = ("early", "midday", "closing")
+
+
+def _rank(head: str) -> int | None:
+    return next((n for rx, n in RANK if rx.search(head)), None)
+
+
+def stock_once(text: str, snap: dict) -> tuple[dict[int, str | None], list[str]]:
+    """({줄 번호: 고친 줄 | None(삭제)}, 알림)."""
+    from . import slots
+    from .validate import _name_pattern
+    if (snap or {}).get("kind") not in KINDS_ONCE:
+        return {}, []
+    names = sorted(set(slots.stocks(snap)) | {"삼성전자", "SK하이닉스"}, key=len, reverse=True)
+    rows = []
+    for i, head, ln in _walk(text):
+        r = _rank(head)
+        if r is None or not ln.strip() or (not is_bullet(ln) and r != 1):
+            continue
+        part = re.split(r"\s[-–—]\s", ln, maxsplit=1)[0] if r == 2 else ln          # 특징주는 이유 문장 속 다른 회사 이름을 세지 않음
+        rows.append((r, i, ln, {n for n in names if n in part and re.search(_name_pattern(n), part)}))
+    fix, notes, used = {}, [], {}
+    for r, i, ln, got in sorted(rows, key=lambda x: (x[0], x[1])):
+        dup = {n for n in got if n in used and used[n] != r}
+        if dup and r == 4:
+            keep = [x for x in re.split(r"\s·\s", ln.strip().lstrip("•-· ")) if not any(re.search(_name_pattern(n), x) for n in dup)]
+            fix[i] = "• " + " · ".join(keep) if keep else None
+        elif dup and r in (2, 3):
+            fix[i] = None
+        if dup and r >= 2:
+            notes.append(f"같은 종목이 앞선 섹션에 있어 뺌: {', '.join(sorted(dup))} ← '{ln.strip()[:50]}'")
+            got = got - dup if r == 4 else set()
+        for n in got:
+            used.setdefault(n, r)
+    return fix, notes
+
+
 def run(text: str, snap: dict) -> tuple[str, list[str]]:
     from .writer import drop_empty_sections
     notes, lines = [], text.split("\n")
@@ -157,6 +198,11 @@ def run(text: str, snap: dict) -> tuple[str, list[str]]:
     for h, rows in sched.items():
         if today and rows and "오늘 일정" in lines[int(h)] and all(_other_day(lines[r], today) for r in rows):
             lines[int(h)] = lines[int(h)].replace("오늘 일정", "다가오는 일정")
+    fixed, more = stock_once(text, snap)
+    notes += more
+    for i, new in fixed.items():
+        if i not in drop:
+            lines[i] = new
     for i in drop:
         lines[i] = None
     blank = "\n".join("" if x is None else x for x in lines)          # 줄 번호를 지키며 다음 검사로

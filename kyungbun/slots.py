@@ -253,6 +253,35 @@ def fill(text: str, table: dict[str, str], names=()) -> tuple[str, str]:
     return out, ""
 
 
+MOVE_UP, MOVE_DOWN = re.compile(r"상승|급등|강세|올랐|오르|반등|뛰"), re.compile(r"하락|급락|약세|내렸|내리|떨어|밀렸|빠졌")
+
+
+def with_pcts(text: str, snap: dict, known: dict[str, dict]) -> tuple[str, str]:
+    """재료 문장의 종목 이름 뒤에 등락률이 없으면 수집 값 '(🔽-2.10%)'을 붙임 (2027-01-01 [F]4) [실제: 12/14 12:30 'HMM이 하락'].
+    값을 모르는 종목이거나 문장의 방향이 값과 반대면 ('', 이유) → 그 줄을 뺌."""
+    from .collect import KR_STOCK_CODES
+    from .validate import _name_pattern
+    from .writer import _fmt_pct
+    out, taken = text, []
+    for n in sorted({*known, *KR_STOCK_CODES}, key=len, reverse=True):
+        m = re.search(_name_pattern(n), out) if n in out else None
+        if not m or any(n in t for t in taken):
+            continue
+        taken.append(n)
+        end = m.start() + m.group(0).find(n) + len(n)
+        after = out[end:end + 24]
+        if re.match(r"\s?\(?\s?[🔺🔽➖]?\s?[+-]?\d+(?:\.\d+)?\s?%", after):
+            continue
+        r = known.get(n)
+        if not r:
+            return "", f"재료에서 뺌: {n} 등락률을 모름 ← '{text[:40]}'"
+        v, word = r["change_pct"], re.split(r"[,.]", out[end:])[0][:20]
+        if (v > 0 and MOVE_DOWN.search(word) and not MOVE_UP.search(word)) or (v < 0 and MOVE_UP.search(word) and not MOVE_DOWN.search(word)):
+            return "", f"재료에서 뺌: {n} 지금 {v:+.2f}% 인데 문장은 반대 ← '{text[:40]}'"
+        out = f"{out[:end]}({_fmt_pct(v)}){out[end:]}"
+    return out, ""
+
+
 def resolve(raw: dict, snap: dict, table: dict[str, str]) -> tuple[dict, list[str]]:
     """AI 칸 → 채워진 칸 {headline, remark, issues/…: [본문 줄], …}, 실패 목록."""
     from .writer import _fmt_pct, _fmt_usd
@@ -264,6 +293,8 @@ def resolve(raw: dict, snap: dict, table: dict[str, str]) -> tuple[dict, list[st
     names = [*known, *(d.get("company", "") for d in snap.get("disclosures") or [])]
 
     uses: list[dict] = []
+    # 같은 기사는 한 섹션에만 ([F]3): 종목 섹션(특징주·강세·약세)이 쓴 기사는 재료에서 뺌
+    stock_news = {x.get("news") for k in ("features", "strong", "weak", "watch_reasons") for x in raw.get(k) or [] if isinstance(x, dict) and known.get(str(x.get("name") or "").strip())}
 
     def put(text):
         got, why = fill(text, table, names)
@@ -298,7 +329,14 @@ def resolve(raw: dict, snap: dict, table: dict[str, str]) -> tuple[dict, list[st
                 if isinstance(i, int) and 0 <= i < len(views) and (t := put(x.get("text"))):
                     rows.append(f"{views[i].get('firm', '')} {views[i].get('name', '')}: {t} ({views[i].get('source', '')})")
             elif k in ("issues", "drivers"):
+                if x.get("news") in stock_news:
+                    continue
                 if source(x.get("news")) and (t := put(x.get("text"))):
+                    if k == "drivers":
+                        t, why = with_pcts(t, snap, known)
+                        if why:
+                            out.setdefault("dropped", []).append(why)
+                            continue
                     rows.append(f"{t} ({source(x.get('news'))})")
             else:                                                     # 종목 + 이유
                 name = str(x.get("name") or "").strip()

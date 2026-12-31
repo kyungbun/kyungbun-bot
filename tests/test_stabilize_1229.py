@@ -97,7 +97,7 @@ def test_I_particle_after_number():
 # ---------- [J]6 특징주 이유 (J) ----------
 def test_J_reason_pct_and_mention_only():
     a = "• HD현대에너지솔루션 🔺+28.60% - 태양광 수주 기대에 15% 안팎으로 상승 (한국경제)"                         # [실제: 12/29 12:30], 매체 [임의]
-    assert writer.fix_reason_pcts(a) == "• HD현대에너지솔루션 🔺+28.60% - 태양광 수주 기대에 상승 (한국경제)"
+    assert writer.fix_reason_pcts(a) == "• HD현대에너지솔루션 🔺+28.60% - 태양광 수주 기대 (한국경제)"
     same = "• HMM 🔺+3.20% - 운임 3.20% 상승 기대 (한국경제)"                                                      # [임의]
     assert writer.fix_reason_pcts(same) == same
     b = "• LG에너지솔루션 🔺+2.10% - 마감 기사에서 강세 종목으로 언급됐습니다 (뉴스1)"                             # 이유 [실제: 12/29 마감], 숫자 [임의]

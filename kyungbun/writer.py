@@ -272,6 +272,30 @@ PRICE_ONLY = re.compile(r"^(?:주가(?:는|가)?\s?|장중\s?|종가\s?|한때\s
                         r"(?:기록|마감|도달|돌파|형성|거래|올라|오르|상승|하락|내려|터치|회복)?[가-힣]*\.?\s*(?:\([^)]*\))?$")
 # 12/29 [J]6 [실제: 12/29 16:00 마감 'LG에너지솔루션·SK스퀘어 - 마감 기사에서 강세 종목으로 언급됐습니다']
 MENTION_ONLY = re.compile(r"언급(?:됐|되었|된|돼|되며|되고)|이름을\s?올(?:렸|린)|거론(?:됐|되었|된)|(?:강세|약세|상승|하락|주목)\s?종목으로\s?(?:꼽|소개|분류)")
+# 2027-01-01 [F]1: 등락·가격·수급 흐름을 말하는 낱말을 모두 지우고 남는 말이 없으면 사유(공시·실적·정책·수주·사건)가 아님
+MOVE_VOCAB = re.compile(r"[🔺🔽➖+\-]?\s?\d[\d,.]*\s?(?:만\s?)?(?:천\s?)?[\d,]*\s?(?:%p|%|원선|원|달러|포인트|만|억|조|배|거래일|일)?(?:대)?|"
+                        r"주가|주식|종목|장중|장\s?초반|장\s?마감|개장|오전|오후|오늘|이날|이틀|사흘|나흘|연일|연속|최근|한때|현재|종가|시가|고가|저가|전일|전날|전\s?거래일|거래|"
+                        r"상승(?:세|폭|률)?|하락(?:세|폭|률)?|강세|약세|급등(?:세)?|급락(?:세)?|반등(?:세)?|오름(?:세)?|내림(?:세)?|상한가|하한가|신고가|신저가|52주|최고(?:가|치)?|최저(?:가|치)?|"
+                        r"기록|마감|출발|돌파|도달|터치|회복|경신|형성|전환|지속|유지|확대|축소|보합|"
+                        r"매수세|매도세|순매수|순매도|외국인|기관|개인|수급|유입|유출|몰리|몰려|쏠리|쏠려|"
+                        r"올라|오르|올랐|올린|내려|내리|내렸|떨어|뛰|뛴|뛰었|빠지|빠졌|밀리|밀렸|보이|보인|보였|나타내|나타냈|이어|이었|거래되|움직|"
+                        r"크게|소폭|대폭|큰|폭|가장|많이|안팎|넘게|이상|가까이|수준|가량|정도|대비|동반|나란히|일제히|각각|모두|함께|계속|다시|또|주목|관심|부각|흐름|중|때|"
+                        r"(?:했|하|됐|되|있|였|이|졌|지|갔|가|왔|오)(?:습니다|입니다|니다|다|며|고|면서|는|던|어|았|었)*|입니다|습니다|니다")
+
+
+def move_only(reason: str, names=()) -> bool:
+    """사유에서 종목 이름·언론사·등락 낱말·조사를 빼고 두 글자 이상 남는 말이 없는가."""
+    t = re.sub(r"\s*\([^()]*\)\s*$", "", reason or "")
+    for n in sorted(names, key=len, reverse=True):
+        t = t.replace(n, " ")
+    left = MOVE_VOCAB.sub(" ", t)
+    return bool(t.strip()) and not [w for w in re.findall(r"[가-힣A-Za-z&]+", left) if len(re.sub(r"(?:으로|에서|까지|부터|은|는|이|가|을|를|에|의|도|로|와|과|만)$", "", w)) >= 2]
+
+
+# '296만' 처럼 단위(원·주·대…)가 빠진 큰 수 [실제: 2026-12-30 10:00 특징주]
+NO_UNIT = re.compile(r"\d[\d,.]*\s?만(?=\s*(?:선|대)?\s*(?:을|를|에|까지|도|으로|돌파|기록|터치|회복|도달|마감|상승|하락|올|내|넘|$|[,.(]))")
+
+
 FEATURE_META = re.compile(r"(?:분석\s?)?기사(?:에서|로|를\s?통해)|(?:상승|하락)\s?마감\s?확인|확인됨|확인\s?(?:\(|$)|데이터(?:에서|로)")
 
 
@@ -295,6 +319,8 @@ def feature_line_problem(line: str) -> str:
         return "가격 서술"                 # 12/28 [I]7: '22만2000원을 기록'은 이유가 아님 → 그 종목을 넣지 않음
     if MENTION_ONLY.search(_reason(body)):
         return "언급만"                    # 12/29 [J]6: '기사에서 강세 종목으로 언급됐습니다'는 이유가 아님 → 그 종목 제외
+    if _reason(body) and move_only(_reason(body), (name.replace("🔺", "").replace("🔽", "").strip(),)):
+        return "등락만"                    # 2027-01-01 [F]1: '강세를 보였다'·'신고가 기록'뿐이면 사유가 아님 → 그 종목 제외
     return ""
 
 
@@ -304,6 +330,8 @@ def feature_quality(line: str) -> list[str]:
     out = []
     if ROUGH_PCT.search(body):
         out.append("등락률은 정확한 숫자로 ('%대' 금지)")
+    if NO_UNIT.search(_reason(body)):
+        out.append(f"단위 없는 숫자 '{NO_UNIT.search(_reason(body)).group(0)}' → 원·주 등 단위를 붙이거나 빼기")
     if FEATURE_META.search(_reason(body)):
         out.append("내부·메타 표현 ('기사에서 … 확인' 등) 금지")
     words = re.findall(r"[가-힣]{2,}", re.sub(r"\([^)]*\)$", "", _reason(body)))
@@ -321,38 +349,41 @@ def drop_bad_features(text: str) -> str:
         if st and not st.startswith(("•", "-", "·")):
             inside = bool(FEATURE_HEAD.search(st))
         elif inside and st.startswith(("•", "-", "·")):
-            if feature_line_problem(st):
-                continue
             line = fix_reason_pcts(line)
+            if feature_line_problem(line) or NO_UNIT.search(_reason(line)):         # 등락률을 뺀 뒤 남는 사유가 없으면 종목째
+                continue
         out.append(line)
     return drop_empty_sections("\n".join(out))
 
 
-REASON_PCT = re.compile(r"\s?(?:장중\s?)?[+-]?\d+(?:\.\d+)?\s?%\s?(?:대|넘게|이상|가까이|안팎|수준|가량|정도|씩)?(?:으로|로|의|에|까지|가량)?\s?")
+MOVED = r"(?:상승|하락|급등|급락|강세|약세|반등|오름세|내림세|오른|오르|올라|올랐|내린|내려|내렸|뛰|뛴|빠졌|빠진|밀렸|밀린|떨어|거래|마감|출발)"
+# 사유 속 '주가 등락률'만: 뒤에 등락 말이 오거나 앞에 '주가'가 온 것. '영업이익 30% 증가'·'지분 10% 인수' 같은 원인의 숫자는 둠
+REASON_PCT = re.compile(r"(?:주가(?:는|가|도)?\s?)?(?:장중\s?|한때\s?)*[🔺🔽]?\s?[+-]?\d+(?:\.\d+)?\s?%\s?(?:대|넘게|이상|가까이|안팎|수준|가량|정도|씩)?(?:까지|으로|로|의|에|가량)?\s?(?:"
+                        + MOVED + r"[가-힣]*(?:\s?(?:중|했다|했습니다|입니다|세를 보였습니다))?)(?P<end>[.,]?)|"
+                        r"주가(?:는|가|도)?\s?[🔺🔽]?\s?[+-]?\d+(?:\.\d+)?\s?%")
+# 앞 낱말이 원인 쪽 지표면 주가 등락률이 아님 ('운임 3.20% 상승', '영업이익 30% 오른')
+CAUSE_METRIC = re.compile(r"(?:운임|이익|순익|매출|실적|수출|수입|판매량?|수주|단가|가격|판가|원가|유가|금리|환율|지수|요금|배당금?|생산|출하|점유율|물량|거래량|수요|공급|관세|[가-힣]+(?:률|율|액))(?:이|가|은|는|을|를|도)?\s?$")
+TRAIL = re.compile(r"\s*(?:에|으로|로|며|고|하며|하고|,)$")
 
 
 def fix_reason_pcts(line: str) -> str:
-    """12/29 [J]6 (종류 J): 특징주 이유 문장 속 등락률이 그 줄의 지금 등락률과 다르면 그 숫자를 지움
-    [실제: 12/29 12:30 'HD현대에너지솔루션 🔺+28.60% - … 15% 안팎으로 상승']."""
+    """특징주 이유 문장 속 주가 등락률은 지움: 지금 값과 다르면 틀린 값, 같으면 되풀이 (2027-01-01 [F]2, 전엔 다른 것만)
+    [실제: 12/29 12:30 'HD현대에너지솔루션 🔺+28.60% - … 15% 안팎으로 상승', 12/30 10:00 사유 안 등락률 반복 3줄]."""
     body = line.strip().lstrip("•-· ")
     parts = re.split(r"(\s[-–—]\s)", body, maxsplit=1)
-    if len(parts) < 3:
+    if len(parts) < 3 or not PCT.search(parts[0]):
         return line
     head, sep, reason = parts
-    now = PCT.search(head)
-    if not now:
+    src = re.search(r"\s*\([^()]*\)\s*$", reason)
+    core, tail = (reason[: src.start()], src.group(0)) if src else (reason, "")
+    new = re.sub(r"\s{2,}", " ", REASON_PCT.sub(
+        lambda m: m.group(0) if CAUSE_METRIC.search(core[: m.start()]) else (m["end"] or " "), core)).strip()
+    if new == core.strip():
         return line
-    cur = abs(float(re.sub(r"[^\d.]", "", now.group(0))))
-
-    def rep(m: re.Match) -> str:
-        v = abs(float(re.search(r"\d+(?:\.\d+)?", m.group(0)).group(0)))
-        return m.group(0) if abs(v - cur) <= 0.05 else " "
-    new = re.sub(r"\s{2,}", " ", REASON_PCT.sub(rep, reason)).strip()
-    if new == reason:
-        return line
+    new = TRAIL.sub("", new.rstrip(" ,."))
     lead = line[: len(line) - len(line.lstrip())]
     bullet = line.strip()[0] if line.strip()[0] in "•-·" else ""
-    return f"{lead}{bullet + ' ' if bullet else ''}{head}{sep}{new}"
+    return f"{lead}{bullet + ' ' if bullet else ''}{head}{sep}{new}{tail}"
 
 
 CAL_FAILED = "일정을 불러오지 못했습니다"
@@ -892,7 +923,7 @@ class TemplateWriter:
             r = remarks.pick(mood, path=remarks.file_for(kind), market="us" if kind in US_MAX_CHARS else "kr")
             text = text.replace(remarks.MARK, f"{remarks.MARK} {r}", 1)
             set_fact(snap, None, r, [], by_code=True)
-        snap["tidy_notes"] = notes
+        snap["tidy_notes"] = ((slots_ or {}).get("dropped") or []) + notes
         return text
 
     @staticmethod

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kyungbun import facts, phrases, releases, remarks, tidy, usnews, validate, writer
+from kyungbun import facts, phrases, releases, remarks, slots, tidy, usnews, validate, writer
 from kyungbun.sources import grade, news
 
 ROWS = yaml.safe_load((Path(__file__).parent / "fixtures" / "real_failures.yaml").read_text(encoding="utf-8"))
@@ -70,7 +70,20 @@ def tidy_line(x):
     return "drop" if x["text"] not in tidy.run(_draft(x), snap_of(x))[0] else "pass"
 
 
-RUN = {"source": source, "event": event, "tidy_line": tidy_line, "release": release, "revised": revised, "remark": remark, "repeat": repeat, "headline": headline, "tidy": tidied}
+def feature(x):
+    out = writer.drop_bad_features(f"제목\n인사\n\n🔥 오늘의 특징주\n{x['text']}")
+    got = next((ln for ln in out.split("\n") if ln.startswith("•")), None)
+    return "drop" if got is None else "pass" if got == x["text"] else got
+
+
+def material(x):
+    snap = snap_of(x)
+    got, why = slots.with_pcts(x["text"], snap, slots.stocks(snap))
+    assert bool(why) == (not got)
+    return got or "drop"
+
+
+RUN = {"feature": feature, "material": material, "source": source, "event": event, "tidy_line": tidy_line, "release": release, "revised": revised, "remark": remark, "repeat": repeat, "headline": headline, "tidy": tidied}
 
 
 @pytest.mark.parametrize("x", ROWS, ids=[r["id"] for r in ROWS])

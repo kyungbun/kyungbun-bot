@@ -1115,7 +1115,7 @@ def check_same_article(text: str) -> list[str]:
     약세 종목 하나금융·신한지주가 같은 기사]). 같은 언론사 + 주제 낱말 2개 이상 겹침으로 판단."""
     secs = _sections(text)
     mats = [ln for h, ls in secs.items() if "재료" in h for ln in ls]
-    stocks = [ln for h, ls in secs.items() if re.search(r"강세|약세", h) for ln in ls]
+    stocks = [ln for h, ls in secs.items() if re.search(r"강세|약세|특징주", h) for ln in ls]
     out = []
     for m in mats:
         ms = _SRC_TAIL.search(m.strip())

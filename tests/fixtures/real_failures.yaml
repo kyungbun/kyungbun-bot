@@ -44,3 +44,14 @@
 - {id: E-1230-tikr, day: '2026-12-30', kind: us_close, check: source, expect: drop, text: TIKR.com}
 - {id: E-ok-sources, day: '2026-12-29', kind: midday, check: source, expect: pass, text: 한국경제}
 - {id: E-deal-small, day: '2026-12-17', kind: morning, check: event, expect: drop, made: true, text: 가나전자 인수 협상 결렬 공식화 소식, sources: [오피니언뉴스, 뉴스로드], note: '[임의] 지정학이 아니어도 주요 매체 1곳 필요'}
+# ---------- [F] 특징주·종목 서술 ----------
+- {id: F-1229-hd, day: '2026-12-29', kind: midday, check: feature, expect: fix, text: '• HD현대에너지솔루션 🔺+28.60% - 태양광 수주 기대에 15% 안팎으로 상승 (한국경제)', to: '• HD현대에너지솔루션 🔺+28.60% - 태양광 수주 기대 (한국경제)', note: "종목·등락률·'15% 안팎으로 상승' [실제], 사유·매체 [임의]"}
+- {id: F-1229-mention, day: '2026-12-29', kind: closing, check: feature, expect: drop, text: '• LG에너지솔루션 🔺+2.10% - 마감 기사에서 강세 종목으로 언급됐습니다 (뉴스1)', note: '이유 [실제], 숫자·매체 [임의]'}
+- {id: F-1228-price, day: '2026-12-28', kind: closing, check: feature, expect: drop, text: '• 셀트리온 🔺+3.26% - 22만2000원을 기록 (머니투데이)', note: '이유 [실제], 숫자·매체 [임의]'}
+- {id: F-1230-unit, day: '2026-12-30', kind: early, check: feature, expect: drop, text: '• 가나전자 🔺+4.10% - 신제품 공개에 296만을 돌파 (한국경제)', note: "'296만' [실제], 나머지 [임의]"}
+- {id: F-move-only, day: '2026-12-29', kind: closing, check: feature, expect: drop, made: true, text: '• 가나전자 🔺+4.10% - 외국인 매수세에 강세를 보였다 (한국경제)', note: '[임의]'}
+- {id: F-same-pct, day: '2026-12-30', kind: early, check: feature, expect: fix, made: true, text: '• 가나전자 🔺+4.10% - 공급 계약 공시에 4.10% 상승 (한국경제)', to: '• 가나전자 🔺+4.10% - 공급 계약 공시 (한국경제)', note: '사유 안 등락률 반복 3줄 [실제: 12/30 10:00, 원문 없음], 문장 [임의]'}
+- {id: F-ok-cause-pct, day: '2026-12-30', kind: early, check: feature, expect: pass, made: true, text: '• 가나전자 🔺+4.10% - 3분기 영업이익 30% 증가 (한국경제)', note: '[임의] 원인의 숫자는 둠'}
+- {id: F-1214-hmm, day: '2026-12-14', kind: midday, check: material, expect: fix, text: HMM이 하락, to: 'HMM(🔽-2.10%)이 하락', snap: {watch_stocks: [{name: HMM, change_pct: -2.10}]}, note: '문장 [실제], 등락률 [임의]'}
+- {id: F-hmm-unknown, day: '2026-12-14', kind: midday, check: material, expect: drop, text: HMM이 하락, note: '등락률을 모를 때 [임의]'}
+- {id: F-hmm-opposite, day: '2026-12-14', kind: midday, check: material, expect: drop, made: true, text: HMM이 하락, snap: {watch_stocks: [{name: HMM, change_pct: 1.20}]}, note: '[임의] 지금 값과 방향이 반대'}
