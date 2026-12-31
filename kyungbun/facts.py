@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from dataclasses import asdict, dataclass
 
-from . import basis, remarks
+from . import basis, remarks, tidy
 
 # 지수 성격 (요청 [B]1): 같은 성격끼리, 또는 성격을 정확히 붙여서만 비교
 CHARACTER = {"^GSPC": "대형주", "^DJI": "대형주", "^RUT": "중소형주", "KOSDAQ": "중소형주", "^KQ11": "중소형주", "^SOX": "업종"}
@@ -356,6 +356,7 @@ def select(snap: dict, body: str = "", recent: list[str] | None = None) -> tuple
     keep, out = [], []
     for f in candidates(snap):
         why = ("본문에 이미 있음" if in_body(f, body) else
+               "본문에 두 번 나온 사실" if body and tidy.stale(f.text, body, snap) else
                "최근 5개 한마디와 같은 유형·주체" if any(repeats(f, r) for r in recent) else
                "전날 같은 시간대와 같은 유형" if before and repeats(f, before, any_subject=True) else "")
         if why:

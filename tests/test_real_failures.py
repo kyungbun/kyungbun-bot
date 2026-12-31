@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kyungbun import facts, phrases, remarks
+from kyungbun import facts, phrases, remarks, tidy, validate, writer
 
 ROWS = yaml.safe_load((Path(__file__).parent / "fixtures" / "real_failures.yaml").read_text(encoding="utf-8"))
 MARK = "🐱 경분이 한마디: "
@@ -21,7 +21,29 @@ def repeat(x):
     return "drop" if any(facts.repeats(f, r) for r in x["recent"]) and remarks.frame_repeat(x["text"], x["recent"]) else "pass"
 
 
-RUN = {"remark": remark, "repeat": repeat}
+def snap_of(x):
+    return {"kind": x["kind"], "as_of": f"{x['day']} 08:00 KST", **(x.get("snap") or {})}
+
+
+def headline(x):
+    return "fail" if writer.headline_problems(x["text"], snap_of(x)) else "pass"
+
+
+def _draft(x):
+    return f"제목\n인사말입니다.\n\n{x['head']}\n• {x['text']}\n\n{MARK}조용한 하루였습니다."
+
+
+def tidied(x):
+    """작성 직후 다듬기에서 지워지는가. 지워진다면 고친 글에 남아 있어도 검증에서 ❌ 여야 함."""
+    text, notes = tidy.run(_draft(x), snap_of(x))
+    gone = x["text"] not in text
+    assert gone == bool(notes) and (not gone or x["head"] not in text)          # 남는 줄이 없으면 제목째
+    raw = validate.check_schedule_lines(_draft(x), snap_of(x)) + validate.check_checkpoint_info(_draft(x), snap_of(x))
+    assert bool(raw) == gone
+    return "drop" if gone else "pass"
+
+
+RUN = {"remark": remark, "repeat": repeat, "headline": headline, "tidy": tidied}
 
 
 @pytest.mark.parametrize("x", ROWS, ids=[r["id"] for r in ROWS])

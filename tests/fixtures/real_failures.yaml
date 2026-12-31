@@ -18,3 +18,14 @@
 - {id: B-ok-1215-closing, day: '2026-12-15', kind: closing, check: remark, expect: pass, text: '코스피와 코스닥이 13:31 같은 시각에 저점을 찍었습니다.', note: "'13:31 동시 저점' [실제: 12/15 마감], 문장은 옮겨 적은 꼴"}
 - {id: B-ok-1218-closing, day: '2026-12-18', kind: closing, check: remark, expect: pass, made: true, text: '코스피 이번 주 +1.10%, 코스닥 이번 주 +0.40%입니다.', note: "사용자가 맞다고 한 유형 '12/18 마감 주간 상승률'. 원문은 저장소에 없어 문장·숫자 [임의]"}
 - {id: B-ok-1230-early, day: '2026-12-30', kind: early, check: remark, expect: pass, made: true, text: '오늘 장중까지 더한 이번 주 코스피 수급 합계는 외국인 -1조 200억, 기관 +8,300억, 개인 +1,900억입니다.', note: "사용자가 맞다고 한 유형 '12/30 10:00 주간 합계'. 원문은 저장소에 없어 문장·숫자 [임의]"}
+# ---------- [C] 본문 문장 ----------
+- {id: C-1215-early, day: '2026-12-15', kind: early, check: headline, expect: fail, text: '간밤 미국장을 반영한 모습이라 이후 수급에 따라 달라질 수 있습니다.', note: "'…반영한 모습이라 이후 수급에 따라 달라질 수 있습니다' [실제], 앞부분 [임의]"}
+- {id: C-1216-morning, day: '2026-12-16', kind: morning, check: headline, expect: fail, text: '미국 물가·소비 지표를 앞둔 가운데 코스피는 보합권입니다.', snap: {today_events: ['22:30 🇺🇸 미국 소매판매'], tomorrow_events: []}, note: "'미국 물가·소비 지표를 앞둔' [실제], 뒷부분·일정 [임의] (PPI 는 전날 발표돼 일정에 없음)"}
+- {id: C-ok-1216-morning, day: '2026-12-16', kind: morning, check: headline, expect: pass, made: true, text: '미국 소비 지표를 앞두고 코스피는 보합권입니다.', snap: {today_events: ['22:30 🇺🇸 미국 소매판매']}, note: '[임의]'}
+- {id: C-1214-morning, day: '2026-12-14', kind: morning, check: tidy, expect: drop, head: '🇰🇷 오늘 국장 체크포인트', text: '코스피 5,064.32 (🔽-5.36%) · 코스닥 742.10', note: "코스피 값 [실제: docs/verification_log.md 12/14 아침], 코스닥 값 [임의]"}
+- {id: C-1228-morning, day: '2026-12-28', kind: morning, check: tidy, expect: drop, head: '🇰🇷 오늘 국장 체크포인트', text: '오늘은 이번 주 거래일 범위 밖의 일정도 함께 보입니다.'}
+- {id: C-1228-closing, day: '2026-12-28', kind: closing, check: tidy, expect: drop, head: '👀 이번 주 남은 일정', text: '코스피는 장중 고점에서 밀려 마감했습니다.', note: "일정 섹션에 본문 요약이 들어간 꼴 [실제], 문장 [임의: 원문은 저장소에 없음]"}
+- {id: C-1229-closing, day: '2026-12-29', kind: closing, check: tidy, expect: drop, head: '👀 내일 체크포인트', text: '외국인이 순매도를 이어갈지 살펴볼 지점입니다.', note: "본문 반복(외국인 방향) [실제: 유형], 문장 [임의: 원문은 저장소에 없음]"}
+- {id: C-ok-schedule, day: '2026-12-18', kind: morning, check: tidy, expect: pass, head: '⏳ 다가오는 주요 일정', text: '12/23(수) 22:30 🇺🇸 미국 근원 PCE 물가 (D-5)'}
+- {id: C-ok-1209-closing, day: '2026-12-09', kind: closing, check: tidy, expect: pass, head: '👀 내일 체크포인트', text: 'FOMC 금리 결정 12/10(목) 04:00'}
+- {id: C-ok-watch, day: '2026-12-29', kind: morning, check: tidy, expect: pass, made: true, head: '🇰🇷 오늘 국장 체크포인트', text: '외국인 순매도가 오늘도 이어지는지 확인할 부분입니다.', note: '[임의]'}

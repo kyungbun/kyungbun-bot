@@ -14,7 +14,7 @@ import anthropic
 
 from . import josa
 
-from . import basis as basis_mod, facts, phrases, remarks, slots, usage
+from . import basis as basis_mod, facts, phrases, remarks, slots, tidy, usage
 from .sources import yahoo
 from .mood import MONDAY_WORD, MOODS, WEEKLY_LINES
 
@@ -490,6 +490,12 @@ def finalize(text: str, snap: dict | None = None) -> str:
     return text
 
 
+def headline_problems(head: str, snap: dict) -> list[str]:
+    """첫 문장: 금지 문구(전망 꼬리 포함) + '앞둔/앞두고' 일정이 오늘·내일 일정에 있는가 ([C]1)."""
+    from .validate import check_ahead_events
+    return [h.text for h in phrases.check(head)] + check_ahead_events(f"제목\n{head}", snap)
+
+
 def remark_problems(got: dict, cands: list, recent: list[str]) -> list[str]:
     """AI 한마디가 고른 사실 후보와 어긋난 점 ([B]4). 후보가 없으면 묻지 않았으므로 비움 → 문장 모음."""
     text = got.get("remark") or ""
@@ -637,7 +643,8 @@ class ClaudeWriter:
         path = remarks.file_for(kind)
         recent, retry, got, last = remarks.recent(path=path), None, None, None
         blank = {"headline": "", "remark": remarks.MARK}                       # 숫자 줄만 있는 본문 → 이미 있는 사실은 후보에서 뺌
-        cands, cut = facts.select(snap, TemplateWriter().write(snap, mood, blank))
+        numbers = TemplateWriter().write(snap, mood, blank)
+        cands, cut = facts.select(snap, numbers)
         for attempt in range(2):
             user, table = slots.prompt(snap, mood, recent, retry, cands)
             try:
@@ -646,16 +653,21 @@ class ClaudeWriter:
                 retry, last = [f"{e} (JSON 하나만 출력)"], e
                 continue
             got, fails = slots.resolve(raw, snap, table)
-            hits = [h.text for h in phrases.check(got["headline"])]
+            hits = headline_problems(got["headline"], snap)
             bad = remark_problems(got, cands, facts.recent_for(snap))
+            if got.get("remark") and tidy.stale(got["remark"], numbers + "\n" + got["headline"], snap):
+                bad.append("첫 문장·본문에 이미 두 번 나온 사실")
             retry = fails + hits + [f"한마디: {p}" for p in bad]
             if not retry:
                 break
         if got is None:
             raise RuntimeError(f"AI 문장 칸을 받지 못함: {last}")
         snap["slot_notes"] = [f"AI 문장 규칙 위반: {r}" for r in retry or []]
+        if hits:                                                                # [C]1: 첫 문장도 두 번 어긋나면 코드 인사말
+            got["headline"] = ""
         fact = next((c for c in cands if c.id == got.get("remark_id")), cands[0] if cands else None)
         if bad:                                                                 # [B]4: 두 번 어긋남 → 후보에서 코드가 만든 문장
+            fact = next((c for c in [fact, *cands] if c and not tidy.stale(c.text, numbers + "\n" + got["headline"], snap)), None)
             got["remark"] = fact.text if fact else ""
         set_fact(snap, fact if got.get("remark") else None, got.get("remark"), cut, by_code=bool(bad))
         text = TemplateWriter().write(snap, mood, got)
@@ -873,9 +885,14 @@ class TemplateWriter:
     def write(self, snap: dict, mood: str, slots_: dict | None = None) -> str:
         kind = snap["kind"]
         text = self._us(snap, mood, slots_) if kind in US_MAX_CHARS else self._kr(snap, mood, slots_)
-        if slots_ is None:
-            return finalize(text, snap)
-        return finalize(slots.arrange(text, kind), snap)
+        text = finalize(text if slots_ is None else slots.arrange(text, kind), snap)
+        text, notes = tidy.run(text, snap)                 # 2027-01-01 [C]: 정보 없는 체크포인트·일정 아닌 줄·세 번째 반복은 지움
+        if re.search(re.escape(remarks.MARK) + r"\s*(?:\n|$)", text) and (slots_ or {}).get("remark") != remarks.MARK:
+            r = remarks.pick(mood, path=remarks.file_for(kind), market="us" if kind in US_MAX_CHARS else "kr")
+            text = text.replace(remarks.MARK, f"{remarks.MARK} {r}", 1)
+            set_fact(snap, None, r, [], by_code=True)
+        snap["tidy_notes"] = notes
+        return text
 
     @staticmethod
     def _greeting(slots_, fallback: str) -> str:

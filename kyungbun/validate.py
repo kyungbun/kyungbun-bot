@@ -10,7 +10,7 @@ import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import josa, numuse, phrases, writer
+from . import josa, numuse, phrases, tidy, writer
 from .sources import yahoo
 from .freshness import MAX_AGE_HOURS
 
@@ -1286,7 +1286,8 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     from . import usnews
     out += usnews.check_moves(text, snap)[1]
     out += snap.get("release_warnings") or []
-    out += snap.get("slot_notes") or []
+    out += (snap.get("slot_notes") or []) + (snap.get("tidy_notes") or [])
+    out += [f"같은 사실이 세 번 이상({f}): '{s[:40]}' → 빼기" for _, s, f in tidy.third_times(text, snap)]     # [C]4 (고친 글)
     out += snap.get("price_warnings") or []
     out += snap.get("source_warnings") or []
     out += forecast_previous_warnings(text, snap)
@@ -1800,8 +1801,6 @@ def check_week_wrap_numbers(text: str, snap: dict) -> list[str]:
     return out
 
 
-SCHED_HEAD = re.compile(r"남은\s?일정|주요\s?일정|^[📅⏳👀]\s?(?:[^\n]*\s)?일정(?:\s?\(|$)|일정\s?\(")
-SCHED_LINE = re.compile(r"\d{1,2}/\d{1,2}|\d{1,2}:\d{2}|D-\d|\([월화수목금토일]\)|[월화수목금토일]요일|오늘\s?밤|내일|새벽|불러오지\s?못했|일정이\s?없습니다")
 
 
 def check_schedule_lines(text: str, snap: dict | None = None) -> list[str]:
@@ -1809,23 +1808,20 @@ def check_schedule_lines(text: str, snap: dict | None = None) -> list[str]:
     [실제: 12/28 16:00 마감 '👀 이번 주 남은 일정'에 반도체 규제 해석·장중 흐름·환율/선물 요약 3줄]."""
     out = []
     for head, lines in _sections(text).items():
-        if not SCHED_HEAD.search(head) or "체크포인트" in head or "주목" in head:
+        if not tidy._is_sched(head):
             continue
         for ln in lines:
-            if not SCHED_LINE.search(ln):
+            if not tidy.is_schedule_row(ln):
                 out.append(f"일정 섹션에 일정이 아닌 줄: '{ln[:40]}' ({head[:20]}) → 일정만, 없으면 섹션째 빼기")
     return out
 
 
-CP_EVENT = re.compile(r"FOMC|CPI|PPI|PCE|GDP|ISM|PMI|JOLTS|ADP|고용|실업|소매판매|금리\s?결정|의사록|회의|기자회견|연설|청문회|"
-                      r"만기|휴장|폐장|배당|실적|발표|상장|공모|입찰|선거|정상회담|옵션|선물\s?만기|리밸런싱")
 CP_GENERIC = {"코스피", "코스닥", "외국인", "기관", "개인", "반도체", "환율", "원/달러", "미국", "국내", "증시", "선물"}
 
 
 def check_checkpoint_info(text: str, snap: dict | None = None) -> list[str]:
     """12/28 [I]3 (종류 J): 체크포인트 줄마다 숫자·일정·종목 중 하나는 있어야 함 (정보 없는 문장 금지)
     [실제: 12/28 07:45 아침 체크포인트 '…이번 주 거래일 범위 밖의 일정도 함께 보입니다']."""
-    names = {n for n in _snap_names(snap or {}) if len(n) >= 2 and n not in CP_GENERIC}
     out = []
     for head, lines in _sections(text).items():
         if "체크포인트" not in head and "주목하는 포인트" not in head:
@@ -1834,11 +1830,8 @@ def check_checkpoint_info(text: str, snap: dict | None = None) -> list[str]:
             out += [f"내일 체크포인트에 내일 일정·데이터 없는 줄: '{ln[:40]}' → 내일 일정·지표를 넣거나 줄 빼기(없으면 섹션 생략)"
                     for ln in lines if not writer.tomorrow_point(ln, snap)]
             continue
-        for ln in lines:
-            body = ln.lstrip("•-·🇰🇷 ").strip()
-            if re.search(r"\d", body) or CP_EVENT.search(body) or any(n in body for n in names):
-                continue
-            out.append(f"체크포인트에 정보 없는 줄: '{ln[:40]}' → 숫자·일정·종목 중 하나를 넣거나 줄 빼기")
+        out += [f"체크포인트에 정보 없는 줄: '{ln[:40]}' → 앞으로의 일정이나 확인할 데이터를 넣거나 줄 빼기"      # 2027-01-01 [C]2: 숫자만으로는 부족
+                for ln in lines if not tidy.forward_point(ln, snap or {})]
     return out
 
 
@@ -2193,6 +2186,8 @@ def check_us_kind(text: str, snap: dict, judge=None, attribution_judge=None) -> 
     fails += check_repro_block(text, snap)
     fails += check_calendar_labels(text)
     fails += check_calendar_failed(text, snap)
+    fails += check_schedule_lines(text, snap)         # 2027-01-01 [C]2·3: 미국 종류도
+    fails += check_checkpoint_info(text, snap)
     fails += check_ahead_events(text, snap)
     fails += check_same_article(text)
     fails += check_night_futures(text, snap)

@@ -28,7 +28,7 @@ LINE = "[{\"text\": 한 줄, \"news\": 기사 번호}]"
 SPEC: dict[str, dict[str, str]] = {
     "morning": {"headline": HEAD, "issues": f"미국장을 움직인 이슈 1~2개 {LINE} (us_market 이 true 인 기사만)",
                 "experts": "전문가 발언 요약 최대 4명 [{\"i\": 전문가 번호, \"text\": 한 줄 요약}]",
-                "checkpoints": "오늘 국장 체크포인트 3개 이내 [문장] (미국장 흐름이 이어질 업종, 일정·수급에서 볼 것)", "remark": REMARK},
+                "checkpoints": "오늘 국장 체크포인트 3개 이내 [문장] (줄마다 오늘·내일 일정 이름이나 장중에 확인할 데이터 이름 하나 이상. 이미 나온 숫자만 옮긴 줄은 쓰지 않는다)", "remark": REMARK},
     "early": {"headline": HEAD.replace("두 문장 이내", "한 문장"), "features": f"특징주 2~3개 {ITEM}", "remark": REMARK.replace("1~2문장", "한 문장")},
     "midday": {"headline": HEAD, "drivers": f"오전장을 움직인 재료 2개 이내 {LINE} (사건만. 종목 등락·채권 기사·stock_only 기사 제외)",
                "strong": f"오전 강세 종목 3개 이내 {ITEM} (+3% 이상)", "weak": f"오전 약세 종목 2개 이내 {ITEM}",
