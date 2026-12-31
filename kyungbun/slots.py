@@ -22,14 +22,14 @@ HOLE = re.compile(r"\{([^{}=]+?)(?:=[^{}]*)?\}")
 
 # 종류별로 AI 가 쓰는 칸: 이름 → 설명
 HEAD = "첫 인사(헤드라인). 두 문장 이내, 그날 숫자로 시장 분위기를 담담하게"
-REMARK = "경분이 한마디 1~2문장"
+REMARK = "{\"id\": [한마디 사실 후보] 번호 하나, \"text\": 그 사실만 옮긴 1~2문장}"
 ITEM = "[{\"name\": 종목 이름, \"reason\": 이유(사건만), \"news\": 기사 번호}]"
 LINE = "[{\"text\": 한 줄, \"news\": 기사 번호}]"
 SPEC: dict[str, dict[str, str]] = {
     "morning": {"headline": HEAD, "issues": f"미국장을 움직인 이슈 1~2개 {LINE} (us_market 이 true 인 기사만)",
                 "experts": "전문가 발언 요약 최대 4명 [{\"i\": 전문가 번호, \"text\": 한 줄 요약}]",
                 "checkpoints": "오늘 국장 체크포인트 3개 이내 [문장] (미국장 흐름이 이어질 업종, 일정·수급에서 볼 것)", "remark": REMARK},
-    "early": {"headline": HEAD.replace("두 문장 이내", "한 문장"), "features": f"특징주 2~3개 {ITEM}", "remark": "경분이 한마디 한 문장"},
+    "early": {"headline": HEAD.replace("두 문장 이내", "한 문장"), "features": f"특징주 2~3개 {ITEM}", "remark": REMARK.replace("1~2문장", "한 문장")},
     "midday": {"headline": HEAD, "drivers": f"오전장을 움직인 재료 2개 이내 {LINE} (사건만. 종목 등락·채권 기사·stock_only 기사 제외)",
                "strong": f"오전 강세 종목 3개 이내 {ITEM} (+3% 이상)", "weak": f"오전 약세 종목 2개 이내 {ITEM}",
                "experts": "전문가 발언 요약 최대 2명 [{\"i\": 전문가 번호, \"text\": 한 줄 요약}]",
@@ -41,7 +41,7 @@ SPEC: dict[str, dict[str, str]] = {
                "checkpoints": "다음 주 주목하는 포인트 3개 이내 [문장]. 한 줄은 '🇰🇷'로 시작하는 한국 시장 포인트", "remark": REMARK},
     "us_close": {"headline": HEAD, "watch_reasons": f"빅테크·관심주 중 이유가 기사로 확인되는 것 {ITEM}",
                  "features": f"특징주 2~3개 {ITEM} (빅테크·관심주 줄에 이유를 쓴 종목 제외)", "remark": REMARK},
-    "us_pre": {"headline": HEAD.replace("두 문장 이내", "한 문장") + " (개장 후 방향 단정 금지)", "remark": "경분이 한마디 한 문장"},
+    "us_pre": {"headline": HEAD.replace("두 문장 이내", "한 문장") + " (개장 후 방향 단정 금지)", "remark": REMARK.replace("1~2문장", "한 문장")},
     "us_weekly": {"headline": HEAD, "issues": f"이번 주 이슈 2~3개 {LINE}", "remark": REMARK},
 }
 LIMIT = {"morning": {"issues": 2, "experts": 4, "checkpoints": 3}, "early": {"features": 3},
@@ -155,8 +155,8 @@ def news_list(snap: dict) -> list[dict]:
     return [n for n in snap.get("news") or [] if n.get("title")][:40]
 
 
-def prompt(snap: dict, mood: str, recent_remarks: list[str], retry: list[str] | None = None) -> tuple[str, dict[str, str]]:
-    """(사용자 프롬프트, 자리표시자 표)."""
+def prompt(snap: dict, mood: str, recent_remarks: list[str], retry: list[str] | None = None, cands=()) -> tuple[str, dict[str, str]]:
+    """(사용자 프롬프트, 자리표시자 표). cands: 한마디 사실 후보 (facts.select). 없으면 한마디 칸을 묻지 않고 코드 문장을 씀."""
     from .mood import MOODS
     from .writer import time_rule
     kind = snap["kind"]
@@ -195,12 +195,14 @@ def prompt(snap: dict, mood: str, recent_remarks: list[str], retry: list[str] | 
             for i, t in enumerate(snap.get("flow_turns") or [], 1) if (t.get("days") or 0) >= 2][:2]
     if must:
         lines += ["", "[헤드라인에 꼭 넣을 것] 코스피 등락률, " + ", ".join(must)]
-    if (snap.get("week_wrap") or {}).get("lines"):
-        lines += ["", "[한마디] 이번 주 마지막 거래일: ww* 값(이번 주 지수 등락·주체별 합계)으로 주간 정리를 쓴다"]
+    if cands:
+        from . import facts as _facts
+        val.update(_facts.table(cands))
+        lines += ["", "[한마디 사실 후보] 하나만 골라 id 를 적고, 그 줄의 주체·기간·방향과 자리표시자만 쓴다"] + _facts.listing(cands)
     if snap.get("people"):
         lines += ["", f"[이름] {json.dumps(snap['people'], ensure_ascii=False)}"]
     lines += ["", "아래 칸만 채운 JSON 하나를 출력한다. 쓸 내용이 없으면 빈 목록 []."]
-    lines += [f'"{k}": {v}' for k, v in SPEC[kind].items()]
+    lines += [f'"{k}": {v}' for k, v in SPEC[kind].items() if k != "remark" or cands]
     if retry:
         lines += ["", "앞서 낸 답의 이 문장들이 규칙에 어긋났다. 고쳐서 JSON 전체를 다시 낸다:"] + [f"- {r}" for r in retry[:10]]
     return "\n".join(lines), val
@@ -217,8 +219,8 @@ def parse(raw: str, kind: str) -> dict:
     if not m:
         raise ValueError("AI 응답에 JSON 이 없음")
     got = json.loads(m.group(0))
-    if not isinstance(got, dict) or not str(got.get("headline") or "").strip() or not str(got.get("remark") or "").strip():
-        raise ValueError("AI 응답 JSON 에 headline·remark 가 없음")
+    if not isinstance(got, dict) or not str(got.get("headline") or "").strip():
+        raise ValueError("AI 응답 JSON 에 headline 이 없음")
     return {k: got.get(k) for k in SPEC[kind]}
 
 
@@ -276,8 +278,10 @@ def resolve(raw: dict, snap: dict, table: dict[str, str]) -> tuple[dict, list[st
         return news[i].get("source", "") if ok else ""
     for k in SPEC[kind]:
         v = raw.get(k)
+        if k == "remark" and isinstance(v, dict):                     # {"id": 사실 후보, "text": 문장}
+            out["remark_id"], v = str(v.get("id") or "").strip(), v.get("text")
         if k in ("headline", "remark"):
-            out[k] = put(v)
+            out[k] = put(v) if v or k == "headline" else ""
             continue
         rows = []
         for x in (v if isinstance(v, list) else [])[: LIMIT.get(kind, {}).get(k, 5)]:

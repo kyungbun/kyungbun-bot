@@ -412,6 +412,25 @@ def check_remark_tone(text: str, snap: dict) -> list[str]:
     return out
 
 
+def check_remark_fact(text: str, snap: dict) -> list[str]:
+    """2027-01-01 [B]4: 한마디가 근거로 삼은 사실 후보(snap['remark_fact'])와 숫자·주체·기간·방향이 같은가.
+    관리자가 답장으로 아예 다른 문장으로 바꿨으면(70% 미만 비슷) 대조할 후보가 없으므로 말투·숫자 검사만."""
+    import difflib
+
+    from . import facts, remarks
+    f = (snap or {}).get("remark_fact")
+    rem = remarks.extract(text)
+    if not f or not rem:
+        return []
+    fact = facts.Fact(**{k: tuple(v) if isinstance(v, list) else v for k, v in f.items() if k not in ("remark", "by_code")})
+    if difflib.SequenceMatcher(None, rem, f.get("remark") or "").ratio() < 0.7:
+        return []
+    out = facts.problems(rem, fact)
+    if out and any(not facts.problems(rem, c) for c in facts.candidates(_corrected(text, snap))):     # 고침 명령대로 다시 계산한 문장
+        return []
+    return [f"한마디 사실 대조: {p}" for p in out]
+
+
 def remark_ending_warnings(text: str, snap: dict | None) -> list[str]:
     """검수 경고: 최근 발송 한마디 5개와 같은 끝맺음 (12/14 결정: 실패 → 경고, 1주일 관찰)."""
     from . import remarks
@@ -1255,7 +1274,10 @@ def warnings(text: str, snap: dict | None) -> list[str]:
     out += check_flow_turn(text, snap)
     out += check_headline_index(text, snap)
     from . import ledger
-    out += ledger.check(text, snap.get("ledger"))     # 안정화 F: 하루 문장 장부 + 섹션끼리
+    told = ledger.check(text, snap.get("ledger"))     # 안정화 F: 하루 문장 장부 + 섹션끼리
+    if (snap.get("remark_fact") or {}).get("type") == "two_markets":     # [B]: 두 시장을 맞댄 새 사실은 수급 블록 되풀이가 아님
+        told = [w for w in told if not w.startswith("한마디가 수급 블록 숫자를")]
+    out += told
     out += valuation_warnings(text, snap)
     out += check_day_scope(text) + check_futures_times(text, snap, "warn") + repeat.week_end_repeat(text, snap)      # 새로 넣거나 넓힌 문장 검사 (⚠️ 만)
     out += check_us_close_base(text, snap)            # 12/24 긴급 [1]
@@ -1759,7 +1781,7 @@ def check_remark_week(text: str, snap: dict) -> tuple[list[str], list[str]]:
     nums = [f"{i['pct']:+.2f}%" for i in ww.get("indexes") or []] + [
         f"{abs(v):,}억" for f in ww.get("flows") or [] for k, v in f.items() if k in ("외국인", "기관", "개인")]
     warns = []
-    if ww.get("lines") and not any(n.lstrip("+") in rm for n in nums):
+    if ww.get("lines") and ((snap or {}).get("remark_fact") or {}).get("remark") != rm.strip() and not any(n.lstrip("+") in rm for n in nums):   # 후보를 골랐으면 [B] 규칙이 우선
         warns.append("그 주 마지막 거래일: 한마디에 주간 정리(DATA week_wrap 이번 주 등락·주체별 합계) 숫자가 없음")
     return fails, warns
 
@@ -2052,6 +2074,7 @@ def check(text: str, snap: dict | None, judge=None, attribution_judge=None) -> l
     fails += check_break_words(text, snap)
     fails += check_morning_basis(text, snap)
     fails += check_remark_facts(text, snap)
+    fails += check_remark_fact(text, snap)            # 2027-01-01 [B]
     fails += check_basis_dates(text)                 # 12/22 검토 반영
     fails += check_sp_agency(text)                    # 12/23 [8]
     fails += check_checkpoint_events(text, snap)      # 12/23 [10]
@@ -2191,6 +2214,7 @@ def check_us_kind(text: str, snap: dict, judge=None, attribution_judge=None) -> 
     fails += check_time_words(text, snap.get("kind"))
     fails += check_us(text, snap)
     fails += check_index_character(text, snap)       # 12/29 [J]2
+    fails += check_remark_fact(text, snap)            # 2027-01-01 [B]
     fails += josa.problems(text)                      # 12/29 [J]5
     fails += check_range_claims(text, snap)           # 12/21 [U3]
     fails += check_us_failures(text, snap)            # 12/21 [U1][U2][U4]

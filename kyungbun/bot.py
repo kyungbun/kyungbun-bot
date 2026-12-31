@@ -565,11 +565,11 @@ class BriefingBot(BlogMixin):
                 text = await asyncio.to_thread(self.writer.write, snap, mood)
         except Exception as e:  # noqa: BLE001
             log.exception("writer failed")
-            text = TemplateWriter().write(snap, mood)
-            for k in ("slot_notes", "slot_uses"):
+            for k in ("slot_notes", "slot_uses", "remark_fact"):
                 snap.pop(k, None)
+            text = TemplateWriter().write(snap, mood)
             note = f"AI 작성 실패로 숫자만 넣은 비상 초안입니다 ({type(e).__name__}: {str(e)[:150]})"
-        if snap.get("slot_notes") or snap.get("slot_uses"):                  # 안정화 2-1: AI 문장이 규칙을 어긴 칸 → 경고로 (저장된 스냅샷에도)
+        if any(snap.get(k) for k in ("slot_notes", "slot_uses", "remark_fact")):                  # 안정화 2-1: AI 문장이 규칙을 어긴 칸 → 경고로 (저장된 스냅샷에도)
             path.write_text(json.dumps(snap, ensure_ascii=False, indent=1), encoding="utf-8")
         # 12/23 [14]: 같은 날 이미 보낸 브리핑에 있던 문장(이번 주 남은 거래일 수 등)은 발송 전에 뺌
         text, dropped = repeat.drop_sent_today_repeats(text, snap)

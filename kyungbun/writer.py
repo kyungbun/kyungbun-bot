@@ -14,7 +14,7 @@ import anthropic
 
 from . import josa
 
-from . import basis as basis_mod, phrases, remarks, slots, usage
+from . import basis as basis_mod, facts, phrases, remarks, slots, usage
 from .sources import yahoo
 from .mood import MONDAY_WORD, MOODS, WEEKLY_LINES
 
@@ -36,23 +36,15 @@ RULES = {
     6: """숫자 표기: 지수는 소수 둘째 자리. 선물·원자재(금·유가)·환율·비트코인 가격도 DATA 값을 소수 둘째 자리로 쓴다('금 3,634.60달러', '나스닥100 선물 28,003.00'; '3,634.6'·'28,003' 금지). 원자재(WTI·브렌트 유가, 금, 은, 구리, 천연가스) 가격에는 '달러' 단위를 붙인다('WTI 유가 84.52달러', '금 3,615.80달러', 12/23). 등락률은 반드시 화살표와 부호를 함께 쓴다: 상승 '🔺+1.23%', 하락 '🔽-0.45%', 보합 '0.00%'. 🔻·🔼는 쓰지 않는다. 한 줄에는 한 항목만 쓰고, 이름 바로 뒤에 그 항목의 값만 쓴다(다른 항목 값과 섞지 않는다). 금리(미국 10년물 등)는 % 등락률이 아니라 change_bp 를 써서 '4.15% (🔺3.2bp)'처럼 bp로 쓴다. 경제 일정의 예상치·이전치는 등락이 아니라 발표 수치이므로 화살표를 붙이지 않는다('예상 -0.1%·3.7%, 이전 0.4%'). 기사 제목에 나온 시세 숫자(환율 '1,314.4원', 지수 '○○포인트')는 DATA 시세와 다를 수 있으니 옮기지 말고 의미만 쓴다('환율 1,314원 돌파' → '환율 상승'). 시세 숫자는 DATA 값만 쓴다. 같은 언론사의 같은 주제 기사(DATA news 의 also 는 합쳐진 같은 주제 기사)는 한 줄로만 쓴다.""",
     7: """전체 2,500자 이내. DATA의 errors 항목(수집 실패)은 본문에 언급하지 않는다. '기준일은 ~이다' 같은 작성 메모나 설명문은 쓰지 않는다.""",
     8: """expert_views 의 'quote'는 기사 원문에서 그 전문가가 한 말 문장이다. quote 만 근거로 한 줄 요약하고 뜻을 바꾸지 않는다: 숫자(지수·%·bp·가격)는 원문 그대로, 상승/하락 방향은 원문 그대로, '~할 경우', '~면', '가능성' 같은 조건·가정과 '다음 주', '이번 주' 같은 시간 표현도 빼지 않는다. 원문에 없는 숫자·방향·전망을 덧붙이지 않는다. 시간 표현만 지우거나 바꿔서 쓰지 않는다(맞지 않으면 그 사람 줄을 통째로 뺀다). 형식: '• 키움증권 한지영: 요약 (언론사)'""",
-    9: """'🐱 경분이 한마디:'는 1~2문장이며 아래 원칙으로 매번 새로 쓴다.
-   (가) 그날 본문·DATA 에서 독자가 놓치기 쉬운 관점 하나를 사실로 건넨다. 근거는 본문·DATA 의 숫자·일정·흐름 중 하나다.
-   (나) 독자의 감정·마음·기분을 짐작하거나 대신 말하지 않는다.
-   (다) 행동을 지시하거나 권유하는 말로 끝내지 않는다. 쉬기·지켜보기·확인하기·덮어두기 같은 행동 제안도 권유다.
-   (라) 분위기(상승·하락·보합)에 따라 정해진 감정 공식을 따르지 않는다. 분위기는 어떤 사실을 고를지에만 영향을 준다.
-   (마) DATA recent_remarks(최근 한마디), previous_sent(전날 같은 시간대 발송본), previous_sent_today(오늘 바로 앞 발송본)의 첫 인사·한마디와 같은 문장 구조·같은 끝맺음·같은 핵심 비유를 쓰지 않는다. 오늘의 첫 인사도 같은 기준으로 새로 쓴다.
-   (바) 매수·매도 권유, 응원 구호, 느낌표 남발, 이모지, 상투적인 AI 말투를 쓰지 않는다.
-   (사) 기준 시점이 다른 숫자끼리(미국 종가 기준 하루 등락과 그 뒤 실시간 선물 등락처럼) 방향을 비교하거나 엇갈렸다고 쓰지 않는다. 비교하려면 두 숫자의 기준 시점이 같아야 한다.
-   (아) 수급 숫자(주체별 순매수·순매도)와 지수 방향을 원인과 결과로 단정하지 않는다. 둘을 엮을 다른 근거가 없으면 한 문장에 묶지 않는다.
-   (차) 이 원칙들의 문구(기간·기준 시점·인과 등)를 한마디 문장이나 괄호에 덧붙이지 않는다. 원칙에 맞지 않는 문장은 고쳐 붙이지 말고 다른 사실로 새로 쓴다.
-   (카) 최근 한마디(DATA recent_remarks)에서 쓴 비교 틀(배수 비교, 차이 금액, 연속 거래일 등)을 이어서 쓰지 않는다.
-   (자) 기간이 다른 숫자(서로 다른 거래일 수의 연속·누적)를 '같은 기간'으로 묶어 쓰지 않는다. 기간이 다르면 각 숫자에 그 기간을 따로 붙인다.
-   (타) 휴장·연휴를 말할 때는 DATA kr_market_closures 의 이름과 날짜 그대로 쓴다('12/25(금) 성탄절 휴장'). 다른 이름('연말 휴장'을 12/25에)으로 바꾸지 않는다. 남은 거래일을 말할 때는 '이번 주 안에'처럼 범위를 밝히고 DATA trading_days_left_this_week 값만 쓴다(범위 없이 '반영될 거래일은 24일 하루'처럼 쓰면 그 뒤 거래일이 빠진다). 이번 주 거래일 수·날짜는 글 어디서든 DATA trading_days_say.sentence 문장(아침·10:00 은 오늘 포함, 12:30·마감은 오늘을 뺀 남은 거래일) 그대로 쓴다. '오늘 포함 남은 거래일 1일 (…)이며'처럼 데이터 이름을 문장에 끼워 넣지 않는다(12/24). 휴장일 사이에 개장일이 있으면(12/25 성탄절과 12/31 연말 휴장 사이 12/28~30 개장) '연달아', '연이어', '줄줄이'라고 쓰지 않는다. 한마디에 쓰는 휴장일은 본문이나 DATA kr_market_closures 에 있는 것만 쓴다.
-   (거) DATA week_wrap 이 있으면(그 주 마지막 거래일: 금요일 또는 휴장 전날) 한마디는 주간 정리를 우선한다: week_wrap.lines 의 이번 주 지수 등락(직전 주 마지막 종가 대비)과 주체별 이번 주 합계 숫자만 쓴다. 💰 수급 블록에 이미 있는 오늘 주체 방향을 다시 말하는 한마디('두 주체 방향이 갈렸다', '외국인과 기관이 엇갈렸다')는 쓰지 않는다(12/24).
-   (파) 두 수치의 단순 차이 계산('기관과 외국인 차이 61억')은 쓰지 않는다. 연속 매매 흐름(DATA flow_blocks 괄호)이나 지수 대비 특이점을 먼저 고른다.
-   (하) '시총 상위', '시가총액 상위'는 DATA rankings 의 시가총액 상위 목록에 있는 종목을 말할 때만 쓴다.
-   (거) '시가총액 1위답게', '대장주답게' 같은 평가형 표현은 쓰지 않는다.""",
+    9: """'🐱 경분이 한마디:'는 1~2문장이다. 무엇을 말할지는 코드가 계산한 사실 후보가 정하고, 너는 그중 하나를 골라 문장으로 옮기기만 한다.
+   (가) 고른 후보 하나의 주체·기간·숫자·방향만 쓴다. 다른 후보나 본문의 숫자를 덧붙이지 않고, 새로 계산하지 않는다.
+   (나) 후보에 적힌 주체 이름과 기간 말은 빠뜨리거나 바꾸지 않는다. 추정 표시가 붙은 주체는 그 표시까지 옮긴다.
+   (다) 후보의 방향(같음·반대)이 적혀 있지 않으면 같다거나 엇갈렸다고 쓰지 않는다. 지수의 성격도 후보에 적힌 대로만 쓴다.
+   (라) 사실만 적는다. 원인과 결과로 잇지 않고, 앞으로 어떻게 될지 덧붙이지 않는다.
+   (마) 이 원칙이나 비교 방법을 설명하는 말을 문장이나 괄호에 넣지 않는다. 옮길 수 없는 후보는 버리고 다른 후보를 고른다.
+   (바) 독자의 감정·마음·기분을 짐작하지 않고, 어떤 행동도 지시하거나 권하지 않는다. 분위기에 맞춘 감정 공식을 따르지 않는다. 응원 구호, 느낌표 남발, 이모지, 상투적인 AI 말투도 쓰지 않는다.
+   (사) 최근 한마디와 같은 문장 구조·같은 끝맺음을 쓰지 않는다. 첫 인사도 최근 첫 인사와 겹치지 않게 새로 쓴다.
+   (아) 한마디에서 휴장·연휴·남은 거래일은 고른 후보에 있을 때만 말하고, 평가하는 말을 붙이지 않는다. 글 어디서든 휴장일은 DATA kr_market_closures 의 이름과 날짜 그대로 쓰고, 휴장일 사이에 개장일이 있으면 휴장이 이어지는 것처럼 쓰지 않는다. 이번 주 거래일 수는 DATA trading_days_say 의 문장 그대로만 쓴다.""",
     10: """숫자(지수·등락률·환율)가 있는 섹션은 제목 끝 괄호에 언제 기준인지 DATA basis 값을 그대로 쓴다. 각 값의 basis(미국 종가/실시간)가 섹션 제목의 기준과 다르면 그 섹션에 넣지 않는다. 예: '📊 지난주 성적표 (12/4(금) 종가 기준, 1주 전 대비)', '💱 환율·원자재 (12/7 07:45 기준)'. 미국 종가 항목(global_markets 의 basis 가 '미국 종가')과 실시간 항목(환율·선물·원자재·비트코인)을 한 섹션에 섞지 않는다. 예외: 🇰🇷 국장 출발 신호 블록은 EWY(미국 종가)와 미국 지수 선물(실시간)을 함께 두고, 제목 괄호에 DATA basis.kr_open 을 그대로 써서 두 기준을 모두 밝힌다.""",
     11: f"""맨 마지막 줄은 정확히 다음 문장이다: {DISCLAIMER}""",
     12: """여러 기사를 한 문장으로 합칠 때, 각 사건·원인이 원문 기사에서 어느 기업의 것인지 확인한다. 서로 다른 기사의 원인을 한 주어로 묶지 않는다. 예: '테슬라, 스페이스X 합병 논의 종료' 기사와 '엔비디아 하락' 기사가 따로 있으면 '테슬라와 엔비디아가 합병 무산 여파로 급락'이 아니라 '테슬라는 스페이스X와의 합병 논의 종료 소식에 하락했고, 엔비디아도 약세였습니다'처럼 나눠 쓴다. 한 기사에 함께 나오지 않는 기업들을 '~여파로', '~때문에' 같은 원인 표현으로 묶지 않는다.""",
@@ -498,6 +490,30 @@ def finalize(text: str, snap: dict | None = None) -> str:
     return text
 
 
+def remark_problems(got: dict, cands: list, recent: list[str]) -> list[str]:
+    """AI 한마디가 고른 사실 후보와 어긋난 점 ([B]4). 후보가 없으면 묻지 않았으므로 비움 → 문장 모음."""
+    text = got.get("remark") or ""
+    if not cands:
+        got["remark"] = ""
+        return []
+    if not text:
+        return ["문장이 비었거나 자리표시자가 틀림"]
+    fact = next((c for c in cands if c.id == got.get("remark_id")), None)
+    if not fact:
+        return [f"id '{got.get('remark_id') or ''}' 가 사실 후보에 없음"]
+    out = facts.problems(text, fact) + remarks.tone_problems(text, []) + [h.text for h in phrases.check(text)]
+    out += remarks.same_ending(text, recent)
+    if facts.in_body(fact, got.get("headline") or ""):
+        out.append("첫 문장에서 이미 말한 사실")
+    return list(dict.fromkeys(out))
+
+
+def set_fact(snap: dict, fact, text: str | None, cut: list[str], by_code: bool) -> None:
+    """한마디가 근거로 삼은 사실을 스냅샷에 남김 (발송 전 대조·audit 용)."""
+    snap["remark_fact"] = {**fact.dump(), "remark": one_paren(normalize_arrows(text)), "by_code": by_code} if fact and text else None
+    snap["remark_fact_cut"] = cut
+
+
 class ClaudeWriter:
     def __init__(self, api_key: str, model: str = "claude-sonnet-5-5", effort: str = "medium",
                  judge_model: str | None = None):
@@ -620,22 +636,28 @@ class ClaudeWriter:
         kind = snap["kind"]
         path = remarks.file_for(kind)
         recent, retry, got, last = remarks.recent(path=path), None, None, None
+        blank = {"headline": "", "remark": remarks.MARK}                       # 숫자 줄만 있는 본문 → 이미 있는 사실은 후보에서 뺌
+        cands, cut = facts.select(snap, TemplateWriter().write(snap, mood, blank))
         for attempt in range(2):
-            user, table = slots.prompt(snap, mood, recent, retry)
+            user, table = slots.prompt(snap, mood, recent, retry, cands)
             try:
                 raw = slots.parse(self._ask(user, f"작성 {kind}", system=slot_system(kind)), kind)
             except ValueError as e:
                 retry, last = [f"{e} (JSON 하나만 출력)"], e
                 continue
             got, fails = slots.resolve(raw, snap, table)
-            hits = [h.text for v in (got["headline"], got["remark"]) for h in phrases.check(v)]
-            hits += [f"한마디: {p}" for p in remarks.tone_problems(got["remark"], [])] if got["remark"] else []
-            retry = fails + hits
+            hits = [h.text for h in phrases.check(got["headline"])]
+            bad = remark_problems(got, cands, facts.recent_for(snap))
+            retry = fails + hits + [f"한마디: {p}" for p in bad]
             if not retry:
                 break
         if got is None:
             raise RuntimeError(f"AI 문장 칸을 받지 못함: {last}")
         snap["slot_notes"] = [f"AI 문장 규칙 위반: {r}" for r in retry or []]
+        fact = next((c for c in cands if c.id == got.get("remark_id")), cands[0] if cands else None)
+        if bad:                                                                 # [B]4: 두 번 어긋남 → 후보에서 코드가 만든 문장
+            got["remark"] = fact.text if fact else ""
+        set_fact(snap, fact if got.get("remark") else None, got.get("remark"), cut, by_code=bool(bad))
         text = TemplateWriter().write(snap, mood, got)
         # 자리표시자로 넣은 값의 이름을 남김: 저장된 값이 틀렸을 때 데이터 검사가 그 문장을 찾게 (화살표·괄호 정리는 본문과 같게)
         snap["slot_uses"] = [{**u, "text": t} for u in got.get("uses") or [] if (t := one_paren(normalize_arrows(u["text"]))) in text]
@@ -860,10 +882,18 @@ class TemplateWriter:
         return (slots_ or {}).get("headline") or fallback
 
     @staticmethod
-    def _remark(slots_, pick, path=None) -> str:
+    def _remark(slots_, snap: dict, mood: str, body: str) -> str:
+        """AI 문장이 있으면 그대로, 없으면 사실 후보의 코드 문장, 후보도 없으면 문장 모음 (숫자 없는 관점)."""
         if (slots_ or {}).get("remark"):
             return slots_["remark"]                     # 기록은 ClaudeWriter.write 가
-        r = pick()
+        kind = snap["kind"]
+        path, market = remarks.file_for(kind), "us" if kind in US_MAX_CHARS else "kr"
+        r = ""
+        if slots_ is None:
+            cands, cut = facts.select(snap, body)
+            r = cands[0].text if cands else ""
+            set_fact(snap, cands[0] if cands else None, r, cut, by_code=True)
+        r = r or remarks.pick(mood, path=path, market=market)
         if slots_ is None:
             remarks.add(r, path)
         return r
@@ -1045,12 +1075,7 @@ class TemplateWriter:
             lines += [f"• {m}: [실제 값 없음]" for m in snap["missing_values"]]
         if snap["kind"] == "weekly":
             lines += self._weekly(snap, slots_)
-        ww = snap.get("week_wrap") or {}
-        if ww.get("lines"):                    # 12/24 [10]: 주간 마지막 거래일 → 주간 정리 (숫자는 week_wrap 그대로)
-            pick = lambda: "이번 주 정리: " + "; ".join(ww["lines"][:2]) + "."       # noqa: E731
-        else:
-            pick = lambda: remarks.pick(mood)                                          # noqa: E731
-        lines.append(f"\n🐱 {remarks.MARK} {self._remark(slots_, pick)}")
+        lines.append(f"\n🐱 {remarks.MARK} {self._remark(slots_, snap, mood, "\n".join(lines))}")
         return "\n".join(lines)
 
     @staticmethod
@@ -1198,8 +1223,7 @@ class TemplateWriter:
             lines += ["\n📅 오늘 밤 일정" + (" (한국 시간)" if kind == "us_close" else " (한국 시간, 발표 전인 것만)")] + cal
         if kind == "us_pre" and snap.get("next_night_events"):     # 12/23 [5]
             lines += ["\n📅 내일 밤 일정 (한국 시간)"] + [f"• {e}" for e in snap["next_night_events"]]
-        path = remarks.file_for(kind)
-        remark = TemplateWriter._remark(slots_, lambda: remarks.pick(mood, path=path, market="us"), path)
+        remark = TemplateWriter._remark(slots_, snap, mood, "\n".join(lines))
         lines.append(f"\n🐱 {remarks.MARK} {remark}")
         return "\n".join(lines)
 
@@ -1243,8 +1267,7 @@ class TemplateWriter:
                     lines.append(f"• {dd.month}/{dd.day}({day['weekday']}) {it}")
         else:
             lines.append("• 확인된 주요 일정이 없습니다")
-        path = remarks.file_for("us_weekly")
-        remark = TemplateWriter._remark(slots_, lambda: remarks.pick(mood, path=path, market="us"), path)
+        remark = TemplateWriter._remark(slots_, snap, mood, "\n".join(lines))
         lines.append(f"\n🐱 {remarks.MARK} {remark}")
         return "\n".join(lines)
 

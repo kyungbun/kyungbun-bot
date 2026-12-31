@@ -26,13 +26,21 @@ def write(snap):
     return TemplateWriter().write(snap, "flat")
 
 
+def draft(snap):
+    """봇처럼: 한마디가 근거로 삼은 사실(remark_fact)까지 스냅샷에 남긴 초안."""
+    made = copy.deepcopy(snap)
+    text = write(made)
+    snap["remark_fact"] = made.get("remark_fact")
+    return text
+
+
 def data(text, snap):
     """데이터 검사 결과 (테스트 자료에 시세 시각이 없다는 알림 data.no_ts 는 뺌)."""
     return [f for f in validate.find(text, snap) if f.id.startswith("data.") and f.id != "data.no_ts"]
 
 
 def ids(text, snap, level="fail"):
-    return {f.id for f in data(text, snap) if f.level == level}
+    return {f.id for f in data(text, snap) if f.level == level and f.id != "data.remark"}    # 한마디는 같은 틀린 값에서 따라 나옴 → test_facts.py
 
 
 def fix(text, snap):
@@ -200,7 +208,7 @@ def test_case04_stored_days(kind, flip):
     snap = _off_by_one(good)
     text = write(snap)
     found = [f for f in data(text, snap) if f.level == "fail"]
-    assert {f.id for f in found} == {"data.run_days"} and all(any(a in f.why for f in found) for a in ("외국인", "기타법인"))
+    assert {f.id for f in found} - {"data.remark"} == {"data.run_days"} and all(any(a in f.why for f in found) for a in ("외국인", "기타법인"))
     new = fix(text, snap)
     assert "11일 연속" not in new and new.count("12일 연속") >= 2
 
@@ -365,7 +373,7 @@ def test_futures_line_with_two_errors(kind, bad):
             r["vs"] = r["vs"].replace(hm, "09:11")
         if bad == "두 선물 기준 날짜 문구" or (i == 0 and bad == "한 선물에 셋 다"):
             r["vs"] = "12/18(금)" + r["vs"][r["vs"].index(" "):]
-    text = write(copy.deepcopy(snap))
+    text = draft(snap)
     assert body(text) != body(want) and ids(text, snap)
     assert body(fix(text, snap)) == body(want)
 

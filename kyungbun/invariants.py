@@ -666,6 +666,28 @@ def corrected(text: str, snap: dict, closes=None, prev_records: dict | None = No
     return _fixed(text, snap, wrongs(snap, closes, prev_records, None, morning)) if snap else snap
 
 
+def remark_findings(text: str, snap: dict, bad: list[Wrong]) -> list[Finding]:
+    """한마디가 근거로 삼은 사실 후보(snap['remark_fact'])를 고친 값으로 다시 계산. 달라졌으면 새 문장으로 바꾸는 명령."""
+    from . import facts, remarks
+    f = snap.get("remark_fact") or {}
+    old = f.get("remark")
+    if not old or old not in text or not any(w.fix for w in bad):
+        return []
+    fixed = facts.candidates(_fixed(text, snap, bad, every=True))
+    same = next((c for c in fixed if c.type == f["type"] and set(c.who) == set(f["who"])), None)
+    if same and set(same.nums) == set(f["nums"]) and same.relation == f.get("relation"):
+        return []
+    from .writer import normalize_arrows, one_paren
+    new = same or next(iter(facts.select(_fixed(text, snap, bad, every=True), text)[0]), None)
+    new_text = one_paren(normalize_arrows(new.text)) if new else remarks.pick("flat", market="us" if str(snap.get("kind", "")).startswith("us_") else "kr")
+    line = next(ln for ln in text.splitlines() if old in ln)
+    runs = f["type"] in ("streak", "streak_same", "turn")
+    out = Finding("data.remark", f"한마디가 틀린 값으로 계산됨: '{old[:40]}'", line=line, proven=True, gate=False)
+    if same or not runs:                                 # 맞는 일수를 모르면 명령 없음 (사례 4 와 같음)
+        out.command = _swap(old, old, new_text)
+    return [out]
+
+
 def slot_findings(text: str, snap: dict, bad: list[Wrong]) -> list[Finding]:
     """AI 칸이 자리표시자로 넣은 값(snap['slot_uses'])이 틀린 저장값이었나. 채운 문장이 글자 그대로 남아 있을 때만."""
     from . import slots
@@ -1006,7 +1028,7 @@ def check(text: str, snap: dict | None, closes=None, prev_records: dict | None =
     snap = snap or {}
     kr = market_of(snap.get("kind", "")) == "kr"
     bad = wrongs(snap, closes, prev_records, scheduled, morning, "\n".join(result_lines(text)))
-    data = [f for w in bad for f in place(text, w)] + slot_findings(text, snap, bad)
+    data = [f for w in bad for f in place(text, w)] + slot_findings(text, snap, bad) + remark_findings(text, snap, bad)
     now_snap = _fixed(text, snap, bad)
     found = text_base(text, now_snap, closes) + text_label(text, now_snap) + text_morning(text, now_snap, closes, morning)
     if kr:

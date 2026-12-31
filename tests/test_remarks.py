@@ -22,7 +22,8 @@ def test_template_has_no_cat_speech_and_has_remark():
 
 
 def test_template_remarks_do_not_repeat():
-    seen = [remarks.extract(TemplateWriter().write(snap("closing"), "down")) for _ in range(len(remarks.POOL["down"]))]
+    s = {**snap("closing"), "kr_indexes": []}                       # 사실 후보가 없을 때만 문장 모음 (2027-01-01 [B])
+    seen = [remarks.extract(TemplateWriter().write(s, "down")) for _ in range(len(remarks.POOL["down"]))]
     assert len(set(seen)) == len(remarks.POOL["down"])          # 모음을 다 쓸 때까지 겹치지 않음
     assert all(s in remarks.POOL["down"] for s in seen)
 
@@ -46,7 +47,7 @@ def test_prompt_rules_and_recent_remarks():
     p, _ = slots.prompt(snap("closing"), "down", ["어제 쓴 한마디입니다."])
     assert "- 어제 쓴 한마디입니다." in p and "대표 대사" not in p and "다옹" not in p
     from kyungbun.writer import SYSTEM_PROMPT
-    assert "고양이 말투" in SYSTEM_PROMPT and "같은 끝맺음" in SYSTEM_PROMPT
+    assert "고양이 말투" in SYSTEM_PROMPT and "같은 끝맺음" in SYSTEM_PROMPT and "사실 후보" in SYSTEM_PROMPT
     # 12/13 규칙 9: 원칙만 (감정 짐작·권유 금지, 분위기별 감정 공식 없음), 예시 구절 없음
     assert "감정·마음·기분을 짐작" in SYSTEM_PROMPT and "감정 공식을 따르지 않는다" in SYSTEM_PROMPT
     for old in ("위로와 격려", "쉬어가는 것도 괜찮다", "세워 둔 원칙", "버티면 지나간다", "여러분의 성공 투자를 응원합니다"):
@@ -60,12 +61,13 @@ def test_claude_writer_sends_and_stores_recent(monkeypatch):
 
     def fake_ask(prompt, purpose="", system=None):
         sent["prompt"] = prompt
-        return '{"headline": "코스피가 내렸습니다.", "remark": "오늘은 처음 세운 원칙을 다시 떠올려 보는 날입니다."}'
+        return ('{"headline": "코스피가 내렸습니다.", "remark": {"id": "c3", '
+                '"text": "지난 거래일에는 코스피({c3.1})와 코스닥({c3.2})이 반대 방향으로 움직였습니다."}}')
 
     w._ask = fake_ask
     w.write(snap("morning"), "down")
     assert "지난번 한마디입니다." in sent["prompt"]
-    assert remarks.recent()[-1] == "오늘은 처음 세운 원칙을 다시 떠올려 보는 날입니다."
+    assert remarks.recent()[-1] == "지난 거래일에는 코스피(🔽-0.42%)와 코스닥(🔺+0.15%)이 반대 방향으로 움직였습니다."
 
 
 def test_alert_text_is_plain():

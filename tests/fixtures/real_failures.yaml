@@ -1,0 +1,20 @@
+# 실제 발송·초안에서 틀렸던 문장과 맞았던 문장 (2027-01-01 정비 [J]1). 고친 규칙이 다시 풀리지 않게 하는 고정 자료.
+# text: [실제: day kind] 사용자가 2027-01-01 요청에 적어 준 문장 그대로 ('…' 는 사용자가 줄인 곳). made: true 면 문장이 [임의].
+# check: 어느 검사로 보는지 (tests/test_real_failures.py 의 RUN). expect: fail(❌) / drop(삭제) / fix(자동 교정, to 와 같아짐) / warn(⚠️) / pass(통과)
+# snap·recent·args: 검사에 넘기는 값. 값의 출처는 note 에 [실제]/[임의] 로.
+- {id: B-1216-midday, day: '2026-12-16', kind: midday, check: remark, expect: fail, text: '외국인 순매도와 기타법인 순매수의 차이가 지수 방향을 갈랐습니다.'}
+- {id: B-1217-early, day: '2026-12-17', kind: early, check: remark, expect: fail, text: '오전 상승은 기관 순매수 +2,087억이 받친 모습입니다.'}
+- {id: B-1217-closing, day: '2026-12-17', kind: closing, check: remark, expect: fail, text: '외국인 9거래일 연속 순매도, 같은 기간 기관은 4거래일입니다.', note: "'같은 기간 기관은 4거래일' [실제], 앞부분 '외국인 9거래일' [실제: 12/17 마감 한마디, docs/verification_log.md]"}
+- {id: B-1218-early, day: '2026-12-18', kind: early, check: remark, expect: fail, text: '두 주체의 방향은 같습니다(기간은 서로 다름).'}
+- {id: B-1218-midday, day: '2026-12-18', kind: midday, check: remark, expect: fail, text: '차이는 약 39억원으로, 오전 지수가 +0.30%에 머문 숫자와 같은 시간에 나타났습니다.'}
+- {id: B-1228-morning, day: '2026-12-28', kind: morning, check: remark, expect: fail, text: '두 숫자는 기준 시점이 달라 방향을 맞붙여 보기 어렵고, 오늘 코스피 시가는 별도로 확인되는 값이 더 정확합니다.'}
+- {id: B-1229-us_close, day: '2026-12-29', kind: us_close, check: remark, expect: fail, text: '대형주와 중소형주 사이 흐름이 달랐고, 투자자들은 업종별로 움직였습니다.', note: "앞 절 [실제], 뒤 절 [임의]"}
+- {id: B-1216-closing, day: '2026-12-16', kind: closing, check: remark, expect: fail, text: '수급과 지수를 함께 보는 편이 정확합니다.'}
+- {id: B-1210-advice, day: '2026-12-10', kind: midday, check: remark, expect: fail, text: '오늘은 흐름만 살펴보셔도 괜찮겠습니다.'}
+- {id: B-1213-advice, day: '2026-12-13', kind: weekly, check: remark, expect: fail, text: '한 주를 천천히 확인하셔도 괜찮겠습니다.', note: "'…셔도 괜찮겠습니다' [실제], 앞부분 [임의]"}
+- {id: B-1218-ratio, day: '2026-12-18', kind: morning, check: repeat, expect: drop, type: ratio, text: '반도체지수 상승률이 S&P500의 3배입니다.', recent: ['반도체지수 상승률이 나스닥의 2배입니다.'], note: "틀 '반도체지수 상승률이 OO의 N배' [실제: 12/17·12/18 아침 연속], 지수·배수 [임의]"}
+- {id: B-1230-us_pre, day: '2026-12-30', kind: us_pre, check: repeat, expect: drop, type: count, text: '프리마켓 시세를 확인한 종목 중 엔비디아와 애플의 방향이 갈립니다.', recent: ['프리마켓 시세를 확인한 종목 중 테슬라와 메타의 방향이 갈립니다.'], note: "틀 [실제: 12/29·12/30·12/31 미국 프리뷰 연속], 종목 이름 [임의]"}
+# 맞는 한마디 (통과해야 함)
+- {id: B-ok-1215-closing, day: '2026-12-15', kind: closing, check: remark, expect: pass, text: '코스피와 코스닥이 13:31 같은 시각에 저점을 찍었습니다.', note: "'13:31 동시 저점' [실제: 12/15 마감], 문장은 옮겨 적은 꼴"}
+- {id: B-ok-1218-closing, day: '2026-12-18', kind: closing, check: remark, expect: pass, made: true, text: '코스피 이번 주 +1.10%, 코스닥 이번 주 +0.40%입니다.', note: "사용자가 맞다고 한 유형 '12/18 마감 주간 상승률'. 원문은 저장소에 없어 문장·숫자 [임의]"}
+- {id: B-ok-1230-early, day: '2026-12-30', kind: early, check: remark, expect: pass, made: true, text: '오늘 장중까지 더한 이번 주 코스피 수급 합계는 외국인 -1조 200억, 기관 +8,300억, 개인 +1,900억입니다.', note: "사용자가 맞다고 한 유형 '12/30 10:00 주간 합계'. 원문은 저장소에 없어 문장·숫자 [임의]"}

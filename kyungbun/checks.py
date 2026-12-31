@@ -39,6 +39,7 @@ def _text(id_, cls, what, level=FAIL, origin="main", **kw):
 _DATA = [
     _data("data.base_date", "A", "기준 날짜 ≠ 직전 거래일", origin="main"),
     _data("data.pct", "A", "저장된 등락률 ≠ 값 ÷ 기준값", origin="main"),
+    _data("data.remark", "A", "한마디 사실 후보가 틀린 저장값으로 계산됨"),
     _data("data.undated", "A", "기준 날짜 모름"),
     _data("data.undated.old", "A", "기준 날짜 모름 (12/24 전 자료)", WARN),
     _data("data.week_close", "A", "지난주 성적표의 국내 지수가 마지막 거래일 종가가 아님"),
@@ -106,7 +107,7 @@ _TEXT = [
     _text("repeat.trading_days.wide", "F", "앞선 발송본이 말한 이번 주 마지막 거래일을 또 씀", WARN, "wide"),
     _text("coverage.text", "L", "자료가 있는데 글에 없음", WARN, "new"),
 ]
-_PHRASE = {"G": "advice emotion forecast evaluative", "H": "banned_line label_leak instruction article_meta rule_leak meta_compare source_state", "J": "domain rough_pct level_claim",
+_PHRASE = {"G": "advice emotion forecast forecast_tail evaluative", "H": "banned_line label_leak instruction article_meta rule_leak meta_compare source_state", "J": "domain rough_pct level_claim",
            "I": "jo decimals signal_dup arrow_sign fx_unit usd_unit paren_nest paren_double"}
 _TEXT += [_text(f"phrase.{r}", k, "문구 규칙 (phrases.yaml)") for k, rs in _PHRASE.items() for r in rs.split()]
 _TEXT += [_text("phrase.fx_unit.wide", "I", "'달러/원' 값에 '원' 없음", WARN, "wide"),
@@ -128,7 +129,7 @@ _FAILS = {
     "I": "check_role check_live_title check_rate_decimals check_price_decimals check_checkpoint_numbers check_tonight_preview check_us josa.problems",
     "J": "check_stock_reasons stockflow.check check_driver_lines check_theme_outcome check_materials check_night_futures check_weekly_kr_point "
          "check_remark_facts check_sp_agency check_bond_drivers check_feature_quality check_mover_threshold check_fact_sources check_experts "
-         "attribution.check usnews.check_moves check_checkpoint_info check_index_character",
+         "attribution.check usnews.check_moves check_checkpoint_info check_index_character check_remark_fact",
     "K": "",
     "L": "check_week_review check_week_wrap_numbers check_us_failures check_us_pre_movers check_remark_week",
 }

@@ -30,17 +30,17 @@ POOL = {
         "하루 등락보다 며칠에 걸친 수급 방향이 더 많은 것을 말해 줄 때가 많습니다.",
         "지수가 같이 빠진 날에도 업종별로 낙폭 차이는 꽤 벌어지곤 합니다.",
         "큰 하락이 나온 날의 거래대금은 다음 며칠 흐름을 읽는 단서가 되기도 합니다.",
-        "하락 폭보다 그 하락이 어느 업종에서 시작됐는지가 다음 흐름을 가르는 경우가 많습니다.",
+        "하락한 날에는 낙폭이 큰 업종과 작은 업종의 간격이 평소보다 벌어지곤 합니다.",
     ],
     "up": [
-        "오른 날은 지수보다 상승을 이끈 업종이 몇 개였는지가 더 오래 남는 정보입니다.",
+        "오른 날에도 업종을 나눠 보면 내린 업종이 함께 있는 경우가 많습니다.",
         "상승 폭이 큰 날일수록 외국인과 기관의 방향이 같았는지가 다음 흐름의 단서가 됩니다.",
         "지수 상승이 몇몇 대형주에 몰렸는지 넓게 퍼졌는지는 다음 날 흐름과 자주 연결됩니다.",
         "오른 날에도 거래대금이 줄었다면 그 상승은 다른 의미일 수 있습니다.",
     ],
     "flat": [
         "지수가 제자리여도 그 안에서 업종 간 자금 이동은 계속되고 있을 때가 많습니다.",
-        "조용한 장에서는 다음 주요 일정이 방향을 정하는 계기가 되곤 합니다.",
+        "지수 변동이 작은 날에도 종목별 등락 폭은 크게 벌어지곤 합니다.",
         "보합 마감 아래에서도 외국인과 기관의 순매수 방향은 갈려 있을 수 있습니다.",
         "변동이 작은 날의 수급 기록은 큰 움직임이 나온 날보다 오래 이어지기도 합니다.",
     ],
@@ -50,17 +50,17 @@ POOL = {
 US_POOL = {
     "down": [
         "지수가 함께 밀린 날에도 업종 ETF별 낙폭 차이는 꽤 벌어지곤 합니다.",
-        "하락 폭보다 그 하락이 어느 업종에서 시작됐는지가 다음 흐름을 가르는 경우가 많습니다.",
+        "하락한 날에는 낙폭이 큰 업종과 작은 업종의 간격이 평소보다 벌어지곤 합니다.",
         "대형 기술주 하락이 지수 하락 폭의 큰 몫을 차지하는 날이 적지 않습니다.",
     ],
     "up": [
         "오른 날은 지수보다 상승이 몇 개 업종에 걸쳐 있었는지가 더 오래 남는 정보입니다.",
         "지수 상승이 대형주에 몰렸는지 넓게 퍼졌는지는 러셀2000과 나란히 놓으면 드러나곤 합니다.",
-        "오른 날에도 금리와 달러가 같이 움직였는지에 따라 그 상승의 성격은 달라집니다.",
+        "지수가 오른 날에도 금리와 달러는 서로 다른 쪽으로 움직이곤 합니다.",
     ],
     "flat": [
         "지수가 제자리여도 업종 ETF 사이의 자금 이동은 계속되고 있을 때가 많습니다.",
-        "조용한 장에서는 다음 주요 지표 발표가 방향을 정하는 계기가 되곤 합니다.",
+        "지수 변동이 작은 날에도 종목별 등락 폭은 크게 벌어지곤 합니다.",
         "변동이 작은 날에도 금리와 달러의 움직임은 다음 흐름의 단서가 되기도 합니다.",
     ],
 }
@@ -86,9 +86,23 @@ SAME_PERIOD = re.compile(r"같은\s?기간|동기간|그\s?기간\s?동안")
 RULE_LEAK = phrases.regex("rule_leak")
 # 12/18 [H5](b): 같은 비교 틀 반복 [실제: 12/17·12/18 아침 연속 '반도체지수 상승률이 OO의 N배']
 FRAMES = {"N배 비교": r"\d+(?:\.\d+)?\s?배", "차이 금액": r"차이(?:는|가)\s?(?:약\s?)?[\d,]+",
-          "N거래일 연속": r"\d+\s?거래일\s?(?:연속|째)", "처음·만에": r"만에\s|처음", "보다 큰·작은": r"보다\s?(?:크|작|많|적|높|낮)",
-          "비중·몇 분의": r"비중|분의\s?\d|절반"}
+          "N거래일 연속": r"\d+\s?거래일\s?(?:연속|째)|\d+\s?거래일째", "처음·만에": r"만에\s|처음", "보다 큰·작은": r"보다\s?(?:크|작|많|적|높|낮)",
+          "비중·몇 분의": r"비중|분의\s?\d|절반",
+          # 2027-01-01 [B]: 사실 후보(facts.py) 유형도 같은 표로 판단 [실제: 12/29·12/30·12/31 미국 프리뷰 '프리마켓 시세를 확인한 종목 중 … 방향이 갈립니다']
+          "방향 반대": r"방향이\s?반대|반대\s?방향|방향이\s?갈|엇갈|갈렸|갈립", "몇 개 중": r"(?:종목|업종|지수|\d개)\s?(?:가운데|중)(?=\s|에)|\d종목\s모두",
+          "같은 시각": r"같은\s?시각|동시", "주간 등락": r"이번\s?주\s?[🔺🔽]?[+-]?\d+\.\d+%|이번\s?주\s?등락률", "주간 합계": r"이번\s?주[^.]{0,12}합계",
+          "두 시장 수급": r"코스피에서[^.]{0,30}코스닥에서", "개장까지": r"개장[^.]{0,12}\s전|개장보다", "연속 뒤 전환": r"(?:이어진|연속)[^.]{0,20}(?:바뀌|전환|돌아)"}
 FRAME_LOOKBACK = 3
+
+
+# 2027-01-01 [B]4: 한마디엔 인과 연결어를 쓰지 않음 (사실 후보에 '원인' 유형이 없음). 수급·지수 낱말이 없어도 잡는다
+CAUSE_ANY = re.compile(r"때문|덕분|탓(?:에|으로|입)|힘입|여파로|영향(?:으로|을\s?(?:받|준|주|미))|반영(?:된|한|돼|되어|하며|하면)|받치|받쳐|받쳤|받친|떠받|이끌|이끈|"
+                       r"끌어올|끌어내|밀어올|갈랐|가른|좌우|견인|주도(?:한|했|하)|결정지|짓눌|버팀목|원동력|발목")
+# [B]·[C]1: 앞일을 흐리게 덧붙이는 전망 꼬리 [실제: 12/15 10:00 첫 문장 '이후 수급에 따라 달라질 수 있습니다']
+FORECAST_TAIL = phrases.regex("forecast_tail")
+# 지수 이름 없이 성격만 맞댄 비교 [실제: 12/29 07:18 '대형주와 중소형주 사이 흐름이 달랐고']
+CAP_ONLY = re.compile(r"대형주[^.\n]{0,8}중소형주|중소형주[^.\n]{0,8}대형주")
+CAP_NAMES = re.compile(r"S&P\s?500|다우|나스닥|러셀|코스닥|코스피")
 
 
 def rule_leak(remark: str) -> str:
@@ -156,6 +170,13 @@ def tone_problems(remark: str, recent_sent: list[str] | None = None) -> list[str
         if w:
             out.append(f"수급 인과 단정: '{w}' (주체별 순매수·순매도와 지수 방향을 원인·결과로 잇지 않음)")
             break
+    else:
+        if m := CAUSE_ANY.search(remark):
+            out.append(f"인과 연결어: '{m.group(0)}' (한마디는 사실만, 원인·결과로 잇지 않음)")
+    if m := FORECAST_TAIL.search(remark):
+        out.append(f"전망 꼬리: '{m.group(0)}'")
+    if any(CAP_ONLY.search(s) and not CAP_NAMES.search(s) for s in _sentences(remark)):
+        out.append("지수 성격만 비교: 어느 지수인지 이름 없음 (대형주·중소형주)")
     leak = rule_leak(remark)
     if leak:
         out.append(f"규칙 문구 새어 나옴: '{leak}' (지시문 규칙을 문장·괄호에 붙이지 않음)")
@@ -173,13 +194,16 @@ def same_ending(remark: str, recent_sent: list[str] | None = None) -> list[str]:
     return [f"최근 발송 한마디와 같은 끝맺음 '{pat}' ({len(same)}개)"] if same else []
 
 
-def sent_recent(n: int = 5, drafts_file: Path | None = None, market: str = "kr") -> list[str]:
-    """최근 채널 발송본(published) 한마디 n개 (오래된 것부터). market: 같은 채널(국내/미국) 발송본만."""
+def sent_recent(n: int = 5, drafts_file: Path | None = None, market: str = "kr", before: str = "") -> list[str]:
+    """최근 채널 발송본(published) 한마디 n개 (오래된 것부터). market: 같은 채널(국내/미국) 발송본만.
+    before: 'YYYY-MM-DDTHH:MM' 보다 앞서 만든 것만 (지난 날짜 재현)."""
     from datetime import date, timedelta
 
     from .config import market_of
-    rows = sent_between(date.today() - timedelta(days=30), date.today() + timedelta(days=1), drafts_file)
-    return [r["remark"] for r in rows if market_of(r.get("kind", "")) == market][-n:]
+    day = date.fromisoformat(before[:10]) if before else date.today()
+    rows = sent_between(day - timedelta(days=30), day + timedelta(days=1), drafts_file)
+    return [r["remark"] for r in rows if market_of(r.get("kind", "")) == market
+            and (not before or str(r["created_at"])[:16] < before)][-n:]
 
 
 def recent(n: int = 14, path: Path | None = None) -> list[str]:
@@ -280,10 +304,12 @@ def check_report(rows: list[dict]) -> str:
     """remarks --check: 실제 발송본 한마디마다 구조 검사 결과 (최근 발송 5개 비교는 그 시점 앞의 발송본으로). AI 없음."""
     dups = 0
     out, caught, warned, kinds = [], 0, 0, {"감정 짐작": 0, "권유 어미": 0, "같은 끝맺음": 0, "수급 인과": 0,
-                                            "기간 혼동": 0, "규칙 문구": 0, "틀 반복": 0}
+                                            "기간 혼동": 0, "규칙 문구": 0, "인과 연결어": 0,
+                                            "전망 꼬리": 0, "지수 성격": 0, "메타 문장": 0, "틀 반복": 0}
     pats: dict[str, int] = {}
     for i, r in enumerate(rows):
         probs = tone_problems(r["remark"], [x["remark"] for x in rows[max(0, i - 5):i]])
+        probs += [f"메타 문장: {h.text}" for h in phrases.check(r["remark"], ("meta_compare", "level_claim"))]
         probs += frame_repeat(r["remark"], [x["remark"] for x in rows[max(0, i - FRAME_LOOKBACK):i]])
         pat = ending_pattern(r["remark"])
         pats[pat] = pats.get(pat, 0) + 1

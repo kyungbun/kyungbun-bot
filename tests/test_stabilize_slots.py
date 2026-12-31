@@ -14,6 +14,7 @@ FIX = Path(__file__).parent / "fixtures"
 def _snap(kind="closing"):
     s = json.loads((FIX / "snapshot_midday.json").read_text(encoding="utf-8"))
     s["kind"] = kind
+    s["kr_indexes"] = [{**r, "change_pct": p} for r, p in zip(s["kr_indexes"], (1.08, 0.98))]     # 배수 1.5 미만 → 한마디 사실 후보 없음 [임의]
     s["news"] = [{"title": "SK하이닉스, 2조3000억원 규모 공급 계약…3분기 매출 16.2% 증가", "source": "한국경제", "link": "a"}]   # [임의]
     return s
 
@@ -30,7 +31,7 @@ def _writer(*answers):
     return w
 
 
-GOOD = {"headline": "코스피는 {kospi.pct} 움직였습니다.", "remark": "업종마다 폭이 달랐던 하루입니다.", "features": [], "checkpoints": []}
+GOOD = {"headline": "코스피는 {kospi.pct} 움직였습니다.", "remark": "", "features": [], "checkpoints": []}
 
 
 def test_numbers_come_from_code():
@@ -54,6 +55,8 @@ def test_any_number_outside_placeholder_fails_everywhere(bad, slot):
     w = _writer({**GOOD, slot: bad})
     text = w.write(s, "up")
     assert len(w.prompts) == 2 and "규칙에 어긋났다" in w.prompts[1][0]                   # 한 번 다시 물음
+    if slot == "remark":                                                                  # 후보가 없으면 한마디를 묻지 않음 → test_facts.py
+        return
     assert s["slot_notes"] and bad not in text                                            # 코드 문장으로 대신
     assert any("AI 문장 규칙 위반" in x for x in validate.warnings(text, s))
 
@@ -92,8 +95,8 @@ def test_every_kind_composes_in_order(kind):
     a = {k: [{"text": "정책 발표가 있었습니다", "news": 0}] if k in ("issues", "drivers") else
          ["반도체 업종의 거래대금이 관건입니다"] if k == "checkpoints" else [] for k in slots.SPEC[kind]}
     text = _writer({**a, "headline": "차분한 하루입니다.", "remark": "업종마다 폭이 달랐습니다."}).write(s, "flat")
-    assert "차분한 하루입니다." in text.split("\n")[1] and "🐱 경분이 한마디: 업종마다 폭이 달랐습니다." in text
-    assert s["slot_notes"] == [] and text.endswith(writer.DISCLAIMER)
+    assert "차분한 하루입니다." in text.split("\n")[1] and "🐱 경분이 한마디: " in text and "업종마다 폭이 달랐습니다" not in text   # 고른 사실 id 없는 문장은 안 나감
+    assert all("한마디" in n for n in s["slot_notes"]) and text.endswith(writer.DISCLAIMER)
     heads = [b.split("\n")[0] for b in text.split("\n\n")[1:-2]]
     pos = [next((i for i, rx in enumerate(slots.ORDER[kind]) if re.search(rx, h)), None) for h in heads]
     pos = [p for p in pos if p is not None]
