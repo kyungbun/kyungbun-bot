@@ -5,7 +5,7 @@
 - 12/16 [F]·12/17 [G]·12/18 [H] 의 요청 원문은 저장소에 없다. 항목 이름은 커밋 메시지·테스트·`docs/verification_log.md` 에서 되살린 것이다.
 - 시작 기준: main = staging = `9080d89` (2026-12-29), 테스트 1807개 통과 [실제: 작업 환경 실행].
 
-**다음 할 일: [I]**
+**다음 할 일: 끝. 배포 뒤 DM(every-recheck-7d·every-replaykinds·every-audit·2027-01-01-fix-*)에서 새로 막힌 정상 발송본이 있는지 보고 규칙을 고친다**
 
 ## 1. 앞선 요청
 
@@ -42,7 +42,7 @@
 | I7 | 특징주 중복·가격 이유 | 완료 | 2027-01-01 [F]3 `tidy.stock_once`·`slots.resolve` |
 | J1 | 일정 실패='확인 못 함'·'미국 정규장 개장' | 완료 | 7900aff · `test_E_nasdaq_timeout_is_unconfirmed_not_empty`, `test_E_open_line_named` |
 | J2 | 지수 성격 | 완료 | 7900aff + 1/1 [B] · 후보 생성 때 성격 고정, 이름 없는 성격 비교 ❌ · `test_index_character_labels` |
-| J3 | 지정학 주요 매체 | 부분 | 7900aff · 미국·주간 뉴스에서는 경고가 버려짐 → E3 |
+| J3 | 지정학 주요 매체 | 완료 | 2027-01-01 [E]3 `usnews.confirm_big_events` |
 | J4 | 금리 bp 기준 | 완료 | 7900aff · `basis.rebase_live` · `test_A_rate_bp_from_raw_value` (모든 브리핑 표기는 G3) |
 | J5 | 숫자 뒤 조사 | 완료 | 2027-01-01 [G]6 `josa.UNIT` |
 | J6 | 특징주 이유(등락률·언급만) | 완료 | 2027-01-01 [F]1·2 `writer.move_only` |
@@ -91,8 +91,8 @@
 | H7 | 값이 바뀐 지표 원본 행 조회 기록 | 완료 | 한국 수출은 12/16 나스닥 원본 행 조회로 93.9%가 맞음(verification_log 12/16 F-9). 앞으로는 `collect.changed_previous` 가 바뀐 값·원본 행을 관리자 경고로 · `test_changed_previous_is_reported`. 1/1 재조회는 나스닥 ReadTimeout 으로 확인 못 함 |
 | I1 | 출처 1곳 속보 승인 재확인 | 완료 | ee72a5f · `test_flash_ok_asks_again_when_g1_failed` |
 | I2 | 속보 '(수정)' 같은 함수 | 완료 | `flash.mark_revised` → `releases.is_revised`·`last_actuals` (D4 와 같은 함수) · `test_revised_previous` |
-| I3 | 노동부 주간 대조 유지·테스트 | 부분 | `flash.dol_source` 있음. 테스트 확인 필요 |
-| J1 | tests/fixtures/real_failures.yaml | 없음 | |
-| J2 | 배포마다 재검사 + 종류별 --no-ai 재현 | 부분 | 재검사만 |
-| J3 | 주간 오류 통계 DM | 없음 | |
-| J4 | CLAUDE.md '오류 유형별 원칙' | 없음 | |
+| I3 | 노동부 주간 대조 유지·테스트 | 완료 | `flash.dol_source`(week ending ≠ 직전 토요일이면 버림) · `tests/test_flash_week.py` 3건 |
+| J1 | tests/fixtures/real_failures.yaml | 완료 | `tests/fixtures/real_failures.yaml`(통과 기대 포함), 데이터가 필요한 사례는 맡은 테스트 이름을 적고 있는지 검사 · `tests/test_real_failures.py` |
+| J2 | 배포마다 재검사 + 종류별 --no-ai 재현 | 완료 | `every-recheck-7d`·`every-replaykinds`(`kyungbun/replaykinds.py`) · `test_replaykinds_uses_latest_snapshot_without_ai`, `test_every_deploy_items_are_allowed` |
+| J3 | 주간 오류 통계 DM | 완료 | `kyungbun/weekstats.py`, 일요일 정기 주간 브리핑 뒤 관리자 DM(`bot._produce`), `Draft.seen_checks` · `test_weekstats_counts_by_type` |
+| J4 | CLAUDE.md '오류 유형별 원칙' | 완료 | CLAUDE.md '오류 유형별 원칙' |

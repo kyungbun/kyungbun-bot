@@ -896,3 +896,8 @@
 
 - 한국 수출 이전치(100.2% vs 93.9%): 12/16 에 조회한 원본 행 [실제: 나스닥, 위 12/16 F-9 기록]으로는 12/01 행이 발표 100.2%·예상 96.8%·이전 93.9% → 그 발표의 이전 값은 93.9%, 100.2%는 그 행의 발표치. 2027-01-01 에 나스닥 10개 날짜를 한 번씩 다시 조회했으나 모두 ReadTimeout, 구글 뉴스 검색 5회에서도 11월 수출 증가율을 쓴 국내 기사를 못 찾음 → 다른 출처로는 확인 못 함.
 - 모의 테스트 통과: `tests/test_schedule_dates.py` 6건, `tests/test_real_failures.py` H-* 3건. 날짜는 [실제: 달력], 일정 이름·시각은 [실제: 사용자 전달 초안].
+
+### 2027-01-01 — [I]·[J]
+
+- 모의 테스트 통과: `tests/test_flash_week.py`, `tests/test_weekly_checks.py`, `tests/test_real_failures.py` 전부. 노동부 PDF 는 문장 꼴만 흉내 낸 가짜 응답(건수 182K·주간 날짜는 [실제], 나머지 [임의]).
+- 작업 환경에는 `data/snapshots`·`data/drafts.json` 이 없어 `replaykinds`·`weekstats`·`recheck` 의 실제 결과는 확인 못 함 → 배포 뒤 DM 항목 every-replaykinds·2027-01-01-fix-weekstats·2027-01-01-fix-recheck-7d.
