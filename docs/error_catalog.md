@@ -13,7 +13,7 @@
 | B 앞선 값 재사용 | 3 | `daystate.py`, `invariants` 아침 값 |
 | C 연속 일수·누적 | 5 | `streaks.py`, `invariants` 수급 |
 | D 발표 결과 | 8 | `releases.structured`·`result_warnings`, `invariants` 발표 |
-| E 일정 | 14 | `invariants` 날짜·일정, `validate.check_day_scope` |
+| E 일정 | 15 | `invariants` 날짜·일정, `validate.check_day_scope` |
 | F 반복 | 9 | `ledger.py` |
 | G 말투 | 7 | `phrases.py` + `phrases.yaml` |
 | H 내부 문구 | 6 | `phrases.py` + `phrases.yaml`, 자리표시자 작성기 |
@@ -118,6 +118,7 @@
 - 12/24 · 74421e0 · 오늘 밤 미국장 줄 시각 표기
 - 12/28 · f8890dd · 마감 '👀 이번 주 남은 일정'에 일정 없이 본문 요약 3줄 → 그 섹션은 코드가 일정 줄만 쓰고 휴장뿐·⏳ 와 겹치면 섹션째 생략(`writer.week_rest_lines`), 일정 섹션의 일정 아닌 줄 ❌(`validate.check_schedule_lines`)
 - 12/29 · 7900aff · 미국장 마감: 나스닥 ReadTimeout 을 'ForexFactory 에 미국 지표 없음 → 지표 없음'으로 봄, 일정 섹션에 '23:30 개장'만 → 응답 실패는 '일정을 불러오지 못했습니다'(보조 캘린더 0건도 실패), 개장 줄 '23:30 미국 정규장 개장'
+- 01/01 · 8e4f5f9 · 폐장일을 '이번 주 마지막 거래일'로만 씀, 체크포인트 '04:00 FOMC 의사록'에 날짜 없음(12/30) → `econcal.year_edge` 가 폐장일·새해 첫 거래일을 일정과 문장에, 오늘이 아닌 일정 줄에는 코드가 날짜를 붙임
 
 근본 원인: 일정이 문자열 목록이라 "브리핑 시각 전인가"를 한곳에서 거르지 못함. 섹션마다 날짜 범위를 따로 계산.
 
@@ -127,7 +128,7 @@
 
 이번 수정: 일정 줄은 코드가 씀. 검사: 브리핑 시각 전 일정이 모든 '일정' 섹션에 없음, 요일, D-N. 16개 사례 점검에서 더함: 남은 거래일 수·날짜는 '이번 주' 같은 범위가 없으면 경고(전 종류), AI 칸은 거래일 수를 직접 못 씀, 휴장 이름 대조를 주간 브리핑에도.
 
-검사: 데이터 ❌ `data.past_event` / 문장 ❌ `text.weekday` `text.dday` `text.past` `validate.check_calendar_labels` `validate.check_calendar_failed` `validate.check_ahead_events` `validate.check_upcoming_kept` `validate.check_checkpoint_events` `validate.check_released_in_today` `validate.check_trading_days` `validate.check_holiday_claims` `validate.check_dates` `validate.check_remark_events` `validate.check_schedule_lines` / 문장 ⚠️ `text.past.wide` `text.day_scope`
+검사: 데이터 ❌ `data.past_event` / 문장 ❌ `text.weekday` `text.dday` `text.past` `validate.check_calendar_labels` `validate.check_calendar_failed` `validate.check_ahead_events` `validate.check_upcoming_kept` `validate.check_checkpoint_events` `validate.check_released_in_today` `validate.check_trading_days` `validate.check_holiday_claims` `validate.check_dates` `validate.check_remark_events` `validate.check_schedule_lines` / 문장 ⚠️ `text.past.wide` `text.day_scope` `text.undated_time`
 
 ## F. 반복
 발생
