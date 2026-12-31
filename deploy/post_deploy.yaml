@@ -212,6 +212,10 @@ items:
   - id: 2026-12-24-review-check-naver
     cmd: check
     why: "12/24 검토 [11]: 네이버 검색 API 를 sort 없이·display 20 으로 불러도 결과가 오는지 (출처 점검 '네이버' 줄)"
+  - id: every-replaykinds
+    every_deploy: true
+    cmd: replaykinds
+    why: "[J]2 배포마다: 브리핑 종류별(아침·10:00·12:30·마감·주간·미국장 마감·미국 프리뷰) 최신 실제 스냅샷 1개씩 새 코드로 재현 → 검증 실패·경고 수, 외부 요청 0, 맨 끝 Claude 호출 0회인지 (AI 없음, 발송 안 함)"
   - id: every-audit
     every_deploy: true
     cmd: audit --since 2026-12-07
@@ -291,3 +295,9 @@ items:
   - id: 2027-01-01-fix-B-remarks
     cmd: remarks 2026-12-21 2027-01-01 --check
     why: "1/1 정비 [B]: 12/21~1/1 실제 발송 한마디에 새 검사(인과 연결어·메타 문장·전망 꼬리·지수 성격·틀 반복) 적용 → 걸린 문장과 유형별 개수 (AI 없음)"
+  - id: 2027-01-01-fix-recheck-7d
+    cmd: recheck --days 7
+    why: "1/1 정비 [B]~[J] 전체: 최근 7일 실제 발송본을 새 규칙으로 재검사 → 새로 실패하게 된 발송본 목록. 정상 문장이 막혔으면 그 규칙을 고칠 것 (AI 없음)"
+  - id: 2027-01-01-fix-weekstats
+    cmd: weekstats
+    why: "[J]3: 지난주 검증 실패·경고·텔레그램 수동 수정을 유형별로 센 표가 실제 기록으로 나오는지. 앞으로는 일요일 주간 브리핑 때 자동 DM (AI 없음)"

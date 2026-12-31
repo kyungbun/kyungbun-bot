@@ -20,7 +20,7 @@ import argparse
 import json
 import logging
 import sys
-from datetime import date
+from datetime import date, datetime
 
 from .config import ALL_KINDS, KINDS, ROOT, load_settings
 
@@ -230,6 +230,8 @@ def main(argv=None):
     fr.add_argument("when", help="발표 시각(KST), 예: '2026-12-10 04:00'")
     rc2 = sub.add_parser("recheck", help="최근 N일 채널 발송본을 지금 검증 규칙으로 다시 검사 (새로 실패한 것만 표시, 읽기만)")
     rc2.add_argument("--days", type=int, default=7)
+    sub.add_parser("replaykinds", help="브리핑 종류별 최신 실제 스냅샷 1개씩 새 코드로 재현 (읽기만, AI·외부 요청 없음)")
+    sub.add_parser("weekstats", help="지난주 검증 실패·경고·수동 수정 유형별 집계 (읽기만, AI 없음)")
     au = sub.add_parser("audit", help="저장된 스냅샷·초안·발송본 전체를 불변 조건으로 검사해 오류 종류별로 셈 (읽기만, AI·외부 요청 없음)")
     au.add_argument("--since", type=date.fromisoformat, default=None, help="기본 2026-12-07")
     au.add_argument("--json", default="", help="자동 배포 비교용 결과 파일")
@@ -296,6 +298,12 @@ def main(argv=None):
     elif args.cmd == "recheck":
         from .recheck import run as recheck_run
         print(recheck_run(args.days))
+    elif args.cmd == "replaykinds":
+        from .replaykinds import run as kinds_run
+        print(kinds_run(settings))
+    elif args.cmd == "weekstats":
+        from .weekstats import report as stats_report
+        print(stats_report(datetime.now(settings.tz).date()))
     elif args.cmd == "audit":
         from .audit import main as audit_main
         print(audit_main(settings, args.since, args.json))

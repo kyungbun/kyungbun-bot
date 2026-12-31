@@ -25,7 +25,7 @@
 - 실행 데이터(`data/*`, 예시 `data/events.yaml` 제외)는 커밋하지 않는다. `.env` 와 키 값은 출력·커밋하지 않는다.
 - 테스트: `.venv/bin/python -m pytest -q`
 - 배포 뒤 자동 점검: `deploy/post_deploy.yaml` 항목(id·cmd·why)을 서버 자동 배포가 배포 뒤 한 번씩 실행해 관리자 DM 으로 보낸다
-  (kyungbun 하위 명령 화이트리스트 remarks·preview·replaycheck·flashreplay·cost·check 만, 읽기 전용 KYUNGBUN_READONLY, 항목당 3분,
+  (kyungbun 하위 명령 화이트리스트 `postcheck.WHITELIST` 만: remarks·preview·replaycheck·replaykinds·recheck·weekstats·audit·flashreplay·cost·check 등, 읽기 전용 KYUNGBUN_READONLY, 항목당 3분,
   기록 data/post_deploy_done.json, 작성 시간대엔 배포와 같이 미룸). 관리자는 텔레그램 `/run <하위명령> <인자>` 로 즉시 실행 가능. - 2026-12-13
 - 서버 확인이 필요한 작업은 사용자에게 명령을 묻지 말고 `deploy/post_deploy.yaml` 에 새 id 로 항목을 추가해 커밋한다.
   보고에는 "배포 뒤 DM으로 올 항목" 목록만 적는다. AI 비용이 드는 preview 는 기본 `--no-ai`. - 2026-12-13
@@ -39,6 +39,17 @@
 - 안정화 작업 동안은 새 기능을 추가하지 않는다.
 - 숫자가 들어가는 줄은 코드가 쓴다(`docs/writer_slots.md`). AI 칸을 새로 만들 때도 숫자는 자리표시자로만.
 - 기준 날짜·등락률·'전일'·'간밤'은 `basis.py`, 연속·누적은 `streaks.py`, 앞 브리핑 값은 `daystate.load_snapshot` 으로만.
+
+## 오류 유형별 원칙 (2027-01-01 대규모 정비)
+- 한마디: 코드가 계산한 사실 후보(`facts.py`) 가운데 하나만 옮긴다. 기준 시점·기간이 다른 숫자는 비교하지 않고, 인과·메타·전망·권유 표현은 쓰지 않는다. 두 번 실패하면 코드 문장.
+- AI 본문 문장: 체크포인트에는 앞으로의 일정·확인할 데이터만, 일정 섹션에는 일정 행만. 같은 사실은 글 전체에서 두 번까지(`tidy.py`).
+- 발표 결과: 예정이던 지표·관심 실적은 장부(`releases.settle`)로 모두 처리한다. 확인 못 한 것은 관리자에게만 알리고 본문에 쓰지 않는다. 응답 실패는 '없음'이 아니다.
+- 출처: 매체 목록은 `config.yaml` 의 news 한곳(`sources/grade.py`). 큰 사건은 기사 2곳 이상 + 주요 매체 1곳 이상.
+- 특징주: 사유는 원인만. 사유 안에 주가 등락률을 쓰지 않는다. 같은 종목·같은 기사는 한 섹션에만(테마의 결말 > 아침 신호 > 특징주 > 재료 > 대형주).
+- 숫자·기준: 변동폭에는 비교 기준이 있어야 하고, 기준을 모르면 수준만 쓴다. 제목의 방향과 부호가 같아야 한다. 추정 값에는 '(추정)'.
+- 일정·날짜: 오늘이 아닌 일정에는 날짜를 붙인다. 폐장일·새해 첫 거래일은 그 이름으로. 일정 실패와 0건을 구분한다. 이전 값이 바뀌면 원본 행과 함께 관리자에게.
+- 자동 속보: 출처가 1곳뿐이면 승인 때 한 번 더 묻는다. 공식 자료는 기준 주간이 본문과 같을 때만 쓴다.
+- 회귀: 실제로 틀린 문장은 `tests/fixtures/real_failures.yaml` 에 [실제] 표시와 기대 결과로 넣는다. 정상 문장도 '통과 기대'로 넣어 과잉 차단을 막는다.
 
 ## 역할 나눠 일하기 (.claude/, 2026-12-24)
 - 평소 초안: `/review-draft <검수 요청 맨 위 ❌ 목록 + 초안>` → 바로 붙여넣을 답장 명령. 코드로 고칠 점은 `docs/fix_queue.md` 에 쌓인다.

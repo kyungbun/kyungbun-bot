@@ -93,13 +93,21 @@ def year_end(x):
     return tidy.year_edge_word(x["text"], snap_of(x))
 
 
-RUN = {"year_end": year_end, "line": line, "josa": lambda x: josa.fix(x["text"]), "parens": lambda x: writer.fix_parens(x["text"]), "feature": feature, "material": material, "source": source, "event": event, "tidy_line": tidy_line, "release": release, "revised": revised, "remark": remark, "repeat": repeat, "headline": headline, "tidy": tidied}
+TESTS = "\n".join(p.read_text(encoding="utf-8") for p in Path(__file__).parent.glob("test_*.py"))
+
+
+def elsewhere(x):
+    """그 사례를 막는 테스트가 지워지지 않았는가."""
+    return x["expect"] if f"def {x['test']}(" in TESTS else "없음"
+
+
+RUN = {"elsewhere": elsewhere, "year_end": year_end, "line": line, "josa": lambda x: josa.fix(x["text"]), "parens": lambda x: writer.fix_parens(x["text"]), "feature": feature, "material": material, "source": source, "event": event, "tidy_line": tidy_line, "release": release, "revised": revised, "remark": remark, "repeat": repeat, "headline": headline, "tidy": tidied}
 
 
 @pytest.mark.parametrize("x", ROWS, ids=[r["id"] for r in ROWS])
 def test_real_failure(x):
     got = RUN[x["check"]](x)
-    assert got == (x["expect"] if x["expect"] != "fix" else x["to"]), x["text"]
+    assert got == (x["expect"] if x["expect"] != "fix" else x.get("to", "fix")), x["text"]
 
 
 def test_rows_are_complete():

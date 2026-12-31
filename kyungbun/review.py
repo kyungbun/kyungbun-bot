@@ -37,6 +37,8 @@ class Draft:
     flow_notes: list[str] = field(default_factory=list)  # 근거 없어 지운 수급·순위 주장 (검수 메시지 표시)
     expert_notes: list[str] = field(default_factory=list)  # 대조 실패로 자동으로 뺀 전문가 줄 (12/21 [K6], 검수 메시지 표시)
     original: str = ""      # 처음 만든 초안 글 (발송본과의 차이 기록용, daystate.published)
+    seen_checks: list[str] | None = None     # 한 번이라도 뜬 검증 실패·경고 (고치면 checks 에서 사라지므로 주간 통계용, weekstats)
+    seen_warnings: list[str] | None = None
     off_window: bool = False  # 12/24 [2]: 정해진 시간대 밖 /run 초안 (발송 가능, 승인 때 한 번 더 확인)
 
 

@@ -68,3 +68,15 @@
 - {id: H-1230-undated, day: '2026-12-30', kind: closing, check: line, id_: text.undated_time, expect: warn, head: 👀 내일 체크포인트, text: '• 04:00 🇺🇸 FOMC 의사록 공개', note: '시각·이름 [실제]'}
 - {id: H-ok-dated, day: '2026-12-30', kind: closing, check: line, id_: text.undated_time, expect: pass, head: 👀 내일 체크포인트, text: '• 12/31(목) 04:00 🇺🇸 FOMC 의사록 공개', note: '12/31(목) 04:00 [실제: 12/27 초안 일정]'}
 - {id: H-1230-last, day: '2026-12-30', kind: early, check: year_end, expect: fix, snap: {year_edge: 올해 마지막 거래일(폐장일)}, text: '오늘 12/30(수)이 이번 주 마지막 거래일입니다.', to: '오늘 12/30(수)이 올해 마지막 거래일(폐장일)입니다.', note: "'이번 주 마지막 거래일' [실제], 문장 꼴은 코드 문장"}
+# ---------- 한 줄로 판정할 수 없는 사례: 데이터가 필요해 다른 테스트가 맡음 (test 가 실제로 있는지 검사) ----------
+- {id: D-1216-ppi, day: '2026-12-16', kind: morning, check: elsewhere, expect: fail, text: PPI·근원 PPI 결과 누락, test: test_ppi_rows_reach_morning_release_lines}
+- {id: F-1214-enki, day: '2026-12-14', kind: midday, check: elsewhere, expect: drop, text: 엔키화이트햇 재료·강세 종목 중복, test: test_material_vs_strong}
+- {id: F-1228-chips, day: '2026-12-28', kind: closing, check: elsewhere, expect: drop, text: 삼성전자·SK하이닉스 아침 신호·특징주 중복, test: test_morning_signal_vs_features_and_bigcap}
+- {id: G-1217-ewy, day: '2026-12-17', kind: morning, check: elsewhere, expect: warn, text: EWY 123.53달러 (12/15 139.47에서 이어지지 않음), test: test_ewy_two_sessions_back_explained_by_distribution}
+- {id: G-1217-pin, day: '2026-12-17', kind: morning, check: elsewhere, expect: fix, text: 장 밖 preview S&P500 +1.17% vs 발송 -0.15%, test: test_pin_us_close_uses_daily_bars}
+- {id: G-1215-streak, day: '2026-12-15', kind: closing, check: elsewhere, expect: fix, text: 기타법인 연속 기록 6 vs 7거래일, test: test_other_streak_continues_with_small_amount}
+- {id: H-1218-quad, day: '2026-12-18', kind: closing, check: elsewhere, expect: fix, text: 미국 네 마녀의 날 누락, test: test_quad_witching_in_closing_preview}
+- {id: H-1218-nextweek, day: '2026-12-18', kind: closing, check: elsewhere, expect: fix, text: 다음 주 체크포인트에 다음 주 일정 없음, test: test_friday_close_has_next_week_upcoming}
+- {id: H-1215-boj, day: '2026-12-15', kind: closing, check: elsewhere, expect: fix, text: 일본은행 12:00/12:30·부등호, test: test_less_than_sign_removed_everywhere}
+- {id: H-1215-exports, day: '2026-12-15', kind: morning, check: elsewhere, expect: warn, text: 한국 수출 이전 100.2%→93.9%, test: test_changed_previous_is_reported}
+- {id: I-1217-g1, day: '2026-12-17', kind: flash, check: elsewhere, expect: warn, text: G1 실패(출처 1곳) 승인, test: test_flash_ok_asks_again_when_g1_failed}

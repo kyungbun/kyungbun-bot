@@ -293,6 +293,8 @@ class BriefingBot(BlogMixin):
             d.checks = validate.check(d.text, self._load_snapshot(d), judge,
                                       getattr(self.writer, "judge_attribution", None))
             d.warnings = validate.warnings(d.text, self._load_snapshot(d))
+        d.seen_checks = list(dict.fromkeys([*(d.seen_checks or []), *d.checks]))
+        d.seen_warnings = list(dict.fromkeys([*(d.seen_warnings or []), *d.warnings]))
         try:                           # 크레딧 추정 잔액이 $1 아래면 하루 한 번 알림
             b = usage.balance(self.s.raw.get("budget") or {}, self._now())
             if usage.should_alert(b, self._now().date()):
@@ -595,6 +597,13 @@ class BriefingBot(BlogMixin):
         await self.supersede(bot, d)
         await self._send_preview(bot, d, snap.get("errors"), meter)
         self.arm_deadline(job_queue, d)
+        if kind == "weekly" and not manual:        # 2027-01-01 [J]3: 일요일 주간 브리핑 때 지난주 오류 통계
+            from . import weekstats
+            try:
+                await self._tell_admin(bot, await asyncio.to_thread(weekstats.report, now.date(), self.store.path))
+            except Exception as e:  # noqa: BLE001 - 통계 실패가 브리핑을 막지 않게
+                log.exception("weekstats failed")
+                await self._tell_admin(bot, f"⚠️ 주간 오류 통계를 만들지 못했습니다: {type(e).__name__}")
 
     async def job_briefing(self, context: ContextTypes.DEFAULT_TYPE):
         kind = context.job.data
