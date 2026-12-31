@@ -17,7 +17,7 @@
 | F 반복 | 9 | `ledger.py` |
 | G 말투 | 7 | `phrases.py` + `phrases.yaml` |
 | H 내부 문구 | 6 | `phrases.py` + `phrases.yaml`, 자리표시자 작성기 |
-| I 형식 | 9 | 코드 템플릿 + `phrases.py` 형식 검사 |
+| I 형식 | 10 | 코드 템플릿 + `phrases.py` 형식 검사 |
 | J 출처·내용 품질 | 14 | 일부만: `facts`(한마디), `slots`, `phrases`, `invariants` 내용(밸류에이션·전문가 방향은 경고) |
 | K 운영 흐름 | 5 | `invariants` 시세 시각, `audit`, `test_stabilize_catalog` |
 | L 빠진 내용 | 1 | `coverage.py`, `invariants` 섹션 대조 |
@@ -45,7 +45,7 @@
 
 이번 수정: `basis.py` 한곳에서 달력·기준 날짜·등락률·'전일/간밤' 표기. 모든 시세 줄에 (값, 기준값, 기준 날짜, 시세 시각) `quote`. 검사: 모든 등락률 재계산(0.05%p), 기준 날짜 = 달력상 직전 거래일, 기준 표기 ↔ 실제 기준, '전일·간밤' 글자는 basis 밖 코드에서 금지(테스트). 16개 사례 점검에서 더함: 일봉에도 앞선 스냅샷에도 직전 종가가 없으면 등락률을 비움(야후 값을 두지 않음), 실시간 줄(VIX·금리·원자재)도 같은 규칙, 기준 날짜 모름은 실패(12/24 전 스냅샷은 경고). 비운 금리 줄도 '%'는 그대로(I).
 
-검사: 데이터 ❌ `data.base_date` `data.pct` `data.remark` `data.undated` `data.week_close` `data.week_base` `data.vs` `validate.week_vs_day` `snap.warnings` / 데이터 ⚠️ `data.undated.old` / 문장 ❌ `text.base` `text.label` `validate.check_numbers` `validate.check_block_basis` `validate.check_morning_basis` `validate.check_basis_dates` `validate.check_ewy_price` `validate.check_range_claims` `validate.check_article_prices` `validate.check_mover_pcts` `validate.check_us_intraday` `validate.check_us_pre_paths` / 문장 ⚠️ `text.base.wide` `text.session_day` `validate.check_us_close_base`
+검사: 데이터 ❌ `data.base_date` `data.pct` `data.remark` `data.undated` `data.week_close` `data.week_base` `data.vs` `validate.week_vs_day` `snap.warnings` / 데이터 ⚠️ `data.undated.old` / 문장 ❌ `text.base` `text.label` `validate.check_numbers` `validate.check_block_basis` `validate.check_morning_basis` `validate.check_basis_dates` `validate.check_ewy_price` `validate.check_range_claims` `validate.check_article_prices` `validate.check_mover_pcts` `validate.check_us_intraday` `validate.check_us_pre_paths` / 문장 ⚠️ `text.base.wide` `text.rate_base` `text.session_day` `validate.check_us_close_base`
 
 ## B. 앞선 값 재사용
 발생
@@ -201,6 +201,7 @@
 - 12/27 · f94a050 · 모두 오른 날 '내린 업종' 아래에 기술 +0.45% → 부호로 나눠 '덜 오른 업종'(`writer.sector_groups`)
 - 12/28 · f8890dd · 아침 '지난 거래일(지난 목요일(12/24))' 괄호 중첩, 마감 '(12/24(목) 서울 종가 대비) (12/28 16:00 기준)' 괄호 두 번 → 발송 전 한 괄호로(`writer.fix_parens`), 남으면 ❌(`phrase.paren_nest` `phrase.paren_double`)
 - 12/29 · 7900aff · '5,183.64을', '15.43로' → 숫자 끝 읽는 소리로 조사 자동 교정(`josa.fix`, writer.clean), 남으면 ❌(`validate.josa.problems`)
+- 01/01 · 7ffe59c · 미국 채널 '강한 업종'이 부호를 안 보고 위 2개를 씀(1/1 필수소비재 -0.27%), 단위(원·억·달러) 뒤 조사는 안 고침 → `writer.sector_lines` 는 오른·내린 업종만 세고 모자라면 'N개', `josa.UNIT` 로 단위 끝소리
 
 근본 원인: 숫자 줄을 AI 가 프롬프트의 예시를 보고 베껴 씀 → 예시를 고치면 다른 형식이 흔들림.
 
@@ -210,7 +211,7 @@
 
 이번 수정: 숫자 줄은 모두 코드 템플릿, AI 문장의 숫자는 자리표시자만(밖에 쓰면 실패). `phrases.yaml` 단위·소수·1조·화살표 검사, 헤드라인 두 문장. 16개 사례 점검에서 더함: 달러 단위는 화살표가 없는 문장(답장 수정·한마디)에서도 검사, 금리 판정은 `yahoo.is_rate` 하나로(bp 를 비워도 '4.21%')·'N년물 금리' 뒤 '%' 없는 숫자와 화살표 없는 달러 값은 경고.
 
-검사: 문장 ❌ `text.headline` `phrase.jo` `phrase.decimals` `phrase.signal_dup` `phrase.arrow_sign` `phrase.fx_unit` `phrase.usd_unit` `phrase.paren_nest` `phrase.paren_double` `validate.josa.problems` `validate.check_role` `validate.check_live_title` `validate.check_rate_decimals` `validate.check_price_decimals` `validate.check_checkpoint_numbers` `validate.check_tonight_preview` `validate.check_us` / 문장 ⚠️ `text.sector_sign` `phrase.fx_unit.wide` `phrase.usd_unit_plain` `phrase.rate_unit` `validate.check_headline_index`
+검사: 문장 ❌ `text.headline` `phrase.jo` `phrase.decimals` `phrase.signal_dup` `phrase.arrow_sign` `phrase.fx_unit` `phrase.usd_unit` `phrase.paren_nest` `phrase.paren_double` `validate.josa.problems` `validate.check_role` `validate.check_live_title` `validate.check_rate_decimals` `validate.check_price_decimals` `validate.check_checkpoint_numbers` `validate.check_tonight_preview` `validate.check_us` / 문장 ⚠️ `text.sector_sign` `text.sector_strong` `phrase.fx_unit.wide` `phrase.usd_unit_plain` `phrase.rate_unit` `validate.check_headline_index`
 
 ## J. 출처·내용 품질
 발생

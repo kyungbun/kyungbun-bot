@@ -5,7 +5,7 @@
 - 12/16 [F]·12/17 [G]·12/18 [H] 의 요청 원문은 저장소에 없다. 항목 이름은 커밋 메시지·테스트·`docs/verification_log.md` 에서 되살린 것이다.
 - 시작 기준: main = staging = `9080d89` (2026-12-29), 테스트 1807개 통과 [실제: 작업 환경 실행].
 
-**다음 할 일: [G]**
+**다음 할 일: [H]**
 
 ## 1. 앞선 요청
 
@@ -44,7 +44,7 @@
 | J2 | 지수 성격 | 완료 | 7900aff + 1/1 [B] · 후보 생성 때 성격 고정, 이름 없는 성격 비교 ❌ · `test_index_character_labels` |
 | J3 | 지정학 주요 매체 | 부분 | 7900aff · 미국·주간 뉴스에서는 경고가 버려짐 → E3 |
 | J4 | 금리 bp 기준 | 완료 | 7900aff · `basis.rebase_live` · `test_A_rate_bp_from_raw_value` (모든 브리핑 표기는 G3) |
-| J5 | 숫자 뒤 조사 | 부분 | 7900aff · `josa.fix` · '원·억·달러·bp' 같은 단위 뒤는 못 고침 → G6 |
+| J5 | 숫자 뒤 조사 | 완료 | 2027-01-01 [G]6 `josa.UNIT` |
 | J6 | 특징주 이유(등락률·언급만) | 완료 | 2027-01-01 [F]1·2 `writer.move_only` |
 | J7 | 마감 내일 체크포인트 | 완료 | 7900aff · `test_J_closing_checkpoint_needs_tomorrow_info` |
 
@@ -77,10 +77,10 @@
 | F4 | 재료 문장 종목 등락률 | 완료 | `slots.with_pcts`(값을 붙이고, 모르거나 방향이 반대면 그 줄 삭제) · F-1214-hmm·F-hmm-unknown·F-hmm-opposite |
 | G1 | EWY 마지막 가격 발송본까지·분배금 근거 | 완료 | ed84bb7 · `collect._prev_sent_ewy` · `test_ewy_two_sessions_back_explained_by_distribution` |
 | G2 | preview 기준가 고정 | 완료 | ed84bb7 · `collect.pin_us_close` · `test_pin_us_close_uses_daily_bars` |
-| G3 | 금리 변동폭 기준 통일·표기 | 부분 | 계산은 `basis` 한곳. 미국 브리핑 표기 확인 필요 |
+| G3 | 금리 변동폭 기준 통일·표기 | 완료 | 변동폭 계산은 `basis.rebase_live`·`set_change` 한곳, 표기는 `writer._fmt_row`(모든 브리핑) 하나: 기준 날짜를 모르면 수준만 · `text.rate_base`(⚠️) · G-1229-rate, `test_ten_year_in_bp` |
 | G4 | 연속 기록 한 함수·(추정) 자동 | 완료 | `streaks.records`(LOOKBACK 60거래일) · `writer.fix_other_estimate` |
-| G5 | 강한 업종은 오른 업종만 | 없음 | `writer._us`·`_us_weekly` 가 부호를 안 봄 |
-| G6 | 숫자 뒤 조사(단위 포함) | 부분 | J5 참고 |
+| G5 | 강한 업종은 오른 업종만 | 완료 | `writer.sector_lines`(미국장 마감·미국 주간) · `text.sector_strong`(⚠️) · G-0101-sector, `test_blog_still_reads_sections` |
+| G6 | 숫자 뒤 조사(단위 포함) | 완료 | `josa.UNIT`(원·억·조·달러·bp·포인트·거래일 등 단위 뒤도) · G-1229-josa1·2, G-josa-won |
 | G7 | 괄호 정리 | 완료 | f8890dd · `writer.fix_parens` · `test_I_parens_fixed_and_checked` |
 | H1 | 네 마녀 일정 + 마감시황 한 줄 | 부분 | 일정은 있음. 마감 한 줄 확인 필요 |
 | H2 | 자정 넘는 시각·다른 날 일정 날짜 | 부분 | 토요일 새벽만 |
