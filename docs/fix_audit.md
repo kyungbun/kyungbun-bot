@@ -1,0 +1,98 @@
+# 오류 정비 상태 표 (fix audit)
+
+- **다음 세션은 이 표만 보고 이어서 한다**: 맨 위 '다음 할 일'부터. 묶음이 끝날 때마다 상태·근거를 고치고 커밋한다.
+- 상태: `완료`(코드+테스트 있음) / `부분`(일부만) / `없음`. '완료'는 **모의 테스트 통과** 기준이며, 서버 실제 결과는 배포 뒤 DM 으로 본다.
+- 12/16 [F]·12/17 [G]·12/18 [H] 의 요청 원문은 저장소에 없다. 항목 이름은 커밋 메시지·테스트·`docs/verification_log.md` 에서 되살린 것이다.
+- 시작 기준: main = staging = `9080d89` (2026-12-29), 테스트 1807개 통과 [실제: 작업 환경 실행].
+
+**다음 할 일: [B]**
+
+## 1. 앞선 요청
+
+| 항목 | 내용 | 상태 | 근거 (커밋 · 함수 · 테스트) |
+|---|---|---|---|
+| F1 | '~는 편이 정확' 권유 어미 | 완료 | dba204c · `phrases.yaml` advice · `test_pyeoni_advice_caught` |
+| F2 | AI 금지 모드(--no-ai) | 완료 | dba204c · `test_no_ai_blocks_every_claude_request`, `test_expert_relevance_skipped_in_no_ai` |
+| F3 | PPI 발표 결과·flashlog | 완료 | f4527aa · `releases.TARGETS` · `test_ppi_is_release_target`, `test_ppi_rows_reach_morning_release_lines` |
+| F4 | '앞둔' 일정 검증 | 완료 | f4527aa · `validate.check_ahead_events` · `test_ahead_event_not_in_schedule_fails` |
+| F5 | EWY 줄 가격 필수 | 완료 | f4527aa · `test_ewy_line_without_price_fails` |
+| F6 | 한마디 원칙(기준 시점·수급 인과) | 부분 | b10ed04 · `remarks.flow_cause` · 수급 주체와 지수 낱말이 함께 있을 때만 잡음. 기준 시점이 다른 비교는 막는 코드 없음 → B1·B4 |
+| F7 | 본문 중복 의심 좁힘 | 완료 | dba204c · `remarks.body_overlap` · `test_body_overlap_only_pure_repeat` |
+| F8 | 전환 줄 괄호 | 완료 | dba204c · `closingctx.turn_tail` · `test_turn_line_no_korean_days` |
+| F9 | 한국 수출 비발표일 제외 | 완료 | f4527aa · `test_korea_exports_off_schedule_dropped` |
+| F10 | 주간 일정 일부 실패 표시 | 완료 | f4527aa · `test_weekly_one_day_failed_shown_not_zero` |
+| G1 | EWY 가격 검사(분배금·분할) | 완료 | 1697b0a · `collect.ewy_price_check` · `test_ewy_check_*` 3개 |
+| G2 | 큰 사건 기사 2곳 | 부분 | 1697b0a · `usnews.confirm_big_events` · 주요 매체 조건이 지정학에만 있음 → E3 |
+| G3 | 제외 매체 공통 목록 | 완료 | 1697b0a · `sources.news.excluded_source` · `test_excluded_sources_everywhere` (목록에 빠진 매체는 E1) |
+| G4 | 일정 기준 모르면 이름·시각만, PCE 라벨 | 완료 | 1697b0a · `test_pce_rows_labeled_and_unknown_has_no_paren` |
+| G5 | '같은 기간' 혼동 | 완료 | b10ed04 · `remarks.same_period_mismatch` · `test_same_period_mismatch` |
+| G6 | 기타법인 연속 기록(작은 금액도 이어짐) | 완료 | b10ed04 · `closingctx.other_streak` · `test_other_streak_continues_with_small_amount` |
+| H1 | 발표 결과 누락 게이트 | 부분 | 1e8e0cf · `releases.missing_releases` · 빠지면 실패하지만 '확인 못 함' 줄을 본문에 요구함 → D1 |
+| H2 | 실업수당 수정치·속보 재확인 | 완료 | ee72a5f · `flash.g1_failed` · `test_dol_revised_previous_used`, `test_flash_ok_asks_again_when_g1_failed` |
+| H3 | 네 마녀·토요일 새벽·금요일 다음 주 D-N | 완료 | ee72a5f · `econcal.us_quad_witching` · `test_us_quad_witching`, `test_friday_*` |
+| H4 | 미국 종가 고정·EWY 거슬러 보기·전문가 줄 | 완료 | ed84bb7 · `collect.pin_us_close` · `test_pin_*`, `test_prev_sent_skips_priceless_morning` |
+| H5 | 규칙 문구·틀 반복 | 부분 | ed84bb7 · `remarks.RULE_LEAK`·`frame_repeat` · 틀 반복은 경고만, 12/29~31 '프리마켓 … 갈립니다' 못 잡음 → B2 |
+| H6 | 배포마다 최근 발송본 재검사 | 완료 | ed84bb7 · `recheck` · `test_recheck_lists_only_new_failures`, `test_every_deploy_item_runs_once_per_commit` |
+| I1 | 지정학 큰 사건·톱뉴스 제외 | 완료 | f8890dd · `test_J_geopolitics_needs_two_sources`, `test_J_topnews_excluded_source` |
+| I2 | 메타 문장 | 완료 | f8890dd · `phrases.yaml` · `test_H_meta_sentences_fail_everywhere` |
+| I3 | 체크포인트 정보 | 부분 | f8890dd · `validate.check_checkpoint_info` · 국내만, 미국 브리핑 미적용 → C2 |
+| I4 | 기타법인(추정) 자동 | 완료 | f8890dd · `writer.fix_other_estimate` · `test_C_other_estimate_fixed_automatically` |
+| I5 | 일정 섹션 | 부분 | f8890dd · `validate.check_schedule_lines` · 국내만 → C3 |
+| I6 | 괄호 | 완료 | f8890dd · `writer.fix_parens` · `test_I_parens_fixed_and_checked` |
+| I7 | 특징주 중복·가격 이유 | 부분 | f8890dd · `writer.drop_feature_dups` · 재료·특징주 사이 같은 기사(URL) 중복은 남음 → F3 |
+| J1 | 일정 실패='확인 못 함'·'미국 정규장 개장' | 완료 | 7900aff · `test_E_nasdaq_timeout_is_unconfirmed_not_empty`, `test_E_open_line_named` |
+| J2 | 지수 성격 | 부분 | 7900aff · `validate.check_index_character` · 스냅샷 값이 있을 때만, 만든 뒤에 거름 → B1 |
+| J3 | 지정학 주요 매체 | 부분 | 7900aff · 미국·주간 뉴스에서는 경고가 버려짐 → E3 |
+| J4 | 금리 bp 기준 | 완료 | 7900aff · `basis.rebase_live` · `test_A_rate_bp_from_raw_value` (모든 브리핑 표기는 G3) |
+| J5 | 숫자 뒤 조사 | 부분 | 7900aff · `josa.fix` · '원·억·달러·bp' 같은 단위 뒤는 못 고침 → G6 |
+| J6 | 특징주 이유(등락률·언급만) | 부분 | 7900aff · `writer.feature_line_problem` · '강세를 보였다'만 있는 문장·'296만' 통과 → F1·F2 |
+| J7 | 마감 내일 체크포인트 | 완료 | 7900aff · `test_J_closing_checkpoint_needs_tomorrow_info` |
+
+## 2. 이번 요청 (2027-01-01 대규모 정비)
+
+| 항목 | 내용 | 상태 | 근거·남은 것 |
+|---|---|---|---|
+| B1 | 사실 후보(FactCandidate) 계산·생성 단계 검증 | 없음 | |
+| B2 | 후보 거르기(본문·최근 5개·전날 같은 시간대) | 없음 | 틀 반복 경고(`frame_repeat`)만 있음 |
+| B3 | AI 는 후보 id 를 골라 1~2문장 | 없음 | |
+| B4 | 한마디 검증 → 재작성 1회 → 템플릿 문장 | 부분 | 감정·권유·규칙 문구 검사는 있음. 숫자 일치·일반 인과·템플릿 대체 없음 |
+| B5 | 작성 규칙 9 다시 쓰기(예시 없이) | 없음 | |
+| B6 | 실제 문제 문장 고정 자료 테스트 | 없음 | |
+| C1 | 첫 문장(숫자·앞둔 일정·전망 꼬리) | 부분 | 숫자·앞둔 일정은 있음. 전망 꼬리 없음 |
+| C2 | 체크포인트 줄마다 앞으로의 항목 | 부분 | 국내만 |
+| C3 | 섹션 제목–내용, '다가오는 일정' | 부분 | 일정 줄 검사는 국내만, 제목 자동 없음 |
+| C4 | 같은 사실 세 번째부터 삭제 | 부분 | `ledger` 경고만 |
+| D1 | 예정 발표 장부, '확인 못 함'은 관리자에게만 | 부분 | 누락 게이트 있음. 본문에 '확인 못 함'이 나감 |
+| D2 | 결과 출처 순서·나스닥 건너뛰기 | 부분 | `releases.backup_fill`. 반복 실패 시 건너뛰기 없음 |
+| D3 | 실적 같은 출처·ECB 금리 각각 | 부분 | `releases.forecast_gap`·`earnings_results` |
+| D4 | 이전 값 '(수정)' 자동 | 부분 | 실업수당 속보만 |
+| D5 | 12/15·17·18·31 회귀 테스트 | 부분 | 12/18 만 |
+| E1 | 출처 등급 목록 하나(config) | 부분 | 주요 목록은 config, 제외 목록은 코드에 있음 |
+| E2 | 모든 섹션 같은 목록 | 부분 | 뉴스·전문가·검증. 관심주 사유(TIKR) 통과 |
+| E3 | 큰 사건 = 2곳 + 주요 1곳 | 부분 | 지정학만 |
+| E4 | 야간선물 수치 인용 금지 | 부분 | `validate.check_night_futures` 국내만, 자동 삭제 없음 |
+| F1 | 사유 인정 기준(원인만) | 부분 | J6 참고 |
+| F2 | 사유 문장 안 등락률 삭제 | 부분 | 다른 값만 삭제, 같은 값은 남김 |
+| F3 | 같은 종목·기사 한 섹션에만 | 부분 | I7 참고 |
+| F4 | 재료 문장 종목 등락률 | 없음 | |
+| G1 | EWY 마지막 가격 발송본까지·분배금 근거 | 완료 | ed84bb7 · `collect._prev_sent_ewy` · `test_ewy_two_sessions_back_explained_by_distribution` |
+| G2 | preview 기준가 고정 | 완료 | ed84bb7 · `collect.pin_us_close` · `test_pin_us_close_uses_daily_bars` |
+| G3 | 금리 변동폭 기준 통일·표기 | 부분 | 계산은 `basis` 한곳. 미국 브리핑 표기 확인 필요 |
+| G4 | 연속 기록 한 함수·(추정) 자동 | 완료 | `streaks.records`(LOOKBACK 60거래일) · `writer.fix_other_estimate` |
+| G5 | 강한 업종은 오른 업종만 | 없음 | `writer._us`·`_us_weekly` 가 부호를 안 봄 |
+| G6 | 숫자 뒤 조사(단위 포함) | 부분 | J5 참고 |
+| G7 | 괄호 정리 | 완료 | f8890dd · `writer.fix_parens` · `test_I_parens_fixed_and_checked` |
+| H1 | 네 마녀 일정 + 마감시황 한 줄 | 부분 | 일정은 있음. 마감 한 줄 확인 필요 |
+| H2 | 자정 넘는 시각·다른 날 일정 날짜 | 부분 | 토요일 새벽만 |
+| H3 | 폐장일·새해 첫 거래일 표기 | 없음 | |
+| H4 | 금요일 다음 주 D-N | 완료 | ee72a5f · `test_friday_close_has_next_week_upcoming` |
+| H5 | 일정 실패와 0건 구분·'미국 정규장 개장' | 완료 | 7900aff · J1 참고 |
+| H6 | 예상=이전·시각 차이·부등호 | 부분 | `econcal` 앞 둘 있음. 부등호 확인 필요 |
+| H7 | 값이 바뀐 지표 원본 행 조회 기록 | 없음 | |
+| I1 | 출처 1곳 속보 승인 재확인 | 완료 | ee72a5f · `test_flash_ok_asks_again_when_g1_failed` |
+| I2 | 속보 '(수정)' 같은 함수 | 부분 | 실업수당만 |
+| I3 | 노동부 주간 대조 유지·테스트 | 부분 | `flash.dol_source` 있음. 테스트 확인 필요 |
+| J1 | tests/fixtures/real_failures.yaml | 없음 | |
+| J2 | 배포마다 재검사 + 종류별 --no-ai 재현 | 부분 | 재검사만 |
+| J3 | 주간 오류 통계 DM | 없음 | |
+| J4 | CLAUDE.md '오류 유형별 원칙' | 없음 | |
