@@ -5,7 +5,7 @@
 - 12/16 [F]·12/17 [G]·12/18 [H] 의 요청 원문은 저장소에 없다. 항목 이름은 커밋 메시지·테스트·`docs/verification_log.md` 에서 되살린 것이다.
 - 시작 기준: main = staging = `9080d89` (2026-12-29), 테스트 1807개 통과 [실제: 작업 환경 실행].
 
-**다음 할 일: [D]**
+**다음 할 일: [E]**
 
 ## 1. 앞선 요청
 
@@ -62,11 +62,11 @@
 | C2 | 체크포인트 줄마다 앞으로의 항목 | 완료 | `tidy.forward_point`·`tidy.run` (삭제, 빈 섹션 생략) · C-1214·C-1228-morning·C-1229 |
 | C3 | 섹션 제목–내용, '다가오는 일정' | 완료 | `tidy.is_schedule_row`, 제목 자동 '다가오는 일정' · `test_schedule_title_when_all_rows_are_other_days`, C-1228-closing |
 | C4 | 같은 사실 세 번째부터 삭제 | 완료 | `tidy.third_times`(뒤쪽 문장 삭제)·`tidy.stale`(한마디 후보에서 뺌) · `tests/test_tidy.py` |
-| D1 | 예정 발표 장부, '확인 못 함'은 관리자에게만 | 부분 | 누락 게이트 있음. 본문에 '확인 못 함'이 나감 |
-| D2 | 결과 출처 순서·나스닥 건너뛰기 | 부분 | `releases.backup_fill`. 반복 실패 시 건너뛰기 없음 |
-| D3 | 실적 같은 출처·ECB 금리 각각 | 부분 | `releases.forecast_gap`·`earnings_results` |
-| D4 | 이전 값 '(수정)' 자동 | 부분 | 실업수당 속보만 |
-| D5 | 12/15·17·18·31 회귀 테스트 | 부분 | 12/18 만 |
+| D1 | 예정 발표 장부, '확인 못 함'은 관리자에게만 | 완료 | `releases.settle`(장부 `release_ledger`)·`ledger_gaps`·`validate.earlier_today_and_yesterday` · `tests/test_release_ledger.py` |
+| D2 | 결과 출처 순서·나스닥 건너뛰기 | 완료 | `releases.backup_fill`(나스닥→ForexFactory→공식→기사 2곳), `econcal._skip_check`(반복 시간 초과 건너뛰기) · `test_nasdaq_skipped_after_repeated_timeouts` |
+| D3 | 실적 같은 출처·ECB 금리 각각 | 완료 | `earnings_line`('일정 때 예상')·`_labels`(ECB 예금금리·기준금리) · `test_1215_e.py`, `test_1218_morning_claims_and_ecb_results` |
+| D4 | 이전 값 '(수정)' 자동 | 완료 | `releases.mark_revised`·`last_actuals`, 속보도 같은 `is_revised` · `test_revised_previous` |
+| D5 | 12/15·17·18·31 회귀 테스트 | 완료 | `test_every_scheduled_release_is_settled` (12/15·12/16·12/18·12/31 일정 [실제], 일부 값 [임의]) |
 | E1 | 출처 등급 목록 하나(config) | 부분 | 주요 목록은 config, 제외 목록은 코드에 있음 |
 | E2 | 모든 섹션 같은 목록 | 부분 | 뉴스·전문가·검증. 관심주 사유(TIKR) 통과 |
 | E3 | 큰 사건 = 2곳 + 주요 1곳 | 부분 | 지정학만 |
@@ -90,7 +90,7 @@
 | H6 | 예상=이전·시각 차이·부등호 | 부분 | `econcal` 앞 둘 있음. 부등호 확인 필요 |
 | H7 | 값이 바뀐 지표 원본 행 조회 기록 | 없음 | |
 | I1 | 출처 1곳 속보 승인 재확인 | 완료 | ee72a5f · `test_flash_ok_asks_again_when_g1_failed` |
-| I2 | 속보 '(수정)' 같은 함수 | 부분 | 실업수당만 |
+| I2 | 속보 '(수정)' 같은 함수 | 완료 | `flash.mark_revised` → `releases.is_revised`·`last_actuals` (D4 와 같은 함수) · `test_revised_previous` |
 | I3 | 노동부 주간 대조 유지·테스트 | 부분 | `flash.dol_source` 있음. 테스트 확인 필요 |
 | J1 | tests/fixtures/real_failures.yaml | 없음 | |
 | J2 | 배포마다 재검사 + 종류별 --no-ai 재현 | 부분 | 재검사만 |

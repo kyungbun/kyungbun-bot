@@ -12,7 +12,7 @@
 | A 기준일·기준가 | 12 | `basis.py`, `invariants` 등락률·기준 |
 | B 앞선 값 재사용 | 3 | `daystate.py`, `invariants` 아침 값 |
 | C 연속 일수·누적 | 5 | `streaks.py`, `invariants` 수급 |
-| D 발표 결과 | 7 | `releases.structured`·`result_warnings`, `invariants` 발표 |
+| D 발표 결과 | 8 | `releases.structured`·`result_warnings`, `invariants` 발표 |
 | E 일정 | 14 | `invariants` 날짜·일정, `validate.check_day_scope` |
 | F 반복 | 9 | `ledger.py` |
 | G 말투 | 7 | `phrases.py` + `phrases.yaml` |
@@ -90,6 +90,7 @@
 - 12/20 · 69ae354 · '결과 확인 못 함' 10줄
 - 12/23 · 288afa1 · 나스닥 응답 실패 때 결과가 통째로 빠짐
 - 12/24 · da4501c · 실업수당 '181K · 이전 1671K'(계속 청구 값), 근원 PCE 누락 (점검에서 더 찾음: 이전치가 수정된 정상 주까지 막지 않게 공식 출처로 다시 확인)
+- 01/01 · bcb3787 · 12/16 PPI·12/18 실업수당·ECB·마이크론·나이키가 조용히 빠지고 12/31 프리뷰 본문에 '결과 확인 못 함'이 나감 → 예정 발표 장부 `releases.settle`: 앞 브리핑 일정의 지표·관심 실적을 모두 '결과' 또는 검수 경고 '확인 못 함'으로 처리, 본문엔 결과만
 
 근본 원인: 결과가 처음부터 문장(`lines`)이라 값끼리 비교할 수 없음. 대상은 손으로 적은 목록이고 "일정에는 있었는데 결과가 없음"을 보지 않음.
 
