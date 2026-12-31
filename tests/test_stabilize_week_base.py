@@ -325,9 +325,9 @@ def test_blog_still_reads_sections(monkeypatch):
     assert blog.pick(text, r"📅|⏳", titled=True) == ["12/31(목) 04:00 🇺🇸 FOMC 의사록 공개"] and blog.sign_conflict(text) == []
     text = TemplateWriter().write(monday(monkeypatch), "up")
     assert len(blog.pick(text, r"🇺🇸", titled=True)) == 3 and blog.sign_conflict(text) == []
-    # us_close·us_weekly 의 업종 줄은 그대로
+    # us_close·us_weekly 의 업종 줄도 부호에 맞게 (2027-01-01 [G]5)
     us = {"us_close": {"us_sectors": sec(*UP)}, "us_weekly": {"us_week_sectors": sec(*UP)}}
     for kind, extra in us.items():
         text = TemplateWriter().write({"kind": kind, "as_of": "2026-12-26 09:00 KST", "weekday": "토", **extra}, "flat")
         got = blog.pick(text, r"🏢", titled=True)
-        assert [x.split(":")[0] for x in got] == ["강한 업종", "약한 업종"] and blog.sign_conflict("\n".join(got)) == []
+        assert [x.split(":")[0] for x in got] == ["강한 업종", "덜 오른 업종"] and blog.sign_conflict("\n".join(got)) == []

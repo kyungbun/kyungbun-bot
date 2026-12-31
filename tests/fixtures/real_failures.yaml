@@ -55,3 +55,12 @@
 - {id: F-1214-hmm, day: '2026-12-14', kind: midday, check: material, expect: fix, text: HMM이 하락, to: 'HMM(🔽-2.10%)이 하락', snap: {watch_stocks: [{name: HMM, change_pct: -2.10}]}, note: '문장 [실제], 등락률 [임의]'}
 - {id: F-hmm-unknown, day: '2026-12-14', kind: midday, check: material, expect: drop, text: HMM이 하락, note: '등락률을 모를 때 [임의]'}
 - {id: F-hmm-opposite, day: '2026-12-14', kind: midday, check: material, expect: drop, made: true, text: HMM이 하락, snap: {watch_stocks: [{name: HMM, change_pct: 1.20}]}, note: '[임의] 지금 값과 방향이 반대'}
+# ---------- [G] 숫자·기준 ----------
+- {id: G-0101-sector, day: '2027-01-01', kind: us_close, check: line, id_: text.sector_strong, expect: warn, text: '• 강한 업종: 헬스케어(XLV) 🔺+0.12% · 필수소비재(XLP) 🔽-0.27%', note: '필수소비재 -0.27% [실제], 나머지 [임의]'}
+- {id: G-ok-sector, day: '2027-01-01', kind: us_close, check: line, id_: text.sector_strong, expect: pass, made: true, text: '• 강한 업종: 기술(XLK) 🔺+0.45% · 에너지(XLE) 🔺+0.20%', note: '[임의]'}
+- {id: G-1229-rate, day: '2026-12-29', kind: us_close, check: line, id_: text.rate_base, expect: warn, head: 💵 금리·달러·원자재, text: '• 미국 10년물 금리 5.04% (🔺+1.2bp)', note: '숫자 [실제: 12/29 미국장 마감]'}
+- {id: G-ok-rate, day: '2026-12-29', kind: morning, check: line, id_: text.rate_base, expect: pass, head: 💵 금리·달러·원자재, text: '• 미국 10년물 금리 5.04% (🔺+0.8bp · 12/24(목) 미국 종가 대비)', note: '숫자 [실제: 12/29 아침]'}
+- {id: G-1229-josa1, day: '2026-12-29', kind: closing, check: josa, expect: fix, text: '5,183.64을 기록', to: '5,183.64를 기록'}
+- {id: G-1229-josa2, day: '2026-12-29', kind: closing, check: josa, expect: fix, text: 15.43로 마감, to: 15.43으로 마감}
+- {id: G-josa-won, day: '2026-12-29', kind: closing, check: josa, expect: fix, made: true, text: '1,332.58원를 넘고 84.52달러은 2,087억를 3거래일로', to: '1,332.58원을 넘고 84.52달러는 2,087억을 3거래일로', note: '[임의] 단위 뒤 조사'}
+- {id: G-paren1, day: '2026-12-28', kind: morning, check: parens, expect: fix, text: '지난 거래일(지난 목요일(12/24))', to: '지난 목요일(12/24)'}

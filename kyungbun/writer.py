@@ -767,6 +767,17 @@ def sector_groups(rows: list[dict], n: int) -> list[tuple[str, list[dict]]]:
     return [(t, rs) for t, rs in got if rs]
 
 
+def sector_lines(rows: list[dict], n: int = 2) -> list[str]:
+    """미국 채널 업종 두 줄 (2027-01-01 [G]5): '강한'은 오른 업종만, '약한'은 내린 업종만. n개가 안 되면 '오른 업종 1개'처럼 개수로
+    [실제: 1/1 미국장 마감 '강한 업종'에 필수소비재 -0.27%]."""
+    out = []
+    for title, rs in sector_groups(rows, n):
+        if title in ("오른 업종", "내린 업종"):
+            title = f"{title} {len(rs)}개" if len(rs) < n else "강한 업종" if title == "오른 업종" else "약한 업종"
+        out.append(f"• {title}: " + " · ".join(f"{r['name']} {_fmt_pct(r.get('change_pct'))}" for r in rs))
+    return out
+
+
 def _fmt_pct(v):
     if v is None:
         return ""
@@ -827,8 +838,12 @@ def price_text(r: dict) -> str:
     return _fmt_num(r.get("price")) + ("원" if r.get("symbol") == "KRW=X" else "달러" if r.get("symbol") in DOLLAR_SYMBOLS else "")
 
 
+def _is_week_row(r: dict) -> bool:
+    return r.get("basis") == "주간" or r.get("week_ago") is not None
+
+
 def _rate_base(r: dict) -> str:
-    if r.get("basis") == "주간" or r.get("week_ago") is not None:       # 주간 줄은 섹션 제목에 기준(…대비)
+    if _is_week_row(r):       # 주간 줄은 섹션 제목에 기준(…대비)
         return ""
     try:
         d = date.fromisoformat(str(r.get("base_date") or r.get("prev_close_date") or "")[:10])
@@ -844,7 +859,10 @@ def _fmt_row(r: dict) -> str:
         if bp is None:                       # 기준을 몰라 비운 변화 → 수준만
             return price_text(r)
         mark = "🔺" if bp > 0 else "🔽" if bp < 0 else ""
-        base = _rate_base(r)                 # 12/29 [J]4: 브리핑마다 기준이 보이게 '12/24(목) 미국 종가 대비'
+        base = _rate_base(r)
+        if not base and not _is_week_row(r):   # 2027-01-01 [G]3: 기준 날짜를 모르면 변동폭을 쓰지 않음 (수준만)
+            return price_text(r)
+        # 12/29 [J]4: 브리핑마다 기준이 보이게 '12/24(목) 미국 종가 대비'
         return f"{_fmt_num(r.get('price'))}% ({mark}{bp:+.1f}bp" + (f" · {base}" if base else "") + ")"
     # 12/21 [6]: 원/달러 값엔 모든 섹션에서 '원'. 12/21 regen [K7]②: EWY 는 '125.38달러' [실제: 12/21 아침 수정 전 발송본]
     # 12/23 [7]: 원자재도 '달러' [실제: 사용자 전달 12/23 아침 'WTI 유가 84.52', '금 3,615.80']
@@ -1210,10 +1228,8 @@ class TemplateWriter:
                 lines += [f"• {why.get(r['name']) or r['name'] + ' ' + _fmt_usd(r)}" for r in top]
             sec = snap.get("us_sectors") or []
             if len(sec) >= 4:
-                fmt = lambda r: f"{r['name']} {_fmt_pct(r.get('change_pct'))}"  # noqa: E731
                 lines.append("\n🏢 업종" + (f" ({basis['us_close']})" if basis.get("us_close") else ""))
-                lines += ["• 강한 업종: " + " · ".join(fmt(r) for r in sec[:2]),
-                          "• 약한 업종: " + " · ".join(fmt(r) for r in sec[-2:][::-1])]
+                lines += sector_lines(sec)
             macro = [r for r in snap.get("us_macro") or [] if r.get("price") is not None]
             if macro:
                 lines.append("\n💵 금리·달러·원자재" + (f" ({basis['live']})" if basis.get("live") else ""))
@@ -1297,10 +1313,8 @@ class TemplateWriter:
             lines += [f"• {r['name']} {_fmt_usd(r)}" for r in watch]
         sec = snap.get("us_week_sectors") or []
         if len(sec) >= 4:
-            fmt = lambda r: f"{r['name']} {_fmt_pct(r.get('change_pct'))}"  # noqa: E731
             lines.append(f"\n🏢 업종 주간{tail}")
-            lines += ["• 강한 업종: " + " · ".join(fmt(r) for r in sec[:2]),
-                      "• 약한 업종: " + " · ".join(fmt(r) for r in sec[-2:][::-1])]
+            lines += sector_lines(sec)
         macro = [r for r in snap.get("us_week_macro") or [] if r.get("price") is not None]
         if macro:
             lines.append(f"\n💵 금리·달러·원자재 주간{tail}")

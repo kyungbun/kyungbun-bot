@@ -38,7 +38,8 @@ def test_ten_year_in_bp(monkeypatch):
                                                    "change_pct": 1.22, "market_time": None})
     rows, _ = yahoo.quotes([("^TNX", "미국 10년물 금리")])
     assert rows[0]["change_bp"] == 5.0 and rows[0]["change_pct"] is None
-    assert writer._fmt_row(rows[0]) == "4.15% (🔺+5.0bp)"
+    assert writer._fmt_row(rows[0]) == "4.15%"                      # 기준 날짜를 모르면 변동폭을 쓰지 않음 (2027-01-01 [G]3)
+    assert writer._fmt_row({**rows[0], "base_date": "2026-12-24"}) == "4.15% (🔺+5.0bp · 12/24(목) 미국 종가 대비)"
 
 
 def test_internal_phrases_and_empty_sections_removed():

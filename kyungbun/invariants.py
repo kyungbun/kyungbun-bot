@@ -1003,6 +1003,28 @@ def text_sector_sign(text: str) -> list[Finding]:
     return out
 
 
+STRONG_TITLE = re.compile(r"(강한|약한)\s?업종(?:\s?\([^)\n]*\))?\s*:([^\n]*?)(?=(?:강한|약한)\s?업종|$)", re.M)
+
+
+def text_sector_strong(text: str) -> list[Finding]:
+    """2027-01-01 [G]5: '강한 업종'에는 오른 업종만, '약한 업종'에는 내린 업종만."""
+    out = []
+    for m in STRONG_TITLE.finditer(text):
+        bad = next((p[1] for p in SIGNED_PCT.finditer(m[2]) if float(p[1]) and (float(p[1]) > 0) != (m[1] == "강한")), None)
+        if bad:
+            out.append(Finding("text.sector_strong", f"'{m[1]} 업종'에 {'내린' if m[1] == '강한' else '오른'} 업종({bad}%) → '오른 업종 N개'처럼 부호에 맞게", m[0].strip()))
+    return out
+
+
+RATE_ROW = re.compile(r"^[•·\-\s]*미국 \d+년물(?: 금리)?[^\n]*?[+-]\d+(?:\.\d+)?bp")
+
+
+def text_rate_base(text: str) -> list[Finding]:
+    """2027-01-01 [G]3: 금리 변동폭(bp) 줄에는 그 줄이나 섹션 제목에 기준('… 종가 대비')이 있어야 함."""
+    return [Finding("text.rate_base", f"금리 변동폭의 기준이 없음: '{ln.strip()[:50]}' → '(… · 12/24(목) 미국 종가 대비)'", ln.strip())
+            for head, ln, _ in _sections(text) if RATE_ROW.match(ln) and "대비" not in ln and "대비" not in head]
+
+
 def text_headline(text: str) -> list[Finding]:
     from . import repeat
     n = len([s for s in SENT.split(repeat.opening(text)) if s.strip()])
@@ -1037,7 +1059,7 @@ def check(text: str, snap: dict | None, closes=None, prev_records: dict | None =
         data += flow_sum_findings(snap)
         found += text_flow(text, now_snap, prev_records)
     found += text_release(text, snap, scheduled) + text_dates(text, snap) + text_quality(text, snap) + text_phrases(text) + text_headline(text)
-    found += text_session_day(text, snap) + text_sector_sign(text)
+    found += text_session_day(text, snap) + text_sector_sign(text) + text_sector_strong(text) + text_rate_base(text)
     if ledger_before is not None:
         from . import ledger
         found += [Finding("ledger.repeat", w) for w in ledger.check(text, ledger_before)]

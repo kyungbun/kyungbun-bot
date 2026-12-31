@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kyungbun import facts, phrases, releases, remarks, slots, tidy, usnews, validate, writer
+from kyungbun import facts, invariants, josa, phrases, releases, remarks, slots, tidy, usnews, validate, writer
 from kyungbun.sources import grade, news
 
 ROWS = yaml.safe_load((Path(__file__).parent / "fixtures" / "real_failures.yaml").read_text(encoding="utf-8"))
@@ -83,7 +83,13 @@ def material(x):
     return got or "drop"
 
 
-RUN = {"feature": feature, "material": material, "source": source, "event": event, "tidy_line": tidy_line, "release": release, "revised": revised, "remark": remark, "repeat": repeat, "headline": headline, "tidy": tidied}
+def line(x):
+    """완성된 줄 하나를 발송 전 검사(코드 재계산)로."""
+    got = {f.id for f in invariants.check(f"제목\n인사\n\n{x.get('head') or '🏢 업종'}\n{x['text']}", snap_of(x))}
+    return "warn" if x["id_"] in got else "pass"
+
+
+RUN = {"line": line, "josa": lambda x: josa.fix(x["text"]), "parens": lambda x: writer.fix_parens(x["text"]), "feature": feature, "material": material, "source": source, "event": event, "tidy_line": tidy_line, "release": release, "revised": revised, "remark": remark, "repeat": repeat, "headline": headline, "tidy": tidied}
 
 
 @pytest.mark.parametrize("x", ROWS, ids=[r["id"] for r in ROWS])

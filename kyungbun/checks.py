@@ -102,6 +102,8 @@ _TEXT = [
     _text("text.expert_direction", "J", "전문가 방향이 지금 코스피와 반대", WARN, kinds=("early", "midday")),
     _text("text.headline", "I", "헤드라인 두 문장 초과"),
     _text("text.sector_sign", "I", "'오른·내린 업종' 제목과 등락률 부호가 반대", WARN, "new"),
+    _text("text.sector_strong", "I", "'강한 업종'에 내린 업종, '약한 업종'에 오른 업종", WARN, "new"),
+    _text("text.rate_base", "A", "금리 변동폭(bp) 줄에 비교 기준이 없음", WARN, "new"),
     _text("ledger.repeat", "F", "하루 문장·사실 반복", WARN),
     _text("repeat.trading_days", "F", "앞선 발송본이 말한 거래일 수를 또 씀"),
     _text("repeat.trading_days.wide", "F", "앞선 발송본이 말한 이번 주 마지막 거래일을 또 씀", WARN, "wide"),
