@@ -5,7 +5,7 @@
 - 12/16 [F]·12/17 [G]·12/18 [H] 의 요청 원문은 저장소에 없다. 항목 이름은 커밋 메시지·테스트·`docs/verification_log.md` 에서 되살린 것이다.
 - 시작 기준: main = staging = `9080d89` (2026-12-29), 테스트 1807개 통과 [실제: 작업 환경 실행].
 
-**다음 할 일: [F]**
+**다음 할 일: [G]**
 
 ## 1. 앞선 요청
 
@@ -22,7 +22,7 @@
 | F9 | 한국 수출 비발표일 제외 | 완료 | f4527aa · `test_korea_exports_off_schedule_dropped` |
 | F10 | 주간 일정 일부 실패 표시 | 완료 | f4527aa · `test_weekly_one_day_failed_shown_not_zero` |
 | G1 | EWY 가격 검사(분배금·분할) | 완료 | 1697b0a · `collect.ewy_price_check` · `test_ewy_check_*` 3개 |
-| G2 | 큰 사건 기사 2곳 | 부분 | 1697b0a · `usnews.confirm_big_events` · 주요 매체 조건이 지정학에만 있음 → E3 |
+| G2 | 큰 사건 기사 2곳 | 완료 | 2027-01-01 [E]3 `usnews.confirm_big_events` |
 | G3 | 제외 매체 공통 목록 | 완료 | 1697b0a · `sources.news.excluded_source` · `test_excluded_sources_everywhere` (목록에 빠진 매체는 E1) |
 | G4 | 일정 기준 모르면 이름·시각만, PCE 라벨 | 완료 | 1697b0a · `test_pce_rows_labeled_and_unknown_has_no_paren` |
 | G5 | '같은 기간' 혼동 | 완료 | b10ed04 · `remarks.same_period_mismatch` · `test_same_period_mismatch` |
@@ -39,13 +39,13 @@
 | I4 | 기타법인(추정) 자동 | 완료 | f8890dd · `writer.fix_other_estimate` · `test_C_other_estimate_fixed_automatically` |
 | I5 | 일정 섹션 | 부분 | f8890dd · `validate.check_schedule_lines` · 국내만 → C3 |
 | I6 | 괄호 | 완료 | f8890dd · `writer.fix_parens` · `test_I_parens_fixed_and_checked` |
-| I7 | 특징주 중복·가격 이유 | 부분 | f8890dd · `writer.drop_feature_dups` · 재료·특징주 사이 같은 기사(URL) 중복은 남음 → F3 |
+| I7 | 특징주 중복·가격 이유 | 완료 | 2027-01-01 [F]3 `tidy.stock_once`·`slots.resolve` |
 | J1 | 일정 실패='확인 못 함'·'미국 정규장 개장' | 완료 | 7900aff · `test_E_nasdaq_timeout_is_unconfirmed_not_empty`, `test_E_open_line_named` |
 | J2 | 지수 성격 | 완료 | 7900aff + 1/1 [B] · 후보 생성 때 성격 고정, 이름 없는 성격 비교 ❌ · `test_index_character_labels` |
 | J3 | 지정학 주요 매체 | 부분 | 7900aff · 미국·주간 뉴스에서는 경고가 버려짐 → E3 |
 | J4 | 금리 bp 기준 | 완료 | 7900aff · `basis.rebase_live` · `test_A_rate_bp_from_raw_value` (모든 브리핑 표기는 G3) |
 | J5 | 숫자 뒤 조사 | 부분 | 7900aff · `josa.fix` · '원·억·달러·bp' 같은 단위 뒤는 못 고침 → G6 |
-| J6 | 특징주 이유(등락률·언급만) | 부분 | 7900aff · `writer.feature_line_problem` · '강세를 보였다'만 있는 문장·'296만' 통과 → F1·F2 |
+| J6 | 특징주 이유(등락률·언급만) | 완료 | 2027-01-01 [F]1·2 `writer.move_only` |
 | J7 | 마감 내일 체크포인트 | 완료 | 7900aff · `test_J_closing_checkpoint_needs_tomorrow_info` |
 
 ## 2. 이번 요청 (2027-01-01 대규모 정비)
@@ -71,10 +71,10 @@
 | E2 | 모든 섹션 같은 목록 | 완료 | `news.allowed`(모든 검색 결과)·`relevance.why_unrelated`·`releases.news_texts`·`flash.articles_for`·`check_night_futures`(본문 인용) · `tests/test_source_grade.py` |
 | E3 | 큰 사건 = 2곳 + 주요 1곳 | 완료 | `usnews.confirm_big_events`(모든 큰 사건 2곳+주요 1곳, 주간·미국 채널·관심주 사유도) · E-1217-deal·E-1229-cuba·E-deal-small |
 | E4 | 야간선물 수치 인용 금지 | 완료 | `news.NIGHT_FUTURES`(기사째 수집 제외)·`tidy.run`(줄 삭제)·`check_night_futures`(국내·미국 ❌) · E-1215-night |
-| F1 | 사유 인정 기준(원인만) | 부분 | J6 참고 |
-| F2 | 사유 문장 안 등락률 삭제 | 부분 | 다른 값만 삭제, 같은 값은 남김 |
-| F3 | 같은 종목·기사 한 섹션에만 | 부분 | I7 참고 |
-| F4 | 재료 문장 종목 등락률 | 없음 | |
+| F1 | 사유 인정 기준(원인만) | 완료 | `writer.move_only`·`NO_UNIT`·`feature_line_problem`('등락만') · F-move-only·F-1229-mention·F-1228-price·F-1230-unit |
+| F2 | 사유 문장 안 등락률 삭제 | 완료 | `writer.fix_reason_pcts`(같은 값도 삭제, '운임 3.20% 상승' 같은 원인 숫자는 둠) · F-1229-hd·F-same-pct·F-ok-cause-pct |
+| F3 | 같은 종목·기사 한 섹션에만 | 완료 | `tidy.stock_once`(테마의 결말 > 아침 신호 > 특징주·강세·약세 > 재료 > 대형주)·`slots.resolve`(같은 기사 번호)·`check_same_article` · `tests/test_stock_once.py` |
+| F4 | 재료 문장 종목 등락률 | 완료 | `slots.with_pcts`(값을 붙이고, 모르거나 방향이 반대면 그 줄 삭제) · F-1214-hmm·F-hmm-unknown·F-hmm-opposite |
 | G1 | EWY 마지막 가격 발송본까지·분배금 근거 | 완료 | ed84bb7 · `collect._prev_sent_ewy` · `test_ewy_two_sessions_back_explained_by_distribution` |
 | G2 | preview 기준가 고정 | 완료 | ed84bb7 · `collect.pin_us_close` · `test_pin_us_close_uses_daily_bars` |
 | G3 | 금리 변동폭 기준 통일·표기 | 부분 | 계산은 `basis` 한곳. 미국 브리핑 표기 확인 필요 |

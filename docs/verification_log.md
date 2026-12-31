@@ -881,3 +881,8 @@
 - 제외 판단 근거(받은 제목 [실제]): TIKR.com 'UBS Thinks Micron Could Buy Back About 40% of Its Stock by 2…', Zacks 'New Strong Buy Stocks for December 31st', The Motley Fool 'Is Nvidia Stock a Buy Below $145?' — 종목 추천·분석글. 오피니언뉴스·theconnectmoney 는 제외하지 않고 '주요 아님'(큰 사건 근거로는 부족).
 - Investing.com·Benzinga 는 플랫폼이지만 뉴스도 내서 제외하지 않음 (결정 필요하면 config 에 한 줄).
 - 모의 테스트 통과: `tests/test_source_grade.py`, `tests/test_real_failures.py` E-* 9건.
+
+### 2027-01-01 — [F]
+
+- 모의 테스트 통과: `tests/test_real_failures.py` F-* 10건, `tests/test_stock_once.py` 4건. 문장·종목 배치는 [실제: 사용자 전달 초안], 등락률·매체 일부는 [임의](자료 파일 note 에 표시).
+- `tests/fixtures/real_sentences.json` 의 '이름 등락률 - 사유' 꼴 줄에 새 사유 기준을 돌림: 걸린 줄은 이미 '틀림' 표시가 있던 3건뿐, '맞음' 0건 [실제: 저장소 자료].
