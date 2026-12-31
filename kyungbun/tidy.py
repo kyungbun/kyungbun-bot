@@ -9,6 +9,7 @@ import re
 from datetime import date
 
 from . import remarks
+from .sources.news import NIGHT_FUTURES
 
 BULLET = ("•", "-", "·")
 CP_HEAD = re.compile(r"체크포인트|포인트$")
@@ -137,7 +138,10 @@ def run(text: str, snap: dict) -> tuple[str, list[str]]:
                 sched[f"{i}"] = []
                 cur = f"{i}"
             continue
-        if CP_HEAD.search(head) and not forward_point(ln, snap):
+        if NIGHT_FUTURES.search(ln):                          # [E]4: 코스피200 야간선물 수치는 쓰지 않음
+            drop.add(i)
+            notes.append(f"야간선물 수치 줄 뺌: '{ln.strip()[:60]}'")
+        elif CP_HEAD.search(head) and not forward_point(ln, snap):
             drop.add(i)
             notes.append(f"체크포인트에서 뺀 줄(앞으로의 일정·확인할 데이터 없음): '{ln.strip()[:60]}'")
         elif _is_sched(head):

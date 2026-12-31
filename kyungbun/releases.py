@@ -302,7 +302,8 @@ def news_texts(queries: list[str], settings=None, search=None) -> list[tuple[str
                     out.append((src, f"{experts.clean_text(it.get('title'))} {experts.clean_text(it.get('description'))}"))
             except Exception:  # noqa: BLE001
                 pass
-    return out
+    from .sources.grade import excluded_source
+    return [(s, t) for s, t in out if not excluded_source(s)]           # 2027-01-01 [E]2: 2곳 일치도 제외 매체는 세지 않음
 
 
 NOT_REAL = re.compile(r"명목|1인당|국민소득|GNI|GDI|디플레이터")

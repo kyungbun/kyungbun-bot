@@ -902,7 +902,8 @@ def articles_for(items: list[dict], settings, search=None, max_age_hours: float 
                                 "published_ts": experts._parse_ts(it.get("pubDate", ""))})
             except Exception:  # noqa: BLE001
                 pass
-    return out
+    from .sources.grade import excluded_source
+    return [a for a in out if a.get("official") or not excluded_source(a.get("source") or "")]        # 2027-01-01 [E]2
 
 
 FED_FEED = "https://www.federalreserve.gov/feeds/press_monetary.xml"

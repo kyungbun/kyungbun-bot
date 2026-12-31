@@ -52,7 +52,7 @@ def test_excluded_sources_everywhere():
     assert news.excluded_source("이코노미블록", title="비트코인 9만 달러 회복") == ""            # 가상자산 기사는 남김 [임의]
     assert news.excluded_source("newscenter.co.kr") == ""                                       # 'center' 오탐 없음 [임의]
     view = {"quote": "코스피 반등 여지", "headline": "증시 전망", "source": "topstarnews.net", "link": "https://www.topstarnews.net/x"}
-    assert "비경제 매체" in relevance.why_unrelated(view, ["코스피"])
+    assert "제외 매체(연예·스포츠)" in relevance.why_unrelated(view, ["코스피"])
     assert validate.check_night_futures("• 반도체 업황 개선 기대 (topstarnews.net)", {})
 
 

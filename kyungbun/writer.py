@@ -493,7 +493,8 @@ def finalize(text: str, snap: dict | None = None) -> str:
 def headline_problems(head: str, snap: dict) -> list[str]:
     """첫 문장: 금지 문구(전망 꼬리 포함) + '앞둔/앞두고' 일정이 오늘·내일 일정에 있는가 ([C]1)."""
     from .validate import check_ahead_events
-    return [h.text for h in phrases.check(head)] + check_ahead_events(f"제목\n{head}", snap)
+    from .sources.news import NIGHT_FUTURES
+    return [h.text for h in phrases.check(head)] + check_ahead_events(f"제목\n{head}", snap) + (["야간선물 수치"] if NIGHT_FUTURES.search(head) else [])
 
 
 def remark_problems(got: dict, cands: list, recent: list[str]) -> list[str]:

@@ -34,3 +34,13 @@
 - {id: D-1217-prev, day: '2026-12-17', kind: us_pre, check: revised, expect: fix, text: '이전 195K', was: 193K, to: '이전 195K(수정)', note: '193K→195K [실제]'}
 - {id: D-1231-prev, day: '2026-12-31', kind: us_pre, check: revised, expect: fix, text: '이전 182K', was: 181K, to: '이전 182K(수정)', note: '181K→182K [실제]'}
 - {id: D-ok-1218, day: '2026-12-18', kind: morning, check: release, expect: pass, text: '미국 신규 실업수당 청구건수(12월 12일 주간) 181K · 예상 195K · 이전 195K → 예상 하회'}
+# ---------- [E] 출처 ----------
+- {id: E-1215-night, day: '2026-12-15', kind: morning, check: tidy_line, expect: drop, head: '🇰🇷 오늘 국장 체크포인트', text: '코스피200 야간선물이 0.94% 하락했다는 보도 (톱스타뉴스)'}
+- {id: E-1217-expert, day: '2026-12-17', kind: midday, check: source, expect: drop, text: topstarnews.net}
+- {id: E-1217-deal, day: '2026-12-17', kind: morning, check: event, expect: drop, text: '애플과 마이크론의 85억달러 규모 반도체 계약', sources: [이코노미블록]}
+- {id: E-1228-taiwan, day: '2026-12-28', kind: morning, check: event, expect: drop, text: "백악관의 '대만 공격 불가피' 경고", sources: [톱뉴스]}
+- {id: E-1229-cuba, day: '2026-12-29', kind: morning, check: event, expect: drop, text: 미국의 쿠바 공습 군사 긴장 고조, sources: [오피니언뉴스, www.theconnectmoney.com], note: "'미국의 쿠바 공습'·매체 두 곳 [실제], 뒤 낱말 [임의]"}
+- {id: E-ok-cuba, day: '2026-12-29', kind: midday, check: event, expect: pass, text: 미국의 쿠바 공습 군사 긴장 고조, sources: [오피니언뉴스, 한국경제], note: "한국경제 보도 [실제: 12/29 12:30]"}
+- {id: E-1230-tikr, day: '2026-12-30', kind: us_close, check: source, expect: drop, text: TIKR.com}
+- {id: E-ok-sources, day: '2026-12-29', kind: midday, check: source, expect: pass, text: 한국경제}
+- {id: E-deal-small, day: '2026-12-17', kind: morning, check: event, expect: drop, made: true, text: 가나전자 인수 협상 결렬 공식화 소식, sources: [오피니언뉴스, 뉴스로드], note: '[임의] 지정학이 아니어도 주요 매체 1곳 필요'}

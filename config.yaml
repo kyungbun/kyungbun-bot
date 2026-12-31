@@ -101,12 +101,38 @@ news:
   midday: ["코스피 오전", "특징주", "코스닥 오전", "오전장 마감"]
   closing: ["마감시황", "코스피 마감", "특징주 마감"]
   weekly: ["뉴욕증시 마감", "다음주 증시 일정", "주간 증시 전망"]
-  # 12/29 [J]3: 지정학 큰 사건(전쟁·공격·군사·외교 경고)은 아래 매체가 1곳 이상 있어야 씀. 이 목록 밖 매체만이면 그 기사·줄을 빼고 관리자 경고.
-  # 매체명은 구글 뉴스·네이버 검색이 주는 이름 그대로(부분 일치) [실제: 12/28~12/29 구글 뉴스 검색 결과 매체명]
-  major_sources: ["연합뉴스", "연합인포맥스", "뉴시스", "뉴스1", "KBS", "MBC", "SBS", "YTN", "JTBC", "조선일보", "중앙일보", "동아일보",
-                  "한겨레", "경향신문", "한국일보", "국민일보", "서울신문", "세계일보", "문화일보", "한국경제", "매일경제", "서울경제",
-                  "머니투데이", "이데일리", "아시아경제", "파이낸셜뉴스", "헤럴드경제", "아주경제", "조선비즈", "로이터", "Reuters",
-                  "블룸버그", "Bloomberg", "AP", "AFP", "CNBC", "WSJ", "월스트리트저널", "뉴욕타임스", "New York Times", "Financial Times"]
+  # 출처 등급 (2027-01-01 [E]1): 목록은 여기 하나. 재료·체크포인트·전문가·특징주·미국장 뉴스·관심주 사유·발표 결과 대조가 모두 이것을 씀 (sources/grade.py).
+  # major: 큰 사건(계약·인수·소송·제재·지정학·군사·전쟁·정권·공습)은 기사 2곳 이상 + 이 매체 1곳 이상일 때만.
+  # 이름은 구글 뉴스·네이버 검색이 주는 이름 그대로(부분 일치) [실제: 2027-01-01 구글 뉴스 매체별 조회, docs/verification_log.md]
+  major_sources: ["연합뉴스", "연합인포맥스", "뉴시스", "뉴스1", "뉴스핌", "KBS", "MBC", "SBS", "YTN", "JTBC", "MBN", "채널A",
+                  "조선일보", "중앙일보", "동아일보", "한겨레", "경향신문", "한국일보", "국민일보", "서울신문", "세계일보", "문화일보",
+                  "한국경제", "매일경제", "서울경제", "머니투데이", "이데일리", "아시아경제", "파이낸셜뉴스", "헤럴드경제", "아주경제",
+                  "조선비즈", "Chosunbiz", "전자신문", "디지털타임스", "dt.co.kr", "이투데이", "로이터", "Reuters", "블룸버그", "Bloomberg",
+                  "AP", "AP News", "AFP", "CNBC", "WSJ", "월스트리트저널", "뉴욕타임스", "New York Times", "Financial Times", "CNN", "BBC",
+                  "MarketWatch", "Barron's", "Washington Post"]
+  # excluded: 종류별 제외. names 는 매체 이름의 일부('=' 로 시작하면 이름 전체가 같을 때만), domains 는 주소의 일부.
+  # unless_topic: 제목이 이 주제면 그 매체라도 씀 (가상자산 기사는 가상자산 매체도 허용)
+  excluded_sources:
+    연예·스포츠:
+      names: ["톱스타", "스타뉴스", "스타투데이", "스포츠", "OSEN", "엑스포츠", "마이데일리", "텐아시아", "뉴스엔", "iMBC 연예", "iMBC연예", "연예", "엔터",
+              "디스패치", "bnt뉴스", "bntnews", "싱글리스트", "티브이데일리", "TV리포트", "STARNEWS", "스포탈코리아"]
+      domains: ["topstarnews", "starnews", "stoo.com", "osen.", "xportsnews", "mydaily", "tenasia", "newsen.", "dispatch.", "sportsseoul", "sportschosun",
+                "sportsworldi", "sports.", "spotvnews", "sportalkorea", "isplus", "tvdaily", "tvreport", "slist.", "bntnews", "entertain"]
+    종합·연예 혼합:
+      names: ["=톱뉴스", "=호주 톱뉴스"]
+      domains: ["seoultopnews.kr", "topdigital.com.au"]
+    가상자산 위주:
+      names: ["이코노미블록", "블록미디어", "코인데스크", "디센터", "토큰포스트", "코인니스", "CoinNess", "블루밍비트", "코인리더스", "블록체인투데이", "비트코인뉴스"]
+      domains: ["economyblock", "blockmedia", "coindesk", "decenter.", "tokenpost", "coinness", "bloomingbit", "coinreaders"]
+      unless_topic: "비트코인|가상자산|가상화폐|암호화폐|코인|이더리움|블록체인|스테이블"
+    투자 플랫폼 분석글:
+      names: ["TIKR", "Seeking Alpha", "Simply Wall St", "Motley Fool", "Zacks", "GuruFocus", "TipRanks", "Insider Monkey", "Stocktwits", "Finbold",
+              "24/7 Wall St", "TradingView", "Moomoo"]
+      domains: ["tikr.com", "seekingalpha.com", "simplywall.st", "fool.com", "zacks.com", "gurufocus.com", "tipranks.com", "insidermonkey.com",
+                "stocktwits.com", "finbold.com", "247wallst.com", "tradingview.com", "moomoo.com"]
+    블로그:
+      names: ["블로그", "Naver Blog", "티스토리", "=브런치", "=Medium"]
+      domains: ["blog.naver", "tistory.com", "brunch.co.kr", "medium.com"]
 
 # 전문가 시각 (네이버 뉴스 검색 API 키가 있을 때만): 증권사 연구원 발언이 인용된 기사 요약문
 experts:

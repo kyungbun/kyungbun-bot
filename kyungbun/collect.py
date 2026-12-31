@@ -1595,7 +1595,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
             items, e = news.collect(nq, max_news, max_age_hours=72)
             errs += e
             return items
-        snap["news"] = stage(snap, errors, "기사", _news, B["기사"], []) or []
+        from . import usnews as _un
+        snap["news"], snap["big_event_dropped"], _w = _un.confirm_big_events(stage(snap, errors, "기사", _news, B["기사"], []) or [])      # 2027-01-01 [E]2
+        snap.setdefault("source_warnings", []).extend(_w)
         wr = stage(snap, errors, "지난주 돌아보기", lambda errs: weekreview.build(settings, now, errs),
                    B["지난주 돌아보기"], None)                           # 🔁 지난주 돌아보기 (전체 60초)
         if wr is None:

@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kyungbun import facts, phrases, releases, remarks, tidy, validate, writer
+from kyungbun import facts, phrases, releases, remarks, tidy, usnews, validate, writer
+from kyungbun.sources import grade, news
 
 ROWS = yaml.safe_load((Path(__file__).parent / "fixtures" / "real_failures.yaml").read_text(encoding="utf-8"))
 MARK = "🐱 경분이 한마디: "
@@ -54,7 +55,22 @@ def revised(x):
     return r["lines"][0]
 
 
-RUN = {"release": release, "revised": revised, "remark": remark, "repeat": repeat, "headline": headline, "tidy": tidied}
+def source(x):
+    item = {"title": "증시 소식", "source": x["text"], "link": ""}
+    assert bool(grade.excluded_source(x["text"])) == (not news.allowed([item])) == bool(news.unrelated(item))         # 어느 길로 들어와도 같은 목록
+    return "pass" if news.allowed([item]) else "drop"
+
+
+def event(x):
+    rows = news.allowed([{"title": x["text"], "source": s, "link": ""} for s in x["sources"]])
+    return "pass" if rows and usnews.confirm_big_events(rows)[0] else "drop"
+
+
+def tidy_line(x):
+    return "drop" if x["text"] not in tidy.run(_draft(x), snap_of(x))[0] else "pass"
+
+
+RUN = {"source": source, "event": event, "tidy_line": tidy_line, "release": release, "revised": revised, "remark": remark, "repeat": repeat, "headline": headline, "tidy": tidied}
 
 
 @pytest.mark.parametrize("x", ROWS, ids=[r["id"] for r in ROWS])

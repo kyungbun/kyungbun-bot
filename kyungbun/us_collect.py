@@ -321,12 +321,15 @@ def is_us_release(r: dict) -> bool:
     return bool(r.get("earnings")) or name.startswith("미국") or "FOMC" in name or "연준" in name
 
 
-def _news(settings: Settings, kind: str, max_age_hours: float, errors: list[str]) -> list[dict]:
+def _news(settings: Settings, kind: str, max_age_hours: float, errors: list[str], snap: dict | None = None) -> list[dict]:
     from . import usnews
     queries = ((getattr(settings, "us", {}) or {}).get("news") or {}).get(kind) or []
     rows, errs = news.collect(queries, int(settings.news.get("max_items", 15)), max_age_hours=max_age_hours)
     errors += errs
-    rows, _dropped, _w = usnews.confirm_big_events(rows)
+    rows, dropped, w = usnews.confirm_big_events(rows)
+    if snap is not None:                               # 2027-01-01 [E]2: 뺀 사건·경고를 버리지 않고 본문 검사·검수 경고에
+        snap["big_event_dropped"] = dropped
+        snap.setdefault("source_warnings", []).extend(w)
     return rows
 
 
@@ -364,6 +367,9 @@ def _pre_extra(snap: dict, settings: Settings, now: datetime, errors: list[str],
             errors.extend(errs)
             if errs and not rows:
                 raise RuntimeError(errs[0])            # 기사가 없는 것과 검색 실패를 구분 (안정화 L)
+            from .usnews import confirm_big_events
+            rows, _dropped, w = confirm_big_events(rows)          # 2027-01-01 [E]3: 관심주 사유도 같은 기준
+            snap.setdefault("source_warnings", []).extend(w)
             return rows
     failed: list[str] = []
     snap["us_premarket_movers"] = ux.premarket_movers(snap.get("us_premarket") or [], snap.get("news") or [], now, search, failed)
@@ -462,7 +468,7 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
             apply_seoul_fx(snap["us_macro"], now.date(), kind, now, settings, errors)
         open_kst = datetime.combine(session, uc.OPEN, ET).astimezone(KST)
         age = max(8.0, (now - open_kst).total_seconds() / 3600 + 2)     # 그 세션 개장 2시간 전 이후 기사만
-        snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, age, errors)))()
+        snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, age, errors, snap)))()
         snap["us_movers"] = close_rows(_movers(snap["news"], watch), session, errors, bars_of) if snap["news"] else []
         start = datetime.combine(session, time(0), ET).astimezone(KST)    # 세션 날짜(뉴욕) 0시 이후 발표·실적
         snap["releases"], snap["release_warnings"] = (deps.get("releases") or (lambda: _releases(settings, now, start, errors)))()
@@ -518,7 +524,7 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
         snap["us_premarket"] = sorted(rows, key=lambda r: -abs(r.get("change_pct") or 0))
         snap["basis"]["premarket"] = premarket_basis(rows, hm, snap.setdefault("review_notes", []))
         snap["us_premarket_top"] = [r["name"] for r in snap["us_premarket"][:3]]
-        snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, 12, errors)))()
+        snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, 12, errors, snap)))()
         _pre_extra(snap, settings, now, errors, deps, known)
         if deps:
             skip = {k for k, need in (("macro", "quotes_macro"), ("since_closing", "closing_snapshot"), ("kr_link", "stock_of"),
@@ -542,7 +548,7 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
         snap["us_week_macro"], _ = week_rows(WEEK_MACRO, last, errors, bars_of)
         base_txt = f"{base_day.month}/{base_day.day} 대비" if base_day else "지난주 마지막 종가 대비"
         snap["basis"] = {"us_week": f"{day_label(last)} 종가, {base_txt}"}
-        snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, 120, errors)))()
+        snap["news"] = (deps.get("news") or (lambda: _news(settings, kind, 120, errors, snap)))()
         nw = deps.get("next_week") or (lambda: _next_week(settings, now, errors))
         snap["next_week_events"], snap["next_week_events_failed"], snap["calendar_warnings"] = nw()
         snap["tonight_events"], snap["calendar_failed"] = [], bool(snap["next_week_events_failed"])   # 검증(check_calendar_failed)은 calendar_failed 를 봄

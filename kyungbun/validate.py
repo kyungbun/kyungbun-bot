@@ -1156,7 +1156,7 @@ def check_materials(text: str, snap: dict) -> list[str]:
     return out
 
 
-NIGHT_FUTURES = re.compile(r"야간\s?선물[^\n]{0,30}?\d+(?:\.\d+)?\s?%|\d+(?:\.\d+)?\s?%[^\n]{0,15}?야간\s?선물")
+from .sources.news import NIGHT_FUTURES  # noqa: E402
 
 
 def check_night_futures(text: str, snap: dict) -> list[str]:
@@ -1168,9 +1168,9 @@ def check_night_futures(text: str, snap: dict) -> list[str]:
         if NIGHT_FUTURES.search(ln):
             out.append(f"야간선물 수치 인용 금지(출처 없음, EWY 로 대신): '{ln.strip()[:40]}'")
         for m in re.finditer(r"\(([^()]{2,20})\)\s*$", ln.strip()):
-            why = excluded_source(m.group(1), "", ln)
-            if why:
-                out.append(f"제외 매체 인용: ({m.group(1)}) - {why}")
+            for src in re.split(r"\s?[,·]\s?", m.group(1)):
+                if why := excluded_source(src, "", ln):
+                    out.append(f"제외 매체 인용: ({m.group(1)}) - {why}")
     return out
 
 

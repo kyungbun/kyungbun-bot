@@ -60,10 +60,11 @@ def test_J_geopolitics_needs_major_source():
     assert len(dropped) == 2 and "주요 매체 없음" in warns[0]
     keep, dropped, _ = usnews.confirm_big_events(rows + [{"title": "미국 쿠바 공습…군사 긴장", "source": "한국경제"}], major)  # [실제: 12/29 12:30 한국경제 보도]
     assert not dropped
-    # 계약·소송 같은 지정학 밖 큰 사건은 예전처럼 다른 매체 2곳이면 통과
+    # 2027-01-01 [E]3: 계약·소송 같은 지정학 밖 큰 사건도 주요 매체 1곳이 있어야 통과
     k2, d2, _ = usnews.confirm_big_events([{"title": "가나 인수 협상 결렬", "source": "오피니언뉴스"},
                                            {"title": "가나 인수 협상 결렬 공식화", "source": "뉴스로드"}], major)   # [임의]
-    assert not d2
+    assert len(d2) == 2 and "주요 매체 없음" in _[0]
+    assert not usnews.confirm_big_events(d2[:1] + [{**d2[1], "source": "한국경제"}], major)[1]
     snap = {"big_event_dropped": rows}
     t = "☀️ 제목\n인사\n\n📰 간밤 이슈\n• 미국의 쿠바 공습으로 군사 긴장 (오피니언뉴스)\n• 코스피 외국인 순매도 (연합뉴스)"         # 첫 줄 [실제 취지]
     out = writer.drop_unconfirmed_big(t, snap)

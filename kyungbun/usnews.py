@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .sources import econcal
+from .sources.grade import is_major as _is_major, major_sources
 
 ET = ZoneInfo("America/New_York")
 US_NEWS = re.compile(r"뉴욕|미\s?증시|미국\s?증시|월가|나스닥|다우|S&P|미국\s?주식|미\s?국채|연준|파월")
@@ -172,8 +173,9 @@ def _events(line: str) -> set[str]:
 BIG_EVENT = {"합병": r"합병", "인수": r"인수|M&A", "소송": r"소송|제소|판결", "제재": r"제재|수출\s?통제|규제",
              "계약": r"계약|수주|협약|파트너십", "분사": r"분사|분할", "무산": r"무산|결렬|철회|불발", "파산": r"파산|회생",
              # 12/28 [I]1: 지정학 (전쟁·공격·군사·외교 경고) [실제: 12/28 07:45 아침 초안 '백악관의 대만 공격 불가피 경고' - 톱뉴스 1곳]
-             "지정학": r"전쟁|침공|(?<!사이버\s)(?<!사이버)공격(?!적)|군사|미사일|교전|봉쇄|무력|도발|핵\s?(?:실험|위협|무기)|"
-                       r"(?:외교|안보|전쟁|침공|공격)\s?(?:경고|위협|긴장)"}
+             "지정학": r"전쟁|침공|공습|폭격|(?<!사이버\s)(?<!사이버)공격(?!적)|군사|미사일|교전|봉쇄|무력|도발|핵\s?(?:실험|위협|무기)|"
+                       r"(?:외교|안보|전쟁|침공|공격)\s?(?:경고|위협|긴장)",
+             "정권": r"정권\s?(?:교체|붕괴|퇴진|전복)|쿠데타|계엄|탄핵|하야"}
 BIG_MIN_SOURCES = 2
 _TOKEN = re.compile(r"[가-힣A-Za-z]{2,}")
 
@@ -195,24 +197,9 @@ def _same_big(a: str, b: str) -> bool:
     return len(ta & tb) >= 3
 
 
-def major_sources() -> list[str]:
-    """config.yaml news.major_sources (12/29 [J]3)."""
-    try:
-        import yaml
-        from .config import ROOT
-        return list(((yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8")) or {}).get("news") or {}).get("major_sources") or [])
-    except Exception:  # noqa: BLE001
-        return []
-
-
-def _is_major(src: str, major: list[str]) -> bool:
-    s = (src or "").strip()
-    return any(m and (m == s or (len(m) >= 3 and m.lower() in s.lower()) or s.startswith(m + " ")) for m in major)
-
-
 def confirm_big_events(rows: list[dict], major: list[str] | None = None) -> tuple[list[dict], list[dict], list[str]]:
     """(남길 기사, 뺀 큰 사건 기사, 관리자 경고). 큰 사건 단어가 있는 기사는 같은 사건을 다룬 다른 매체 기사가 있어야 남김.
-    12/29 [J]3: 지정학 사건은 통신사·주요 일간/경제지(config news.major_sources) 1곳 이상이 있어야 남김
+    2027-01-01 [E]3: 큰 사건 모두(전엔 지정학만) 통신사·주요 일간/경제지(config news.major_sources) 1곳 이상이 있어야 남김
     [실제: 12/29 아침 '미국의 쿠바 공습'이 오피니언뉴스·theconnectmoney 두 곳으로 통과, 한국경제 보도는 12:30 에야]."""
     major = major_sources() if major is None else major
     keep, dropped, warns = [], [], []
@@ -223,9 +210,9 @@ def confirm_big_events(rows: list[dict], major: list[str] | None = None) -> tupl
             continue
         srcs = {x.get("source") for x in rows if x.get("source") and _same_big(t, x.get("title", ""))}
         srcs |= {r.get("source")}
-        if "지정학" in _big(t) and major and not any(_is_major(s, major) for s in srcs if s):
+        if major and len(srcs) >= BIG_MIN_SOURCES and not any(_is_major(s, major) for s in srcs if s):
             dropped.append(r)
-            warns.append(f"지정학 사건 기사에 주요 매체 없음({', '.join(sorted(s for s in srcs if s))})이라 뺌: {t[:50]}")
+            warns.append(f"큰 사건({'·'.join(sorted(_big(t)))}) 기사에 주요 매체 없음({', '.join(sorted(s for s in srcs if s))})이라 뺌: {t[:50]}")
             continue
         if len(srcs) >= BIG_MIN_SOURCES:
             keep.append(r)

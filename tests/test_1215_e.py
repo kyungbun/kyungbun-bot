@@ -128,7 +128,7 @@ def test_night_futures_and_non_econ_source():
     from kyungbun.sources import news
     line = "• 코스피200 야간선물이 0.94% 하락했다는 보도 (톱스타뉴스)"          # [실제: 12/15 아침 체크포인트, 사용자 전달]
     f = validate.check_night_futures(line, {})
-    assert any("야간선물" in x for x in f) and any("비경제 매체" in x for x in f)
+    assert any("야간선물" in x for x in f) and any("제외 매체(연예·스포츠)" in x for x in f)
     assert validate.check_night_futures("• 한국 ETF(EWY) 142.39 🔽-0.38%", {}) == []        # [실제: 12/14 아침]
     assert news.unrelated({"title": "코스피 야간선물 하락", "source": "톱스타뉴스"})              # 매체로 제외
     assert news.unrelated({"title": "코스피 상승 출발", "source": "한국경제"}) == ""          # [임의]
