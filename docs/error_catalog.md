@@ -14,7 +14,7 @@
 | C 연속 일수·누적 | 5 | `streaks.py`, `invariants` 수급 |
 | D 발표 결과 | 7 | `releases.structured`·`result_warnings`, `invariants` 발표 |
 | E 일정 | 14 | `invariants` 날짜·일정, `validate.check_day_scope` |
-| F 반복 | 8 | `ledger.py` |
+| F 반복 | 9 | `ledger.py` |
 | G 말투 | 7 | `phrases.py` + `phrases.yaml` |
 | H 내부 문구 | 6 | `phrases.py` + `phrases.yaml`, 자리표시자 작성기 |
 | I 형식 | 9 | 코드 템플릿 + `phrases.py` 형식 검사 |
@@ -138,6 +138,7 @@
 - 12/23 · d02e984 · 같은 문장이 말만 바뀌어('이틀') 하루 3번
 - 12/24 · 74421e0 · 10:00 반도체 줄 중복, 한마디가 수급 블록을 되풀이
 - 12/28 · f8890dd · 마감 삼성전자·SK하이닉스가 '아침 신호 대비'와 '특징주'에 중복 → 앞 섹션에 등락률과 함께 나온 종목은 특징주에서 뺌(`writer.drop_feature_dups`)
+- 01/01 · b4cdbf4 · 체크포인트·한마디가 본문 숫자 되풀이(12/14·12/29), 일정 섹션에 본문 요약(12/28) → 작성 직후 `tidy` 가 세 번째 반복·정보 없는 체크포인트·일정 아닌 줄을 지움
 
 근본 원인: 비교 대상이 체크포인트·한마디로 한정돼 있고, "무슨 사실을 말했나"가 아니라 글자로 비교.
 

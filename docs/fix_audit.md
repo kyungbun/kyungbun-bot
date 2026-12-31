@@ -5,7 +5,7 @@
 - 12/16 [F]·12/17 [G]·12/18 [H] 의 요청 원문은 저장소에 없다. 항목 이름은 커밋 메시지·테스트·`docs/verification_log.md` 에서 되살린 것이다.
 - 시작 기준: main = staging = `9080d89` (2026-12-29), 테스트 1807개 통과 [실제: 작업 환경 실행].
 
-**다음 할 일: [C]**
+**다음 할 일: [D]**
 
 ## 1. 앞선 요청
 
@@ -58,10 +58,10 @@
 | B4 | 한마디 검증 → 재작성 1회 → 템플릿 문장 | 완료 | `writer.remark_problems`·`facts.problems`·`validate.check_remark_fact` · `test_two_failures_fall_back_to_code_sentence` |
 | B5 | 작성 규칙 9 다시 쓰기(예시 없이) | 완료 | `writer.RULES[9]` · `test_rule9_has_no_quoted_examples` |
 | B6 | 실제 문제 문장 고정 자료 테스트 | 완료 | `tests/fixtures/real_failures.yaml` · `tests/test_real_failures.py` (12/18·12/30 정상 문장은 원문이 없어 같은 유형 [임의]) |
-| C1 | 첫 문장(숫자·앞둔 일정·전망 꼬리) | 부분 | 숫자·앞둔 일정은 있음. 전망 꼬리 없음 |
-| C2 | 체크포인트 줄마다 앞으로의 항목 | 부분 | 국내만 |
-| C3 | 섹션 제목–내용, '다가오는 일정' | 부분 | 일정 줄 검사는 국내만, 제목 자동 없음 |
-| C4 | 같은 사실 세 번째부터 삭제 | 부분 | `ledger` 경고만 |
+| C1 | 첫 문장(숫자·앞둔 일정·전망 꼬리) | 완료 | `writer.headline_problems`(전망 꼬리·'앞둔' 일정, 재작성 1회 → 코드 인사말) · `test_bad_headline_twice_becomes_code_greeting`, C-1215·C-1216 |
+| C2 | 체크포인트 줄마다 앞으로의 항목 | 완료 | `tidy.forward_point`·`tidy.run` (삭제, 빈 섹션 생략) · C-1214·C-1228-morning·C-1229 |
+| C3 | 섹션 제목–내용, '다가오는 일정' | 완료 | `tidy.is_schedule_row`, 제목 자동 '다가오는 일정' · `test_schedule_title_when_all_rows_are_other_days`, C-1228-closing |
+| C4 | 같은 사실 세 번째부터 삭제 | 완료 | `tidy.third_times`(뒤쪽 문장 삭제)·`tidy.stale`(한마디 후보에서 뺌) · `tests/test_tidy.py` |
 | D1 | 예정 발표 장부, '확인 못 함'은 관리자에게만 | 부분 | 누락 게이트 있음. 본문에 '확인 못 함'이 나감 |
 | D2 | 결과 출처 순서·나스닥 건너뛰기 | 부분 | `releases.backup_fill`. 반복 실패 시 건너뛰기 없음 |
 | D3 | 실적 같은 출처·ECB 금리 각각 | 부분 | `releases.forecast_gap`·`earnings_results` |
