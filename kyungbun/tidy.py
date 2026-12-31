@@ -168,8 +168,18 @@ def stock_once(text: str, snap: dict) -> tuple[dict[int, str | None], list[str]]
     return fix, notes
 
 
+YEAR_WORD = re.compile(r"이번\s?주\s?(?:국내\s?(?:증시\s?)?)?마지막\s?(?:국내\s?)?거래일")
+
+
+def year_edge_word(text: str, snap: dict) -> str:
+    """폐장일에는 '이번 주 마지막 거래일' 대신 '올해 마지막 거래일(폐장일)' [실제: 12/30]."""
+    from .sources.econcal import YEAR_LAST
+    return YEAR_WORD.sub(YEAR_LAST, text, count=1) if (snap or {}).get("year_edge") == YEAR_LAST and YEAR_LAST not in text else text
+
+
 def run(text: str, snap: dict) -> tuple[str, list[str]]:
     from .writer import drop_empty_sections
+    text = year_edge_word(text, snap)
     notes, lines = [], text.split("\n")
     drop: set[int] = set()
     sched: dict[str, list[int]] = {}

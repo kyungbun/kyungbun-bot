@@ -689,6 +689,48 @@ def drop_released(items: list[dict], now: datetime | None) -> list[dict]:
     return [i for i in items if not ((i.get("earnings") or {}).get("release_kst") and i["earnings"]["release_kst"] <= now)]
 
 
+PREV_CELL = re.compile(r"(?:^|\s)(?:🇰🇷|🇺🇸|🇨🇳|🇯🇵|🇪🇺|🇩🇪)\s(?P<name>.+?)(?:\s\(|$)")
+
+
+def changed_previous(rows: list[dict], before: list[tuple[str, list[dict]]]) -> list[str]:
+    """2027-01-01 [H]7: 같은 발표(이름·시각)의 '이전' 칸이 앞 브리핑이 받은 값과 달라졌으면 두 값과 원본 행을 관리자에게 [실제: 12/15 한국 수출 이전 100.2% → 93.9%].
+    rows: 지금 calendar_rows, before: [(브리핑 이름, 그때 calendar_rows)] 최근 것부터."""
+    def key(x):
+        m = PREV_CELL.search(str(x.get("text") or ""))
+        hm = re.search(r"\d{1,2}:\d{2}", str(x.get("text") or ""))
+        return (m["name"], hm.group(0) if hm else "") if m else None
+
+    def prevs(x):
+        return {str(r.get("event")): str(r.get("previous")) for r in x.get("rows") or [] if r.get("previous")}
+    out = []
+    for x in rows or []:
+        if not (k := key(x)):
+            continue
+        for label, old in before:
+            y = next((o for o in old or [] if key(o) == k), None)
+            if not y:
+                continue
+            for ev, was in prevs(y).items():
+                new = prevs(x).get(ev)
+                if new and new != was:
+                    raw = next(r for r in x["rows"] if str(r.get("event")) == ev)
+                    out.append(f"{k[0]} '이전' 값이 바뀜: {label} {was} → 지금 {new}. 원본 행: 발표 {raw.get('actual') or '-'}·예상 {raw.get('consensus') or '-'}·이전 {new} → 새 값을 씀, 공식 발표로 확인")
+            break
+    return out
+
+
+def _calendar_rows_before(kind: str, today: date, settings) -> list[tuple[str, list[dict]]]:
+    from . import daystate
+    prev = previous_trading_day(today, settings.extra_holidays)
+    wants = ([(today, "morning")] if kind == "closing" else []) + [(prev, "closing"), (prev, "morning")]
+    out = []
+    for d, k in wants:
+        s = daystate.load_snapshot(d, k, settings)
+        if s and s.get("calendar_rows"):
+            out.append((f"{d.month}/{d.day} {'아침' if k == 'morning' else '마감'}", s["calendar_rows"]))
+    return out
+
+
 def calendar_warnings(items: list[dict]) -> list[str]:
     """검수 DM 경고: 예상=이전(수집 칸 섞임 의심), 기준(전년비·전월비) 모름으로 값 생략, 실적 EPS 이상치.
     본문 문구는 그대로 두고 관리자에게만 (12/13 주간 브리핑 '미시간 (예상 55.7, 이전 55.7)')."""
@@ -794,6 +836,7 @@ def drop_tonight_dups(tomorrow: list, upcoming: list, tonight: list[str]) -> tup
     return keep(tomorrow), keep(upcoming)
 
 
+DATED = re.compile(r"(?:내일|\d{1,2}/\d{1,2})\([월화수목금토일]\)")
 NIGHT_UNTIL_HOUR = 6          # 12/21 [11]: 다음 날 00:00~05:59 발표는 그 전날 밤 일정 (12/23 00:00 소비자신뢰지수 → 12/22 밤)
 
 
@@ -842,6 +885,15 @@ def morning_events(settings: Settings, errors, today: date, week_start: bool, ne
             if i.get("kst") and i["kst_date"] == after and i["kst"].hour < NIGHT_UNTIL_HOUR:
                 i["kst_date"] = tomorrow
                 i["text"] = re.sub(r"^\d{1,2}:\d{2} ", f"{after.month}/{after.day}({WEEKDAYS[after.weekday()]}) {i['kst']:%H:%M} ", i["text"])
+    # 2027-01-01 [H]2: 오늘이 아닌 일정은 그 줄에 날짜. 아침 '내일 일정 (12/31(목))'은 제목에 날짜가 있어 자정~새벽 시각만 '내일(목) 04:00',
+    # 마감 체크포인트는 전부 '12/31(목) …' [실제: 12/30 체크포인트 '04:00 FOMC 의사록' 날짜 없음]
+    for i in items:
+        if i["kst_date"] != tomorrow or tomorrow == today or DATED.match(i["text"]):
+            continue
+        if closing:
+            i["text"] = f"{tomorrow.month}/{tomorrow.day}({WEEKDAYS[tomorrow.weekday()]}) {i['text']}"
+        elif tomorrow == nxt_day and i.get("kst") and i["kst"].hour < NIGHT_UNTIL_HOUR:
+            i["text"] = f"내일({WEEKDAYS[tomorrow.weekday()]}) {i['text']}"
     near = econcal.top([i for i in items if i["kst_date"] <= tomorrow], int(cfg.get("max_items", 14)))
     grouped = econcal.group(near, [m for m in manual if m["date"] <= tomorrow.isoformat()])
     by_day = {d["date"]: d["items"] for d in grouped}
@@ -1239,6 +1291,8 @@ def trading_context(today: date, holidays=(), kind: str | None = None) -> dict:
     left = [today + timedelta(days=k) for k in range(1, (week_end - today).days + 1)]
     left = [_day_label(d) for d in left if is_trading_day(d, holidays)]
     open_today = today.weekday() < 5 and is_trading_day(today, holidays)
+    edges = {_day_label(d): e for d in (today + timedelta(days=k) for k in range((week_end - today).days + 1))
+             if (e := econcal.year_edge(d, lambda x: is_trading_day(x, holidays)))}            # 2027-01-01 [H]3
     this_week = ([_day_label(today)] if open_today else []) + left
     head = "이번 주 국내 거래일" if today.weekday() == 0 else "이번 주 오늘 포함 남은 거래일"
     out = {"kr_market_closures": closures,
@@ -1250,7 +1304,8 @@ def trading_context(today: date, holidays=(), kind: str | None = None) -> dict:
         use = "trading_days_this_week" if kind in ("morning", "early") and open_today else "trading_days_left_this_week"
         out["trading_days_say"] = {"key": use, "text": out[use]["text"],
                                    "sentence": trading_days_sentence(out[use]["days"], use == "trading_days_this_week",
-                                                                     closures)}
+                                                                     closures, edges)}
+    out["year_edge"] = edges.get(_day_label(today), "")
     return out
 
 
@@ -1345,16 +1400,22 @@ def week_wrap(today: date, snap: dict, holidays=(), snap_dir: Path | None = None
     return out if out["lines"] else None
 
 
-def trading_days_sentence(days: list[str], with_today: bool, closures: list[dict]) -> str:
+def trading_days_sentence(days: list[str], with_today: bool, closures: list[dict], edges: dict | None = None) -> str:
     """12/24 [9]: 글에 쓸 자연스러운 문장 [실제: 사용자 전달 12/24 아침 '오늘은 이번 주 오늘 포함 남은 거래일 1일 (12/24(목))이며']."""
     # 휴장 날짜는 넣지 않음 (거래일 대조 검사가 문장 속 날짜를 거래일로 읽음, 휴장은 kr_market_closures 로 따로)
+    edges = edges or {}
+    if with_today and len(days) == 1 and days[0] in edges:
+        return f"오늘 {days[0]}은 {edges[days[0]]}입니다."
+    tail = "".join(f" {d}은 {edges[d]}입니다." for d in days if d in edges)
+    if not days and econcal.YEAR_LAST in edges.values():
+        return "올해 국내 증시는 오늘로 거래를 마칩니다(폐장일)."
     if with_today and len(days) == 1:
         return f"오늘 {days[0]}이 이번 주 마지막 거래일입니다."
     if with_today:
-        return f"이번 주 거래일은 오늘을 포함해 {len(days)}일({', '.join(days)})입니다."
+        return f"이번 주 거래일은 오늘을 포함해 {len(days)}일({', '.join(days)})입니다." + tail
     if not days:
         return "이번 주 국내 증시는 오늘로 거래를 마칩니다."
-    return f"이번 주 남은 거래일은 {len(days)}일({', '.join(days)})입니다."
+    return f"이번 주 남은 거래일은 {len(days)}일({', '.join(days)})입니다." + tail
 
 
 def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -> dict:
@@ -1648,6 +1709,9 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
             from .closingctx import bigcap_pool
             snap["bigcap"] = bigcap_pool(snap)
     newsclean.clean(snap)          # 같은 언론사·주제 합치기, 데이터와 다른 기사 속 시세 숫자 삭제
+    if snap.get("calendar_rows"):                       # 2027-01-01 [H]7: '이전' 칸이 앞 브리핑과 달라진 지표
+        snap["calendar_warnings"] = list(snap.get("calendar_warnings") or []) + (
+            _try(errors, "이전 값 대조", lambda: changed_previous(snap["calendar_rows"], _calendar_rows_before(kind, now.date(), settings))) or [])
     coverage.record(snap, _section_states(snap, now.date(), settings))         # 섹션마다 받음·실패·해당 없음 (안정화 L)
     basis.normalize(snap, settings.extra_holidays)       # 모든 시세 줄에 (값, 기준값, 기준 날짜, 시세 시각)
     snap["errors"] = errors

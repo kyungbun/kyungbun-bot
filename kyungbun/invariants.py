@@ -1003,6 +1003,17 @@ def text_sector_sign(text: str) -> list[Finding]:
     return out
 
 
+UNDATED = re.compile(r"^[•·\-\s]*(\d{1,2}):(\d{2})\s")
+
+
+def text_undated_time(text: str, snap: dict) -> list[Finding]:
+    """2027-01-01 [H]2: 마감 체크포인트·'다가오는' 일정 줄이 날짜 없이 시각만으로 시작 [실제: 12/30 '04:00 FOMC 의사록']. 제목에 날짜가 있으면 괜찮음."""
+    if (snap or {}).get("kind") not in ("morning", "closing", "weekly"):
+        return []
+    return [Finding("text.undated_time", f"오늘이 아닌 일정에 날짜가 없음: '{ln.strip()[:50]}'", ln.strip()) for head, ln, _ in _sections(text)
+            if ln != head and UNDATED.match(ln) and re.search(r"체크포인트|남은 일정|다가오는|다음 주", head) and "오늘" not in head and not re.search(r"\d{1,2}/\d{1,2}", head)]
+
+
 STRONG_TITLE = re.compile(r"(강한|약한)\s?업종(?:\s?\([^)\n]*\))?\s*:([^\n]*?)(?=(?:강한|약한)\s?업종|$)", re.M)
 
 
@@ -1059,7 +1070,7 @@ def check(text: str, snap: dict | None, closes=None, prev_records: dict | None =
         data += flow_sum_findings(snap)
         found += text_flow(text, now_snap, prev_records)
     found += text_release(text, snap, scheduled) + text_dates(text, snap) + text_quality(text, snap) + text_phrases(text) + text_headline(text)
-    found += text_session_day(text, snap) + text_sector_sign(text) + text_sector_strong(text) + text_rate_base(text)
+    found += text_session_day(text, snap) + text_sector_sign(text) + text_sector_strong(text) + text_rate_base(text) + text_undated_time(text, snap)
     if ledger_before is not None:
         from . import ledger
         found += [Finding("ledger.repeat", w) for w in ledger.check(text, ledger_before)]

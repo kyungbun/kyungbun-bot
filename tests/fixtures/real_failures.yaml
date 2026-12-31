@@ -64,3 +64,7 @@
 - {id: G-1229-josa2, day: '2026-12-29', kind: closing, check: josa, expect: fix, text: 15.43로 마감, to: 15.43으로 마감}
 - {id: G-josa-won, day: '2026-12-29', kind: closing, check: josa, expect: fix, made: true, text: '1,332.58원를 넘고 84.52달러은 2,087억를 3거래일로', to: '1,332.58원을 넘고 84.52달러는 2,087억을 3거래일로', note: '[임의] 단위 뒤 조사'}
 - {id: G-paren1, day: '2026-12-28', kind: morning, check: parens, expect: fix, text: '지난 거래일(지난 목요일(12/24))', to: '지난 목요일(12/24)'}
+# ---------- [H] 일정·날짜 ----------
+- {id: H-1230-undated, day: '2026-12-30', kind: closing, check: line, id_: text.undated_time, expect: warn, head: 👀 내일 체크포인트, text: '• 04:00 🇺🇸 FOMC 의사록 공개', note: '시각·이름 [실제]'}
+- {id: H-ok-dated, day: '2026-12-30', kind: closing, check: line, id_: text.undated_time, expect: pass, head: 👀 내일 체크포인트, text: '• 12/31(목) 04:00 🇺🇸 FOMC 의사록 공개', note: '12/31(목) 04:00 [실제: 12/27 초안 일정]'}
+- {id: H-1230-last, day: '2026-12-30', kind: early, check: year_end, expect: fix, snap: {year_edge: 올해 마지막 거래일(폐장일)}, text: '오늘 12/30(수)이 이번 주 마지막 거래일입니다.', to: '오늘 12/30(수)이 올해 마지막 거래일(폐장일)입니다.', note: "'이번 주 마지막 거래일' [실제], 문장 꼴은 코드 문장"}

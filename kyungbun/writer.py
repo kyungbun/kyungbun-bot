@@ -916,7 +916,7 @@ def tomorrow_point(line: str, snap: dict) -> bool:
     t = line if isinstance(line, str) else str((line or {}).get("text") or "")
     if CP_TOMORROW.search(t):
         return True
-    names = [re.sub(r"^(?:\d{1,2}/\d{1,2}\([월화수목금토일]\)\s*)?(?:\d{1,2}:\d{2}\s*)?(?:\S+\s)?", "", str(e)).split(" (")[0]
+    names = [re.sub(r"^(?:(?:내일|\d{1,2}/\d{1,2})\([월화수목금토일]\)\s*)?(?:\d{1,2}:\d{2}\s*)?(?:\S+\s)?", "", str(e)).split(" (")[0]
              for e in (snap.get("tomorrow_events") or []) + (snap.get("upcoming_key") or [])]
     return any(len(n) >= 3 and n in t for n in names)
 

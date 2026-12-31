@@ -1029,7 +1029,7 @@ def check_upcoming_kept(text: str, snap: dict) -> list[str]:
     flat = re.sub(r"\s", "", text)
     for u in todo:
         u = u if isinstance(u, str) else str(u.get("text") or "")
-        name = re.sub(r"^(?:\d{1,2}/\d{1,2}\([월화수목금토일]\)\s*)?(?:\d{1,2}:\d{2}\s*)?(?:\S+\s)?", "", u).split(" (")[0]
+        name = re.sub(r"^(?:(?:내일|\d{1,2}/\d{1,2})\([월화수목금토일]\)\s*)?(?:\d{1,2}:\d{2}\s*)?(?:\S+\s)?", "", u).split(" (")[0]
         if name and re.sub(r"\s", "", name) not in flat:
             out.append(f"{title}에 주요 일정 빠짐: '{u[:40]}' (DATA 그대로)")
     return out

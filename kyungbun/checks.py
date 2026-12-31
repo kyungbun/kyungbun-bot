@@ -103,6 +103,7 @@ _TEXT = [
     _text("text.headline", "I", "헤드라인 두 문장 초과"),
     _text("text.sector_sign", "I", "'오른·내린 업종' 제목과 등락률 부호가 반대", WARN, "new"),
     _text("text.sector_strong", "I", "'강한 업종'에 내린 업종, '약한 업종'에 오른 업종", WARN, "new"),
+    _text("text.undated_time", "E", "오늘이 아닌 일정 줄에 날짜가 없음", WARN, "new", kinds=("morning", "closing", "weekly")),
     _text("text.rate_base", "A", "금리 변동폭(bp) 줄에 비교 기준이 없음", WARN, "new"),
     _text("ledger.repeat", "F", "하루 문장·사실 반복", WARN),
     _text("repeat.trading_days", "F", "앞선 발송본이 말한 거래일 수를 또 씀"),

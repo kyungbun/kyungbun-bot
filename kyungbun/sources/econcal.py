@@ -90,7 +90,8 @@ EARN_NAMES = {
 
 
 def _clean(s) -> str:
-    return re.sub(r"\s+", " ", html.unescape(str(s or "")).replace("\xa0", " ")).strip()
+    """나스닥 칸 정리. 부등호는 어느 출처에서 와도 뺌 (2027-01-01 [H]6: '<1.50%' → '1.50%', ffcal._plain 과 같음)."""
+    return re.sub(r"\s+", " ", html.unescape(str(s or "")).replace("\xa0", " ")).strip().lstrip("<>≤≥ ")
 
 
 class NasdaqSkipped(TimeoutError):
@@ -480,6 +481,31 @@ def us_quad_witching(start: date, end: date) -> list[dict]:
     return out
 
 
+YEAR_LAST, YEAR_FIRST = "올해 마지막 거래일(폐장일)", "새해 첫 거래일"
+
+
+def year_edge(d: date, is_trading_day) -> str:
+    """2027-01-01 [H]3: 그 날이 국내 증시 올해 마지막 거래일·새해 첫 거래일이면 그 이름, 아니면 ''
+    [실제: 12/30 글이 폐장일을 '이번 주 마지막 거래일'이라고만 씀]."""
+    if not is_trading_day(d):
+        return ""
+    if d.month == 12 and not any(is_trading_day(date(d.year, 12, x)) for x in range(d.day + 1, 32)):
+        return YEAR_LAST
+    if d.month == 1 and not any(is_trading_day(date(d.year, 1, x)) for x in range(1, d.day)):
+        return YEAR_FIRST
+    return ""
+
+
+def year_edges(start: date, end: date, is_trading_day) -> list[dict]:
+    out, d = [], start
+    while d <= end:
+        if (d.month, d.day) >= (12, 24) or (d.month, d.day) <= (1, 10):
+            if name := year_edge(d, is_trading_day):
+                out.append({"kst": None, "kst_date": d, "flag": "🇰🇷", "text": f"🇰🇷 국내 증시 {name}", "name": f"국내 증시 {name}", "priority": 1, "rows": []})
+        d += timedelta(days=1)
+    return out
+
+
 KR_HOLIDAY_SHORT = {"기독탄신일": "성탄절", "신정연휴": "신정"}
 
 
@@ -593,6 +619,7 @@ def collect(start: date, end: date, is_trading_day, min_cap_billion: float = 100
     items += econ
     items += kr_option_expiry(start, end, is_trading_day)
     items += us_quad_witching(start, end)
+    items += year_edges(start, end, is_trading_day)
     items += market_holidays(start, end, is_trading_day)
     return [i for i in items if start <= i["kst_date"] <= end], errors
 

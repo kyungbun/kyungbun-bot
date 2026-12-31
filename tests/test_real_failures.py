@@ -89,7 +89,11 @@ def line(x):
     return "warn" if x["id_"] in got else "pass"
 
 
-RUN = {"line": line, "josa": lambda x: josa.fix(x["text"]), "parens": lambda x: writer.fix_parens(x["text"]), "feature": feature, "material": material, "source": source, "event": event, "tidy_line": tidy_line, "release": release, "revised": revised, "remark": remark, "repeat": repeat, "headline": headline, "tidy": tidied}
+def year_end(x):
+    return tidy.year_edge_word(x["text"], snap_of(x))
+
+
+RUN = {"year_end": year_end, "line": line, "josa": lambda x: josa.fix(x["text"]), "parens": lambda x: writer.fix_parens(x["text"]), "feature": feature, "material": material, "source": source, "event": event, "tidy_line": tidy_line, "release": release, "revised": revised, "remark": remark, "repeat": repeat, "headline": headline, "tidy": tidied}
 
 
 @pytest.mark.parametrize("x", ROWS, ids=[r["id"] for r in ROWS])
