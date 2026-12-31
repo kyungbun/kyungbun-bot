@@ -315,6 +315,16 @@ def row_name(item: dict, r: dict, rows: list[dict]) -> str:
     return disp
 
 
+def mark_revised(item: dict, rows: list[dict], last_of=None) -> None:
+    """이전 값이 지난 발표 때 쓴 실제치와 다르면 '(수정)' (브리핑의 releases.mark_revised 와 같은 판정, 2027-01-01 [D]4)."""
+    want = {(item["name"], r.get("label") or "") for r in rows if r.get("previous") and not r.get("previous_revised")}
+    last = (last_of or releases.last_actuals)(item["kst"], want) if want else {}
+    for r in rows:
+        was = last.get((item["name"], r.get("label") or ""))
+        if was and not r.get("previous_revised") and releases.is_revised(r["previous"], was):
+            r["previous_revised"] = f"지난 발표 {was}"
+
+
 def fill_from_official(item: dict, rows: list[dict], articles: list[dict]) -> None:
     """나스닥 발표치가 아직 비었으면 공식 출처 값으로 채움 (그 행은 공식 출처 + 기사 1곳 이상이어야 G1 통과)."""
     for a in articles:
@@ -680,6 +690,7 @@ def evaluate(items: list[dict], now: datetime, c: dict, ff_rows: list[dict], art
     for it in items:
         rows, labels_ok = rows_of(it, ff_rows, official)
         fill_from_official(it, rows, articles)          # 1순위: 공식 출처 (FOMC 연준 성명, CPI·고용 BLS …)
+        mark_revised(it, rows)
         fill_from_articles(it, rows, articles)          # 그래도 비면: 기사 2곳 일치
         srcs = corroborate(it, rows, articles, bool(c.get("corroborate_unlabeled", True)))
         if it["name"] == CLAIMS:            # 계속 청구는 보조 줄: 두 번째 출처까지 없으면 본문에서 빼고 보고에만 (G1 을 막지 않음)

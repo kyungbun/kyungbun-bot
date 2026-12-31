@@ -1210,12 +1210,13 @@ def _hm(now: datetime) -> str:
 
 
 def hide_unconfirmed_releases(snap: dict) -> None:
-    """12/21 [2]: 📢 발표 결과가 전부 '결과 확인 못 함'이면 섹션을 숨기고 관리자 검수 경고로만."""
-    rels = snap.get("releases") or []
-    if rels and all(r.get("unconfirmed") for r in rels):
-        snap["release_warnings"] = list(snap.get("release_warnings") or []) + [
-            f"발표 결과 섹션 숨김(전부 확인 못 함): {(r.get('lines') or [''])[0]}" for r in rels]
-        snap["releases_hidden"], snap["releases"] = rels, []
+    """2027-01-01 [D]1: '결과 확인 못 함'은 하나라도 채널 본문에 쓰지 않고 검수 경고로만 (전엔 전부일 때만). 장부(release_ledger)도 여기서."""
+    from . import releases, validate
+    try:
+        prior = validate.earlier_today_and_yesterday(snap)
+    except Exception:  # noqa: BLE001
+        prior = []
+    releases.settle(snap, prior)
 
 
 CLOSURE_DAYS = 14
@@ -1631,6 +1632,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
             snap["releases"] = [releases.unconfirmed("발표 결과", "직전 브리핑 이후 주요 발표", "", "발표 결과 수집 오류")]
             snap["release_warnings"] = [f"발표 결과 수집 오류: {type(e).__name__}: {e}"]
             errors.append(f"발표 결과: {type(e).__name__}: {e}")
+        snap["release_warnings"] += releases.mark_revised(snap["releases"])
         hide_unconfirmed_releases(snap)
         if any(r.get("fomc") for r in snap["releases"]):     # 점도표·성명·회견은 기사 근거가 있을 때만
             snap["releases_news"], errs = news.collect(["FOMC 점도표", "연준 의장 기자회견", "FOMC 성명"], 6, max_age_hours=8)

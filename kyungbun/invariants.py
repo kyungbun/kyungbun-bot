@@ -451,6 +451,7 @@ def release_wrongs(snap: dict, scheduled, body: str) -> list[Wrong]:
                 out.append(Wrong("data.release_size", f"발표 결과 값 크기가 3배 넘게 차이: {r.get('title') or r.get('name')} 실제 {x['actual']} · {far[0]} {far[1]} → 직접 확인",
                                  r.get("title") or r.get("name") or "", [(ln, "") for ln in releases.body_lines(r)]))
                 break
+    rels = [*rels, *(snap.get("releases_hidden") or [])]             # 2027-01-01 [D]: '확인 못 함'은 본문에서 빠지고 검수 경고로 처리됨
     have = {r.get("name") for r in rels} | set().union(*(releases.indicators_in(ln) for r in rels for ln in [r.get("title") or "", *(r.get("lines") or [])]), set())
     said = set().union(*(releases.indicators_in(ln) for ln in body.splitlines()), set())
     for at, name in scheduled or []:
@@ -888,6 +889,7 @@ def text_release(text: str, snap: dict, scheduled: list[tuple[datetime, str]] | 
             if x["actual"] and x["actual"] not in joined and "FOMC" not in x["indicator"]:
                 out.append(Finding("text.release_actual", f"발표 결과 줄에 실제치 {x['actual']} 가 없음: {x['indicator']} {x['label']}"))
     have = set().union(*(releases.indicators_in(ln) for ln in body)) if body else set()
+    have |= set().union(*(releases._covers(r) for r in snap.get("releases_hidden") or []), set())      # 2027-01-01 [D]: 검수 경고로 처리된 '확인 못 함'
     for at, name in scheduled or []:
         gone = [k for k in sorted(releases.indicators_in(name)) if releases.KEY_RESULTS.search(k) and k not in have]
         if gone:

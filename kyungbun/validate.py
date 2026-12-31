@@ -2152,6 +2152,19 @@ def text_findings(text: str, snap: dict) -> list:
     return [Finding(i, w) for i, w in got]
 
 
+def earlier_today_and_yesterday(snap: dict) -> list[dict]:
+    """예정 발표 장부용: 직전 거래일(미국 채널은 전날)부터 지금까지 같은 채널의 앞 브리핑 스냅샷."""
+    from . import basis, daystate, releases
+    from .config import market_of
+    now, kind = basis.as_of_dt(snap), snap.get("kind")
+    if not now or kind not in releases.LEDGER_KINDS:
+        return []
+    kr = market_of(kind) == "kr"
+    first = basis.previous_trading_day(now.date()) if kr else now.date() - timedelta(days=1)
+    got = [daystate.load_snapshot(d, k) for d in (first, now.date()) for k in (("morning", "early", "midday", "closing") if kr else ("us_close", "us_pre"))]
+    return [s for s in got if s and (at := basis.as_of_dt(s)) and at < now - timedelta(minutes=5)]
+
+
 def _earlier_snapshots(snap: dict) -> list[dict]:
     """발표 결과 섹션이 있는 종류: 직전 거래일부터 오늘까지 같은 채널의 앞 브리핑 스냅샷 (일정 대조용)."""
     from . import basis, daystate, releases

@@ -29,3 +29,8 @@
 - {id: C-ok-schedule, day: '2026-12-18', kind: morning, check: tidy, expect: pass, head: '⏳ 다가오는 주요 일정', text: '12/23(수) 22:30 🇺🇸 미국 근원 PCE 물가 (D-5)'}
 - {id: C-ok-1209-closing, day: '2026-12-09', kind: closing, check: tidy, expect: pass, head: '👀 내일 체크포인트', text: 'FOMC 금리 결정 12/10(목) 04:00'}
 - {id: C-ok-watch, day: '2026-12-29', kind: morning, check: tidy, expect: pass, made: true, head: '🇰🇷 오늘 국장 체크포인트', text: '외국인 순매도가 오늘도 이어지는지 확인할 부분입니다.', note: '[임의]'}
+# ---------- [D] 발표 결과 ----------
+- {id: D-1231-us_pre, day: '2026-12-31', kind: us_pre, check: release, expect: fail, text: '미국 신규 실업수당 청구건수(12월 26일 주간): 결과 확인 못 함 (발표치 출처 2곳 확인 안 됨)', note: "'결과 확인 못 함'이 채널 본문에 나감 [실제: 12/31 프리뷰]"}
+- {id: D-1217-prev, day: '2026-12-17', kind: us_pre, check: revised, expect: fix, text: '이전 195K', was: 193K, to: '이전 195K(수정)', note: '193K→195K [실제]'}
+- {id: D-1231-prev, day: '2026-12-31', kind: us_pre, check: revised, expect: fix, text: '이전 182K', was: 181K, to: '이전 182K(수정)', note: '181K→182K [실제]'}
+- {id: D-ok-1218, day: '2026-12-18', kind: morning, check: release, expect: pass, text: '미국 신규 실업수당 청구건수(12월 12일 주간) 181K · 예상 195K · 이전 195K → 예상 하회'}

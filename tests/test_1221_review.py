@@ -54,10 +54,10 @@ def test_all_unconfirmed_releases_hidden():
     from kyungbun import releases
     snap = {"releases": [releases.unconfirmed("x", "ECB 금리 결정", "", "나스닥 일정 응답 없음")]}   # [임의]
     collect.hide_unconfirmed_releases(snap)
-    assert snap["releases"] == [] and snap["releases_hidden"] and "섹션 숨김" in snap["release_warnings"][0]
+    assert snap["releases"] == [] and snap["releases_hidden"] and "본문에서 뺌" in snap["release_warnings"][0]
     snap2 = {"releases": [releases.unconfirmed("x", "ECB", "", "이유"), {"time": "12/17 22:30", "lines": ["실업수당 181K"]}]}
     collect.hide_unconfirmed_releases(snap2)
-    assert len(snap2["releases"]) == 2                     # 하나라도 결과가 있으면 그대로
+    assert len(snap2["releases"]) == 1 and len(snap2["releases_hidden"]) == 1       # 2027-01-01 [D]1: 결과 있는 것만 본문에
 
 
 # ---------- [3] 지난주 코스피·코스닥 '(1주 전 대비)' ----------

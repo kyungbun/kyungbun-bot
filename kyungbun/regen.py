@@ -177,6 +177,8 @@ def _upgrade_us_1221(snap: dict, now: datetime) -> None:
     from .us_collect import drop_unnamed_unconfirmed, premarket_basis
     snap["releases"], snap["release_warnings"] = drop_unnamed_unconfirmed(snap.get("releases") or [],
                                                                           snap.get("release_warnings") or [])
+    from .collect import hide_unconfirmed_releases
+    hide_unconfirmed_releases(snap)
     if snap.get("kind") == "us_pre" and snap.get("us_premarket"):
         hm = f"{now.month}/{now.day} {now:%H:%M} 기준"
         rows = snap["us_premarket"]

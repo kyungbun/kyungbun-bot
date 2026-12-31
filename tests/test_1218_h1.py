@@ -76,12 +76,10 @@ def test_earnings_unknown_time_and_missing_eps_not_silent():
 
 
 def test_gate_fails_when_release_silently_missing():
-    rel = releases.unconfirmed("유럽중앙은행(ECB) 금리 결정", "ECB 금리 결정", "12/17 22:15", releases.REASON_SOURCES)
-    snap = {"releases": [rel]}
-    assert any(f.startswith("발표 결과 누락: 'ECB 금리 결정'") for f in releases.check("📢 발표 결과\n• 다른 줄", snap))
-    body = "📢 발표 결과\n" + "\n".join(releases.section_lines([rel]))
-    assert releases.check(body, snap) == []
-    assert body.endswith("• ECB 금리 결정: 결과 확인 못 함 (발표치 출처 2곳 확인 안 됨) (12/17 22:15 발표)")
-    # 12/23 [2]: 출처 내부 사유가 본문에 있으면 실패
-    bad = body.replace("발표치 출처 2곳 확인 안 됨", "나스닥 일정 응답 없음")
-    assert any("내부 사유" in f for f in releases.check(bad, {"releases": [dict(rel, lines=["ECB 금리 결정: 결과 확인 못 함 (나스닥 일정 응답 없음)"])]}))
+    """2027-01-01 [D]1: 결과 줄이 빠지면 실패. '확인 못 함'은 본문에 쓰면 실패 (검수 경고로만)."""
+    rel = {"name": "유럽중앙은행(ECB) 금리 결정", "title": "ECB 금리 결정", "time": "12/17 22:15", "lines": ["ECB 금리 결정: 예금금리 2.75%"]}       # 값 [임의]
+    assert any(f.startswith("발표 결과 누락: 'ECB 금리 결정'") for f in releases.check("📢 발표 결과\n• 다른 줄", {"releases": [rel]}))
+    assert releases.check("📢 발표 결과\n" + "\n".join(releases.section_lines([rel])), {"releases": [rel]}) == []
+    lost = releases.unconfirmed(rel["name"], rel["title"], rel["time"], releases.REASON_SOURCES)
+    assert any("채널 본문에 쓰지 않음" in f for f in releases.check("📢 발표 결과\n" + "\n".join(releases.section_lines([lost])), {"releases": [lost]}))
+    assert releases.check("본문", {"releases": [lost]}) == []

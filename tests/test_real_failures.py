@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kyungbun import facts, phrases, remarks, tidy, validate, writer
+from kyungbun import facts, phrases, releases, remarks, tidy, validate, writer
 
 ROWS = yaml.safe_load((Path(__file__).parent / "fixtures" / "real_failures.yaml").read_text(encoding="utf-8"))
 MARK = "🐱 경분이 한마디: "
@@ -43,7 +43,18 @@ def tidied(x):
     return "drop" if gone else "pass"
 
 
-RUN = {"remark": remark, "repeat": repeat, "headline": headline, "tidy": tidied}
+def release(x):
+    snap = {"releases": [{"name": x["text"].split("(")[0], "title": x["text"].split(" 181K")[0], "lines": [x["text"]]}]}
+    return "fail" if releases.check(f"📢 발표 결과\n• {x['text']}", snap) else "pass"
+
+
+def revised(x):
+    r = {"title": "t", "lines": [x["text"]], "results": [{"indicator": "i", "label": "", "previous": x["text"].split()[-1], "released_at": f"{x['day']}T22:30:00+09:00"}]}
+    releases.mark_revised([r], lambda before, want: {("i", ""): x["was"]})
+    return r["lines"][0]
+
+
+RUN = {"release": release, "revised": revised, "remark": remark, "repeat": repeat, "headline": headline, "tidy": tidied}
 
 
 @pytest.mark.parametrize("x", ROWS, ids=[r["id"] for r in ROWS])

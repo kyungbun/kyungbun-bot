@@ -292,6 +292,13 @@ def _releases(settings: Settings, now: datetime, start: datetime, errors: list[s
     return drop_unnamed_unconfirmed(rels, warns)
 
 
+def _settle(snap: dict) -> None:
+    """이전 값 '(수정)' 표시와 예정 발표 장부 (국내와 같은 함수)."""
+    from . import collect, releases
+    snap["release_warnings"] = list(snap.get("release_warnings") or []) + releases.mark_revised(snap.get("releases") or [])
+    collect.hide_unconfirmed_releases(snap)
+
+
 def drop_unnamed_unconfirmed(rels: list[dict], warns: list[str]) -> tuple[list[dict], list[str]]:
     """12/21 [U1]: 발표가 예정된 회사·지표를 모르는 '결과 확인 못 함'(일정 자체를 못 받음)은 채널 본문에 쓰지 않고 검수 DM 경고로만
     [실제: 12/21 22:45 us_pre 초안 '미국 12/21(현지) 대형주 실적: 결과 확인 못 함 (나스닥 실적 일정 응답 없음)']."""
@@ -459,6 +466,7 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
         snap["us_movers"] = close_rows(_movers(snap["news"], watch), session, errors, bars_of) if snap["news"] else []
         start = datetime.combine(session, time(0), ET).astimezone(KST)    # 세션 날짜(뉴욕) 0시 이후 발표·실적
         snap["releases"], snap["release_warnings"] = (deps.get("releases") or (lambda: _releases(settings, now, start, errors)))()
+        _settle(snap)
         snap["us_open"] = open_info(now.date(), settings)                # 오늘 밤 세션 (한국 날짜 = 뉴욕 날짜)
     elif kind == "us_pre":
         et_day = now.astimezone(ET).date()
@@ -517,6 +525,7 @@ def build(kind: str, settings: Settings, now: datetime | None = None, deps: dict
                                       ("next_night", "next_night")) if need not in deps}
         start = datetime.combine(et_day, time(0), ET).astimezone(KST)       # 오늘(뉴욕) 0시 이후: 08:30 지표 결과 포함
         snap["releases"], snap["release_warnings"] = (deps.get("releases") or (lambda: _releases(settings, now, start, errors)))()
+        _settle(snap)
     elif kind == "us_weekly":
         last = uc.last_closed_session(now, extra, early)          # 토 10:00 → 금요일 세션 (금요일 휴장이면 목요일)
         bars_of = deps.get("bars_of")

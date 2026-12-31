@@ -45,7 +45,7 @@ def test_earnings_forecast_both_sources():
                                        get=lambda u, d: [row] if str(d) == "2026-12-14" else [],
                                        surprise_of=lambda s: [], texts_of=lambda qs: texts)
     line = out[0]["lines"][0]
-    assert "예상 1.89달러(기사 기준) → 예상 상회 +7.9%" in line and "1.56" not in line, line
+    assert "예상 1.89달러(일정 때 예상 1.56달러) → 예상 상회 +7.9%" in line, line                # 2027-01-01 사용자 지시: 둘 다 밝힘
     assert any("1.89달러(기사)" in w and "1.56달러(나스닥 일정)" in w for w in warns), warns      # 두 값이 다른 것은 관리자에게만
 
 
@@ -68,7 +68,8 @@ def test_nasdaq_schedule_never_in_body(kind, old):
     else:
         snap["releases"] = [{"name": "오라클 실적", "title": "오라클 실적", "earnings": True, "lines": [line]}]
     text = TemplateWriter().write(snap, "flat")
-    assert "예상 1.89달러(기사 기준) → 예상 상회 +7.9%" in text and "1.56" not in text
+    want = "예상 1.89달러(기사 기준)" if old else "예상 1.89달러(일정 때 예상 1.56달러)"                  # 2027-01-01: 새 줄은 둘 다, 출처 이름은 없이
+    assert f"{want} → 예상 상회 +7.9%" in text
     assert not re.search(NASDAQ_SCHEDULE, text) and not phrases.check(text, ("source_state",))
     assert "1.89달러(기사)" in releases.forecast_gap(e) and "1.56달러(나스닥 일정)" in releases.forecast_gap(e)
 
@@ -83,7 +84,7 @@ def test_nasdaq_schedule_not_in_flash_bodies():
     e = {"name": "오라클", "symbol": "ORCL", "et_day": "2026-12-14", "eps_forecast": "1.89", "eps_forecast_cal": "1.56",
          "eps_forecast_src": "나스닥 실적 서프라이즈"}
     text, _ = us_earnings.render(e, 2.04, "나스닥 실적 서프라이즈", None, datetime(2026, 12, 15, 6, 30, tzinfo=ZoneInfo("Asia/Seoul")))
-    assert "예상 1.89달러" in text and "1.56" not in text and not re.search(NASDAQ_SCHEDULE, text)
+    assert "예상 1.89달러" in text and not re.search(NASDAQ_SCHEDULE, text)
     notes = []
     items = flash.schedule(NOW, get=_down, ff_fetch=lambda: FF, notes=notes)
     assert re.search(NASDAQ_SCHEDULE, " ".join(notes)) and items and not re.search(NASDAQ_SCHEDULE, str(items))

@@ -104,11 +104,12 @@ def release_lines(settings, now: datetime, errors: list[str], days: list[date], 
     start = datetime.combine(days[0], time(0, 0), tzinfo=now.tzinfo)
     rels, warns = (collect or releases.collect)(settings, now, errors, start=start, reactions_on=False,
                                        extra_targets=releases.WEEKLY_EXTRA)          # 12/14 [C]: 실업수당 포함
-    lines = []
+    warns = list(warns or []) + releases.mark_revised(rels)
+    lines, lost = [], []
     for r in rels:
-        for i, ln in enumerate(r.get("lines") or []):
-            lines.append(f"{ln} ({r['time']} 발표)" if i == 0 and r.get("time") else ln)
-    return merge_unconfirmed(lines), warns
+        for i, ln in enumerate(r.get("lines") or []):               # 2027-01-01 [D]1: '확인 못 함'은 본문이 아니라 검수 경고로
+            (lost if r.get("unconfirmed") else lines).append(f"{ln} ({r['time']} 발표)" if i == 0 and r.get("time") else ln)
+    return lines, warns + [f"발표 결과 본문에서 뺌: {ln}" for ln in merge_unconfirmed(lost)]
 
 
 DAY_FAIL = re.compile(r"^미국 (\d+)/(\d+)\(현지\) (.+?): 결과 확인 못 함 \((.+)\)$")

@@ -93,7 +93,47 @@ def _clean(s) -> str:
     return re.sub(r"\s+", " ", html.unescape(str(s or "")).replace("\xa0", " ")).strip()
 
 
+class NasdaqSkipped(TimeoutError):
+    """같은 날짜 조회가 거듭 시간 초과 → 이번엔 나스닥을 건너뛰고 다음 출처로 (2027-01-01 [D]2)."""
+
+
+SKIP_SAME, SKIP_ANY, SKIP_FOR = 2, 6, 1800       # 같은 (주소, 날짜) 2번, 또는 연달아 6번 시간 초과 → 30분 동안 다시 묻지 않음
+_timeouts: dict = {"same": {}, "row": 0, "at": 0.0}
+
+
+def _skip_check(key: tuple) -> None:
+    now = time.monotonic()
+    n, at = _timeouts["same"].get(key, (0, 0.0))
+    if (n >= SKIP_SAME and now - at < SKIP_FOR) or (_timeouts["row"] >= SKIP_ANY and now - _timeouts["at"] < SKIP_FOR):
+        raise NasdaqSkipped("나스닥 시간 초과 반복 → 건너뜀 (없음이 아니라 확인 못 함)")
+    if _timeouts["row"] >= SKIP_ANY:                 # 30분 지남: 다시 물어봄
+        _timeouts["row"] = 0
+
+
+def _note_result(key: tuple, ok: bool) -> None:
+    now = time.monotonic()
+    if ok:
+        _timeouts["row"] = 0
+        _timeouts["same"].pop(key, None)
+    else:
+        n, at = _timeouts["same"].get(key, (0, 0.0))
+        _timeouts["same"][key] = (n + 1 if now - at < SKIP_FOR else 1, now)
+        _timeouts["row"], _timeouts["at"] = _timeouts["row"] + 1, now
+
+
 def _get_once(url: str, day: date) -> list[dict]:
+    key = (url, day)
+    _skip_check(key)
+    try:
+        rows = _ask_once(url, day)
+    except (requests.Timeout, requests.ConnectionError):
+        _note_result(key, False)
+        raise
+    _note_result(key, True)
+    return rows
+
+
+def _ask_once(url: str, day: date) -> list[dict]:
     # '_' 캐시 회피 값 + 연결 재사용 안 함: 같은 주소로 다시 물으면 앞선 빈 응답(No record found)을
     # 그대로 돌려받는 경우가 많아서, 매번 다른 주소·새 연결로 묻습니다.
     r = requests.get(url, params={"date": day.isoformat(), "_": uuid.uuid4().hex[:8]},
