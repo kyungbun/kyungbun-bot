@@ -13,13 +13,13 @@
 | B 앞선 값 재사용 | 3 | `daystate.py`, `invariants` 아침 값 |
 | C 연속 일수·누적 | 5 | `streaks.py`, `invariants` 수급 |
 | D 발표 결과 | 8 | `releases.structured`·`result_warnings`, `invariants` 발표 |
-| E 일정 | 15 | `invariants` 날짜·일정, `validate.check_day_scope` |
+| E 일정 | 16 | `invariants` 날짜·일정, `validate.check_day_scope` |
 | F 반복 | 9 | `ledger.py` |
 | G 말투 | 7 | `phrases.py` + `phrases.yaml` |
 | H 내부 문구 | 6 | `phrases.py` + `phrases.yaml`, 자리표시자 작성기 |
-| I 형식 | 10 | 코드 템플릿 + `phrases.py` 형식 검사 |
+| I 형식 | 11 | 코드 템플릿 + `phrases.py` 형식 검사 |
 | J 출처·내용 품질 | 14 | 일부만: `facts`(한마디), `slots`, `phrases`, `invariants` 내용(밸류에이션·전문가 방향은 경고) |
-| K 운영 흐름 | 5 | `invariants` 시세 시각, `audit`, `test_stabilize_catalog` |
+| K 운영 흐름 | 6 | `invariants` 시세 시각, `audit`, `test_stabilize_catalog` |
 | L 빠진 내용 | 1 | `coverage.py`, `invariants` 섹션 대조 |
 
 ## A. 기준일·기준가 오류
@@ -119,6 +119,7 @@
 - 12/28 · f8890dd · 마감 '👀 이번 주 남은 일정'에 일정 없이 본문 요약 3줄 → 그 섹션은 코드가 일정 줄만 쓰고 휴장뿐·⏳ 와 겹치면 섹션째 생략(`writer.week_rest_lines`), 일정 섹션의 일정 아닌 줄 ❌(`validate.check_schedule_lines`)
 - 12/29 · 7900aff · 미국장 마감: 나스닥 ReadTimeout 을 'ForexFactory 에 미국 지표 없음 → 지표 없음'으로 봄, 일정 섹션에 '23:30 개장'만 → 응답 실패는 '일정을 불러오지 못했습니다'(보조 캘린더 0건도 실패), 개장 줄 '23:30 미국 정규장 개장'
 - 01/01 · 8e4f5f9 · 폐장일을 '이번 주 마지막 거래일'로만 씀, 체크포인트 '04:00 FOMC 의사록'에 날짜 없음(12/30) → `econcal.year_edge` 가 폐장일·새해 첫 거래일을 일정과 문장에, 오늘이 아닌 일정 줄에는 코드가 날짜를 붙임
+- 01/01 · 5d07c09 · 국내만 쉰 다음 날 아침 제목을 코드가 '간밤 미국장'으로 씀 → 같은 날 '간밤' 금지 검사에 ❌ → `basis.us_session_label(kr_break)` 가 날짜로 (작업 환경 재현에서 찾음, 발송본 아님)
 
 근본 원인: 일정이 문자열 목록이라 "브리핑 시각 전인가"를 한곳에서 거르지 못함. 섹션마다 날짜 범위를 따로 계산.
 
@@ -203,6 +204,7 @@
 - 12/28 · f8890dd · 아침 '지난 거래일(지난 목요일(12/24))' 괄호 중첩, 마감 '(12/24(목) 서울 종가 대비) (12/28 16:00 기준)' 괄호 두 번 → 발송 전 한 괄호로(`writer.fix_parens`), 남으면 ❌(`phrase.paren_nest` `phrase.paren_double`)
 - 12/29 · 7900aff · '5,183.64을', '15.43로' → 숫자 끝 읽는 소리로 조사 자동 교정(`josa.fix`, writer.clean), 남으면 ❌(`validate.josa.problems`)
 - 01/01 · 7ffe59c · 미국 채널 '강한 업종'이 부호를 안 보고 위 2개를 씀(1/1 필수소비재 -0.27%), 단위(원·억·달러) 뒤 조사는 안 고침 → `writer.sector_lines` 는 오른·내린 업종만 세고 모자라면 'N개', `josa.UNIT` 로 단위 끝소리
+- 01/01 · 5d07c09 · 10:00·12:30 글에서 원/달러 줄이 '📢 발표 결과' 아래로 들어가 거짓 ❌ → 발표 결과를 지수·환율 줄 뒤로 (작업 환경 재현에서 찾음, 발송본 아님)
 
 근본 원인: 숫자 줄을 AI 가 프롬프트의 예시를 보고 베껴 씀 → 예시를 고치면 다른 형식이 흔들림.
 
@@ -248,6 +250,7 @@
 - 12/20 · 8eb5718 · 주간 브리핑 미도착(승인 없으면 마감에 취소)
 - 12/24 · 4405085 · 10:00 초안 #0e837be3 이 10:30 자동 취소, 시간대 밖 /run 발송 불가(12/23 요청 때 반영 안 됨) (점검에서 더 찾음: 배포 게이트가 `python deploy/autodeploy.py` 로 돌 때 kyungbun 을 찾지 못함, 작업 환경에서 재현; 게이트가 데이터 검사로 바뀐 C·D·E 의 증가를 세지 않음)
 - 12/24 · 74421e0 · 16:00 마감에 13:55 선물 시세
+- 01/01 · 5d07c09 · 미국 3종 설정이 `auto:` 로 적혀 읽히지 않음 → `auto_publish_on_timeout` 으로 맞추고 테스트로 고정. 마감 예약은 1초만 늦어도 건너뛰던 기본값을 10분으로
 
 근본 원인: 마감 = 취소라는 설계, 시세 시각을 저장만 하고 보지 않음.
 
