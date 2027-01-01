@@ -104,6 +104,8 @@ _TEXT = [
     _text("text.sector_sign", "I", "'오른·내린 업종' 제목과 등락률 부호가 반대", WARN, "new"),
     _text("text.sector_strong", "I", "'강한 업종'에 내린 업종, '약한 업종'에 오른 업종", WARN, "new"),
     _text("text.undated_time", "E", "오늘이 아닌 일정 줄에 날짜가 없음", WARN, "new", kinds=("morning", "closing", "weekly")),
+    _text("text.closure_day", "E", "요일로 말한 휴장 이름 ≠ 휴장 일정", WARN, "new"),
+    _text("text.kor_run", "C", "연속 일수·배수를 우리말로 씀 (코드 계산 값 아님)", WARN, "new"),
     _text("text.rate_base", "A", "금리 변동폭(bp) 줄에 비교 기준이 없음", WARN, "new"),
     _text("ledger.repeat", "F", "하루 문장·사실 반복", WARN),
     _text("repeat.trading_days", "F", "앞선 발송본이 말한 거래일 수를 또 씀"),
@@ -115,7 +117,9 @@ _PHRASE = {"G": "advice emotion forecast forecast_tail evaluative", "H": "banned
 _TEXT += [_text(f"phrase.{r}", k, "문구 규칙 (phrases.yaml)") for k, rs in _PHRASE.items() for r in rs.split()]
 _TEXT += [_text("phrase.fx_unit.wide", "I", "'달러/원' 값에 '원' 없음", WARN, "wide"),
           _text("phrase.usd_unit_plain", "I", "달러 단위 (화살표 없는 문장)", WARN, "new"),
-          _text("phrase.rate_unit", "I", "금리 값에 '%' 없음", WARN, "new")]
+          _text("phrase.rate_unit", "I", "금리 값에 '%' 없음", WARN, "new"),
+          _text("phrase.usd_unit_name", "I", "달러 단위 (국제유가·금값·천연가스, 조사 붙은 이름)", WARN, "new"),
+          _text("phrase.advice_soft", "G", "돌려 말한 권유 ('확인해 두면 좋겠습니다')", WARN, "new")]
 
 # validate.py 의 나머지 검사: 판정과 등급은 그 함수가 부르는 자리(check·warnings) 그대로, 여기서는 이름과 종류만 등록
 _FAILS = {
@@ -145,6 +149,38 @@ _NAMED = [Check(f"validate.{n}", k, "text", lv, "main", "예전부터 있던 검
 
 CHECKS: dict[str, Check] = {c.id: c for c in [*_DATA, *_TEXT, *_NAMED]}
 assert len(CHECKS) == len(_DATA) + len(_TEXT) + len(_NAMED), "검사 id 중복"
+
+
+# ---------- 마감 자동 발송 (사용자 승인 2027-01-01) ----------
+# ❌ 는 모두 막는다. ⚠️ 는 틀린 정보가 채널에 나갈 수 있으면 막고(기본), 아래 표에 있는 것만 통과시킨다.
+# 새 ⚠️ 검사는 적지 않으면 저절로 '막음'이다. 통과 목록에 넣으려면 왜 틀린 정보가 아닌지 이유를 함께 적는다.
+HOLD, PASS = "hold", "pass"
+AUTO_PASS = {
+    "coverage.said": "본문이 '일정을 불러오지 못했습니다'라고 밝힘",
+    "releases.result_warnings": "수집 메모: 본문에 쓴 값인지는 validate.note_holds 가 글로 나눔",
+    "snap.price_warnings": "수집 메모: validate.note_holds",
+    "snap.source_warnings": "수집 메모: validate.note_holds",
+    "text.release_missing": "빠진 것이지 틀린 것이 아님 (확인 못 한 결과는 본문에 쓰지 않는 규칙)",
+    "text.release_missing.wide": "위와 같음",
+    "text.expert_direction": "전문가 의견이 시장과 다른 것은 오류가 아님",
+    "ledger.repeat": "반복 (틀린 정보 아님)",
+    "repeat.trading_days.wide": "반복 (틀린 정보 아님)",
+    "phrase.fx_unit.wide": "단위 표기 (숫자는 맞음)",
+    "phrase.usd_unit_plain": "단위 표기 (숫자는 맞음)",
+    "phrase.usd_unit_name": "단위 표기 (숫자는 맞음)",
+    "phrase.rate_unit": "단위 표기 (숫자는 맞음)",
+    "validate.check_flow_turn": "첫 문장 구성",
+    "validate.repeat.check": "앞선 발송본과 표현 반복",
+    "validate.repeat.self_check": "글 안의 표현 반복",
+    "validate.remark_ending_warnings": "한마디 끝맺음 반복",
+    "validate.check_headline_index": "첫 문장 구성",
+    "validate.core_theme_warnings": "시세를 못 받은 종목은 등락률 없이 나감",
+}
+
+
+def auto(check_id: str) -> str:
+    """마감 자동 발송에서 이 검사에 걸린 글을 막는가."""
+    return PASS if CHECKS[check_id].level == WARN and check_id in AUTO_PASS else HOLD
 
 
 def registered(name: str) -> str | None:

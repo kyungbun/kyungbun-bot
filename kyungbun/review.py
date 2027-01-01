@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import threading
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from .config import DATA_DIR
@@ -49,7 +49,8 @@ class DraftStore:
         self._drafts: dict[str, Draft] = {}
         if self.path.exists():
             raw = json.loads(self.path.read_text(encoding="utf-8") or "{}")
-            self._drafts = {k: Draft(**v) for k, v in raw.items()}
+            known = {f.name for f in fields(Draft)}            # 새 버전이 남긴 모르는 칸은 무시 (이전 커밋으로 되돌려도 읽히게)
+            self._drafts = {k: Draft(**{a: b for a, b in v.items() if a in known}) for k, v in raw.items()}
 
     def _save(self):
         from .state import readonly

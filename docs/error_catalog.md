@@ -79,7 +79,7 @@
 
 이번 수정: `streaks.records` 하나로 장중·마감 모두 계산(include_today 필수 인자), 전환 표기도 여기서만. 검사: 수급 합계 0, 금액 = 데이터, 일수·누적 = 전날 마감 기록 + 오늘. 16개 사례 점검에서 더함: 전날 기록 대조를 장중(10:00·12:30)에도, 마감 기록이 빠진 날이 있으면 일수를 쓰지 않고 검수 메모에 날짜(글에 쓰면 실패). 확정으로 보는 것은 기록 시작일 12/7(`streaks.FIRST_RECORD`)까지 빠짐없이 이어진 경우뿐(12/7 하나만 없어도 11일이 되어 같은 오류가 되살아남). 한계: 12/7 앞의 매매 방향은 기록이 없어 확인 못 함 → '12일 연속'은 기록이 있는 기간의 일수.
 
-검사: 데이터 ❌ `data.flow_sum` `data.run_days` `data.run_unknown` `validate.flow_blocks` / 문장 ❌ `text.flow` `validate.check_flow_lead` `validate.check_flow_changes` `validate.check_turn_claims` `validate.check_other_estimate` `validate.check_flow_causal` / 문장 ⚠️ `text.flow.wide` `validate.check_flow_turn`
+검사: 데이터 ❌ `data.flow_sum` `data.run_days` `data.run_unknown` `validate.flow_blocks` / 문장 ❌ `text.flow` `validate.check_flow_lead` `validate.check_flow_changes` `validate.check_turn_claims` `validate.check_other_estimate` `validate.check_flow_causal` / 문장 ⚠️ `text.kor_run` `text.flow.wide` `validate.check_flow_turn`
 
 ## D. 발표 결과 파싱·누락
 발생
@@ -128,7 +128,7 @@
 
 이번 수정: 일정 줄은 코드가 씀. 검사: 브리핑 시각 전 일정이 모든 '일정' 섹션에 없음, 요일, D-N. 16개 사례 점검에서 더함: 남은 거래일 수·날짜는 '이번 주' 같은 범위가 없으면 경고(전 종류), AI 칸은 거래일 수를 직접 못 씀, 휴장 이름 대조를 주간 브리핑에도.
 
-검사: 데이터 ❌ `data.past_event` / 문장 ❌ `text.weekday` `text.dday` `text.past` `validate.check_calendar_labels` `validate.check_calendar_failed` `validate.check_ahead_events` `validate.check_upcoming_kept` `validate.check_checkpoint_events` `validate.check_released_in_today` `validate.check_trading_days` `validate.check_holiday_claims` `validate.check_dates` `validate.check_remark_events` `validate.check_schedule_lines` / 문장 ⚠️ `text.past.wide` `text.day_scope` `text.undated_time`
+검사: 데이터 ❌ `data.past_event` / 문장 ❌ `text.weekday` `text.dday` `text.past` `validate.check_calendar_labels` `validate.check_calendar_failed` `validate.check_ahead_events` `validate.check_upcoming_kept` `validate.check_checkpoint_events` `validate.check_released_in_today` `validate.check_trading_days` `validate.check_holiday_claims` `validate.check_dates` `validate.check_remark_events` `validate.check_schedule_lines` / 문장 ⚠️ `text.closure_day` `text.past.wide` `text.day_scope` `text.undated_time`
 
 ## F. 반복
 발생
@@ -170,7 +170,7 @@
 
 이번 수정: `phrases.yaml` 목록을 모든 줄에 적용(섹션 구분 없음), 국내·미국 같음.
 
-검사: 문장 ❌ `phrase.advice` `phrase.emotion` `phrase.forecast` `phrase.forecast_tail` `phrase.evaluative` `validate.check_remark_tone` `validate.check_headline_rules` `validate.check_time_words` `validate.check_break_words` / 문장 ⚠️ `validate.remark_ending_warnings`
+검사: 문장 ❌ `phrase.advice` `phrase.emotion` `phrase.forecast` `phrase.forecast_tail` `phrase.evaluative` `validate.check_remark_tone` `validate.check_headline_rules` `validate.check_time_words` `validate.check_break_words` / 문장 ⚠️ `phrase.advice_soft` `validate.remark_ending_warnings`
 
 ## H. 내부 문구 노출
 발생
@@ -212,7 +212,7 @@
 
 이번 수정: 숫자 줄은 모두 코드 템플릿, AI 문장의 숫자는 자리표시자만(밖에 쓰면 실패). `phrases.yaml` 단위·소수·1조·화살표 검사, 헤드라인 두 문장. 16개 사례 점검에서 더함: 달러 단위는 화살표가 없는 문장(답장 수정·한마디)에서도 검사, 금리 판정은 `yahoo.is_rate` 하나로(bp 를 비워도 '4.21%')·'N년물 금리' 뒤 '%' 없는 숫자와 화살표 없는 달러 값은 경고.
 
-검사: 문장 ❌ `text.headline` `phrase.jo` `phrase.decimals` `phrase.signal_dup` `phrase.arrow_sign` `phrase.fx_unit` `phrase.usd_unit` `phrase.paren_nest` `phrase.paren_double` `validate.josa.problems` `validate.check_role` `validate.check_live_title` `validate.check_rate_decimals` `validate.check_price_decimals` `validate.check_checkpoint_numbers` `validate.check_tonight_preview` `validate.check_us` / 문장 ⚠️ `text.sector_sign` `text.sector_strong` `phrase.fx_unit.wide` `phrase.usd_unit_plain` `phrase.rate_unit` `validate.check_headline_index`
+검사: 문장 ❌ `text.headline` `phrase.jo` `phrase.decimals` `phrase.signal_dup` `phrase.arrow_sign` `phrase.fx_unit` `phrase.usd_unit` `phrase.paren_nest` `phrase.paren_double` `validate.josa.problems` `validate.check_role` `validate.check_live_title` `validate.check_rate_decimals` `validate.check_price_decimals` `validate.check_checkpoint_numbers` `validate.check_tonight_preview` `validate.check_us` / 문장 ⚠️ `phrase.usd_unit_name` `text.sector_sign` `text.sector_strong` `phrase.fx_unit.wide` `phrase.usd_unit_plain` `phrase.rate_unit` `validate.check_headline_index`
 
 ## J. 출처·내용 품질
 발생
@@ -289,8 +289,8 @@
 audit 요약 첫 줄의 "오탐 의심"은 발송본에 뜬 ❌ 가운데 저장된 값·달력으로 다시 계산해 틀렸다고 확인되지 않은 것이다. 정말 맞는 글인지는 사람이 본다.
 
 ## 남은 위험 (이번에 막지 못한 것)
-- **문장 속 틀린 숫자 (A·B·C·D·E·I·J·K)**: 새로 넣거나 넓힌 문장 검사는 ⚠️ 만 띄운다(코드가 만드는 줄의 틀린 값은 데이터 검사가 ❌). ⚠️ 를 보고도 보내면 막지 못한다.
-- **사람·AI 가 고쳐 쓴 줄**: 저장된 값이 틀렸어도 글자가 코드 조각과 다르면 `….reworded` ⚠️ 만 나옴. 기사 속 숫자 자리표시자(`{n3.1}`)로 들어온 값과 우리말 일수("열하루 연속")는 데이터 검사로 모름.
+- **문장 속 틀린 숫자 (A·B·C·D·E·I·J·K)**: 새로 넣거나 넓힌 문장 검사는 ⚠️ 만 띄운다(코드가 만드는 줄의 틀린 값은 데이터 검사가 ❌). ⚠️ 를 보고도 보내면 막지 못한다. 2027-01-01 부터 자동 발송은 위험한 ⚠️(`checks.auto`)가 남으면 보류.
+- **사람·AI 가 고쳐 쓴 줄**: 저장된 값이 틀렸어도 글자가 코드 조각과 다르면 `….reworded` ⚠️ 만 나옴. 기사 속 숫자 자리표시자(`{n3.1}`)로 들어온 값은 데이터 검사로 모름. 우리말 일수("열하루 연속")는 `text.kor_run` ⚠️(맞는지는 계산하지 않음, 2027-01-01).
 - **두 규칙이 부딪히던 표기 (H) → 해결**: "예상 1.89달러(기사 기준, 나스닥 일정 1.56달러)"는 사용자 지시(12/25)로 "예상 1.89달러(기사 기준)"만 쓴다. 두 값이 다르다는 것은 관리자 경고에만.
   실적 속보(`us_earnings`)의 출처 괄호 "(나스닥 실적 일정)"은 그대로 남아 있음.
 - **기사·전문가 내용의 옳고 그름 (J)**: 새 매체·새 주제, 기사 자체의 오류는 코드로 계산할 수 없음 → 경고와 사람 검수.
@@ -302,7 +302,7 @@ audit 요약 첫 줄의 "오탐 의심"은 발송본에 뜬 ❌ 가운데 저장
 - **기준값이 우연히 비슷한 날 (A)**: 다른 날 종가라도 맞는 기준값과 0.02 또는 0.05% 안이면 출처 끝자리 차이로 보고 넘어감(등락률 차이도 그만큼 작음. 값이 40보다 작으면 0.05%p 보다 클 수 있음).
 - **서머타임 아침 원자재 (A)**: 2027-03-15 부터 07:45 는 뉴욕 18:45 라, 새 거래일 일봉이 없으면 기준일을 정할 수 없어 WTI·금 등락률이 빈칸으로 나감(가격은 나옴). 야후 일봉에 언제 생기는지는 확인 못 함.
 - **예전 스냅샷**: 12/24 이전 것은 기준 날짜가 없어 audit 이 앞뒤 스냅샷의 종가로만 대조. 대조할 값이 없으면 세지 못함.
-- **이름이 다른 문장에 있는 지수 PER (J)**: "코스피는 저평가 상태다. 12개월 선행 PER은 3.5배"처럼 지수 이름이 앞 문장에만 있으면 경고만 함.
-- **단위 검사가 모르는 이름 (I)**: "국제유가", "WTI가 84.52로", "금값", "천연가스", "달러/원"은 단위가 없어도 못 잡음.
-- **옮긴 아침 값 (B)**: 장중·마감 글에서 대조하는 것은 EWY·필라델피아 반도체뿐. S&P500·VIX·"SOX" 표기는 대조하지 않음.
-- **돌려 말한 표현 (E·G)**: "금요일 연말 휴장", "거래는 이제 하루 남았습니다", "확인해 두면 좋겠습니다"는 통과.
+- **이름이 다른 문장에 있는 지수 PER (J)**: "코스피는 저평가 상태다. 12개월 선행 PER은 3.5배"처럼 지수 이름이 앞 문장에만 있으면 경고만 함(지수 범위로 봄, 2027-01-01). 경고가 남으면 자동 발송은 보류.
+- **단위 검사가 모르는 이름 (I)**: "국제유가", "WTI가 84.52로", "금값", "천연가스", "달러/원"은 `phrase.usd_unit_name` ⚠️ (2027-01-01). 그 밖의 이름은 못 잡음.
+- **옮긴 아침 값 (B)**: 장중·마감 글의 S&P500·나스닥·다우·VIX·"SOX" 표기는 그 줄이나 제목에 '간밤'·'아침'·'미국장' 이 있을 때만 대조해 ⚠️ (2027-01-01).
+- **돌려 말한 표현 (E·G)**: "금요일 연말 휴장"·"거래는 이제 하루 남았습니다"·"확인해 두면 좋겠습니다"는 ⚠️ (2027-01-01). 새로 돌려 말한 것은 통과.

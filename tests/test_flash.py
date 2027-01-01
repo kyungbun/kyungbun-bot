@@ -202,7 +202,7 @@ class FakeJQ:
     def __init__(self):
         self.jobs = []
 
-    def run_once(self, cb, when, data=None, name=None):
+    def run_once(self, cb, when, data=None, name=None, job_kwargs=None):
         self.jobs.append((name, data))
 
 

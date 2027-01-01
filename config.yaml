@@ -5,28 +5,29 @@ timezone: Asia/Seoul
 
 # 브리핑 일정
 #   collect : 수집·요약을 시작해 나에게 검수 요청을 보내는 시각
-#   deadline: 이 시각까지 승인이 없으면 처리 (auto_publish_on_timeout: true 면 자동 발송, false 면 취소)
+#   deadline: 승인 마감. auto_publish_on_timeout: true 면 검사를 통과한 초안만 이 시각에 자동 발송, 보류된 초안은 검수 대기 그대로 (취소 없음)
+#             전체를 잠시 끄려면 텔레그램 /autosend off (여기 값은 종류마다 켜고 끄는 것)
 briefings:
   morning:            # 아침 장전 브리핑
     collect: "07:45"
     deadline: "08:30"
-    auto_publish_on_timeout: false
+    auto_publish_on_timeout: true
   early:              # 10:00 오전 장 시황 브리핑 (개장 후 1시간 흐름)
     collect: "10:00"
     deadline: "10:30"
-    auto_publish_on_timeout: false
+    auto_publish_on_timeout: true
   midday:             # 12:30 오전장 브리핑 (오전장 정리 + 오후장 체크포인트)
     collect: "12:30"
     deadline: "13:00"
-    auto_publish_on_timeout: false   # 몇 주 써보고 숫자가 정확하면 true 로 바꾸세요
+    auto_publish_on_timeout: true
   closing:            # 장 마감 시황
     collect: "16:00"
     deadline: "17:30"
-    auto_publish_on_timeout: false
+    auto_publish_on_timeout: true
   weekly:             # 일요일 밤 주간 브리핑: 지난주 마지막 미국장 + 지난주 성적표 + 다음 주 일정 (일요일에만 실행)
     collect: "21:00"
     deadline: "22:30"
-    auto_publish_on_timeout: false
+    auto_publish_on_timeout: true
 
 # 장중 실시간 속보 (지수 급변 / 환율 급변만, 사실 정보라 검수 없이 바로 발송)
 alerts:
@@ -161,9 +162,9 @@ extra_holidays: []
 # 🇺🇸 미국주식 채널 (경분이네 미국주식 브리핑). 채널 주소는 .env CHANNEL_US 또는 관리자 /setchannel us @아이디
 us:
   briefings:
-    us_close: {collect: "06:30", tz: "Asia/Seoul", deadline: "07:35", auto: false}
-    us_pre:   {collect: "08:45", tz: "America/New_York", deadline: "09:20", auto: false}
-    us_weekly: {collect: "10:00", tz: "Asia/Seoul", deadline: "11:30", auto: false}   # 토요일만 (2단계)
+    us_close: {collect: "06:30", tz: "Asia/Seoul", deadline: "07:35", auto_publish_on_timeout: true}
+    us_pre:   {collect: "08:45", tz: "America/New_York", deadline: "09:20", auto_publish_on_timeout: true}
+    us_weekly: {collect: "10:00", tz: "Asia/Seoul", deadline: "11:30", auto_publish_on_timeout: true}   # 토요일만 (2단계)
   alerts:
     enabled: true
     check_every_minutes: 5

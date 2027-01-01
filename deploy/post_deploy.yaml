@@ -301,3 +301,9 @@ items:
   - id: 2027-01-01-fix-weekstats
     cmd: weekstats
     why: "[J]3: 지난주 검증 실패·경고·텔레그램 수동 수정을 유형별로 센 표가 실제 기록으로 나오는지. 앞으로는 일요일 주간 브리핑 때 자동 DM (AI 없음)"
+  - id: 2027-01-01-autosend-autofixcheck
+    cmd: autofixcheck --days 30
+    why: "자동 수정·자동 발송: 최근 30일 실제 초안 원본과 발송본을 비교해, 내가 고친 줄이 자동 고침/보류/놓침 중 무엇이었을지 종류별 개수와 '내가 그대로 보낸 줄을 건드린 것' 목록 (AI 없음)"
+  - id: 2027-01-01-autosend-recheck-14d
+    cmd: recheck --days 14
+    why: "새 검사(휴장 다음 날 '간밤', 우리말 일수, 달러 단위, 부드러운 권유)가 실제 발송본의 정상 문장을 막지 않는지 (AI 없음)"

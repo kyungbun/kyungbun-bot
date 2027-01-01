@@ -83,6 +83,13 @@ def _scope(before: str, after: str) -> str:
     return "지수" if INDEX_WORD.search(after) else "종목"
 
 
+def _named(text: str) -> bool:
+    """이 문장이 스스로 무엇의 배수인지 말하는가."""
+    from .. import usnews
+    from ..collect import KR_STOCK_CODES
+    return bool(INDEX_WORD.search(text) or SECTOR_WORD.search(text) or any(n in text for n in [*KR_STOCK_CODES, *usnews.us_names()]))
+
+
 def _values(sent: str):
     """(지표, 값, 쓰임, 앞 문맥, 뒤 문맥): 지표 이름 뒤 첫 배수. 비교 배수가 값을 꾸미면 그 값도 봄 ('평균의 0.4배인 3.5배')."""
     for m in VALUATION.finditer(sent):
@@ -97,13 +104,20 @@ def valuation_checks(text: str) -> list[tuple[str, str]]:
     """[(지수|종목|쓰임 모름, 'PER 3.5배 (상식 범위 5~40배 밖)')] 범위를 벗어난 배수만. 문장마다 무엇의 배수인지 가름.
     비교·증가 배수('평균보다 1.2배', '1.5배로 뛰었다')는 보지 않고, 지표 값인지 확실하지 않으면 '쓰임 모름' → 경고만 (numuse.multiple)."""
     out = []
-    for sent in re.split(r"(?<=[다요])\.\s*|\n", text or ""):
+    prev = ""                                          # 같은 줄의 바로 앞 문장 ("코스피는 저평가입니다. 선행 PER은 65배" - 2027-01-01)
+    for sent in re.split(r"(?<=[다요])\.\s*|(\n)", text or ""):
+        if not sent or sent == "\n":
+            prev = "" if sent else prev
+            continue
+        last, prev = prev, sent
         for name, v, use, before, after in _values(sent):
             if use == numuse.MULTIPLE:
                 continue
             k = name.replace("/", "").upper()
             kind = "PER" if k.startswith("PE") or k == "주가수익비율" else "PBR"
             scope = _scope(before, after)
+            if scope == "종목" and last and INDEX_WORD.search(last) and not _named(before + after) and _scope(last, "") == "지수":
+                scope, use = "지수", "앞 문장의 지수"            # 무엇의 배수인지 앞 문장으로만 짐작 → 경고만
             lo, hi = VALUATION_RANGE[scope][kind]
             if not lo <= float(v) <= hi:
                 out.append((scope if use == numuse.VALUE else "쓰임 모름", f"{kind} {v}배 (상식 범위 {lo:g}~{hi:g}배 밖)"))

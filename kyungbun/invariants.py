@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Callable
 
-from . import basis, checks, numuse, phrases, quickedit, streaks
+from . import basis, checks, numuse, phrases, quickedit, remarks, streaks
 from .checks import CHECKS, FAIL
 from .config import market_of
 from .sources import yahoo
@@ -164,6 +164,10 @@ def _short(n: str) -> str:
 
 
 MORNING_NAMES = (("EWY", "EWY", r"EWY"), ("^SOX", "필라델피아 반도체", rf"필라델피아\s?반도체|필반|(?:아침|{basis.OVERNIGHT})\s?반도체"))
+# 2027-01-01: 장중·마감 글이 '간밤·아침'이라고 밝히고 옮긴 다른 미국 지수도 대조 (늘린 이름은 ⚠️ 만)
+MORNING_MORE = (("^GSPC", "S&P500", r"S&P\s?500"), ("^IXIC", "나스닥", r"나스닥(?!\s?100)(?:지수|\s?종합)?"), ("^DJI", "다우", r"다우(?:지수)?"),
+                ("^VIX", "VIX", r"VIX"), ("^SOX", "필라델피아 반도체", r"SOX(?:지수)?"))
+MORNING_SAID = re.compile(rf"{basis.OVERNIGHT}|아침|직전 미국|지난 미국|미국장")
 MORNING_GAP = r"(?P<gap>[^\n%→;]{0,40}?)"            # 쉼표 든 가격·괄호를 건너뜀. 쓰임은 numuse.percent 가 정함
 SIGNED = r"(?P<mark>[🔺🔽]?)\s?(?P<pct>[+-]\d+\.\d+)%(?!p)"
 OTHER_NAME = re.compile(r"코스피|코스닥|나스닥|S&P|다우|러셀|원/달러|환율|선물|VIX|유가|(?<![가-힣])금(?![가-힣])|EWY|필라델피아")
@@ -796,11 +800,11 @@ def text_morning(text: str, snap: dict, closes=None, morning: dict | None = None
     if not (closes or morning) or not now or snap.get("kind") not in ("early", "midday", "closing"):
         return out
     session = basis.previous_us_trading_day(now.date())
-    for sym, name, alias in MORNING_NAMES:
-        rx, known = re.compile(rf"(?:{alias})" + MORNING_GAP + SIGNED), None
+    for sym, name, alias in MORNING_NAMES + MORNING_MORE:
+        rx, known, more = re.compile(rf"(?:{alias})" + MORNING_GAP + SIGNED), None, (sym, name, alias) in MORNING_MORE
         for head, ln, _ in _sections(text):
             for m in rx.finditer(ln):
-                if _other_name(m["gap"]):
+                if _other_name(m["gap"]) or (more and not MORNING_SAID.search(ln[:m.start()] + head)):
                     continue
                 right, src, base = known = known or _morning_right(sym, morning, closes, now)
                 reused = any(r.get("symbol") == sym and v is not None and abs(float(m["pct"]) - v) < 0.005
@@ -810,10 +814,12 @@ def text_morning(text: str, snap: dict, closes=None, morning: dict | None = None
                 if use == numuse.PERIOD or (right is not None and basis.same_change(float(m["pct"]), right, base)):
                     continue
                 line, both = m.group(0), closes and closes(sym, session) and closes(sym, basis.previous_us_trading_day(session))
+                if right is None and more:
+                    continue
                 if right is None:
                     out.append(Finding("text.morning.wide", f"아침 값 기준 확인 못 함: {name} {m['pct']}% (기준 날짜·종가 기록 없음) → 직접 확인하거나 빼기", line))
                     continue
-                first = any(m.start("pct") in (g.start(1), g.start(2) if g.re.groups > 1 else -1) for g in MORNING_REF[sym].finditer(ln))
+                first = not more and any(m.start("pct") in (g.start(1), g.start(2) if g.re.groups > 1 else -1) for g in MORNING_REF[sym].finditer(ln))
                 sure = bool(use == numuse.DAILY and first and both)
                 out.append(Finding("text.morning" if sure else "text.morning.wide",
                                    f"아침 값이 틀림(앞선 값 재사용): {name} {m['pct']}% → {right:+.2f}% ({src})" if use == numuse.DAILY else
@@ -958,6 +964,36 @@ def text_session_day(text: str, snap: dict) -> list[Finding]:
     return out
 
 
+CLOSURE_DAY = re.compile(r"([월화수목금토일])요일[^.\n\d]{0,12}?(연말|연초|성탄절|크리스마스|신정|설|추석)\s?(?:연휴\s?)?(?:휴장|폐장)")
+
+
+def text_closure_day(text: str, snap: dict) -> list[Finding]:
+    """요일로 말한 휴장 이름이 저장된 휴장 일정과 다름 ('금요일 연말 휴장' - 금요일은 성탄절, 연말 휴장은 목요일). 미국 휴장 이야기는 보지 않음."""
+    out, closed = [], snap.get("kr_market_closures") or []
+    for _, ln, _ in _sections(text) if closed else ():
+        for m in CLOSURE_DAY.finditer(ln):
+            named = [c["name"] for c in closed if basis.WEEKDAYS[datetime.fromisoformat(c["date"]).weekday()] == m[1]]
+            if "미국" not in ln[:m.start()] and not any(m[2].replace("크리스마스", "성탄절") in n for n in named):
+                out.append(Finding("text.closure_day", f"요일과 휴장 이름이 다름: '{m[0]}' → {', '.join(c.get('text') or c['name'] for c in closed)}", ln.lstrip("•·- "), proven=True))
+    return out
+
+
+KOR_RUN = re.compile(r"(?<![가-힣])(?:하루|이틀|사흘|나흘|닷새|엿새|이레|여드레|아흐레|열흘|열하루|열이틀|열사흘|보름)\s?(?:연속|째|연달아|내리|만에)"
+                     r"|(?<![가-힣])(?:두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s?(?:거래일|배(?=\s|가|로|를|나|에|입|$))")
+RUN_OWNER = re.compile(r"순매수|순매도|매수|매도|수급|외국인|기관|개인|기타법인|코스피|코스닥|지수|S&P|나스닥|다우|환율|상승|하락|오름|내림")
+
+
+def text_kor_run(text: str) -> list[Finding]:
+    """연속 일수·배수를 우리말로 쓴 문장(첫 문장·한마디·체크포인트): 코드가 계산한 값이 아니라 대조할 수 없음. 기사·전문가 줄은 원문 표현일 수 있어 보지 않음."""
+    out = []
+    for i, ln in enumerate(text.splitlines()):
+        head = next((h for h, x, _ in _sections(text) if x == ln.strip()), "")
+        mine = i == 1 or remarks.MARK in ln or re.search(r"체크포인트|포인트$", head)
+        if mine and (m := KOR_RUN.search(ln)) and RUN_OWNER.search(ln):
+            out.append(Finding("text.kor_run", f"연속 일수·배수를 우리말로 씀(코드 계산 값 아님): '{m[0]}' ← '{ln.strip()[:45]}'", ln.strip().lstrip("•·- ")))
+    return out
+
+
 # ---------- J 내용 (자동으로 볼 수 있는 것만) ----------
 VALUATION_MAIN = re.compile(r"(PER|PBR|주가수익비율|주가순자산비율)[^\d\n]{0,12}(\d+(?:\.\d+)?)\s?배")                  # 12/24 배포본이 보던 꼴 (범위는 '종목' 줄과 같음)
 
@@ -1071,6 +1107,7 @@ def check(text: str, snap: dict | None, closes=None, prev_records: dict | None =
         found += text_flow(text, now_snap, prev_records)
     found += text_release(text, snap, scheduled) + text_dates(text, snap) + text_quality(text, snap) + text_phrases(text) + text_headline(text)
     found += text_session_day(text, snap) + text_sector_sign(text) + text_sector_strong(text) + text_rate_base(text) + text_undated_time(text, snap)
+    found += text_closure_day(text, snap) + text_kor_run(text)
     if ledger_before is not None:
         from . import ledger
         found += [Finding("ledger.repeat", w) for w in ledger.check(text, ledger_before)]

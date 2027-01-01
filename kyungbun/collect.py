@@ -1438,7 +1438,7 @@ def build_snapshot(kind: str, settings: Settings, now: datetime | None = None) -
         today = now.date()
         us_day = _us_session_date(rows) or today - timedelta(days=1)
         snap["us_session"] = {"date": f"{us_day.month}/{us_day.day}({WEEKDAYS[us_day.weekday()]})",
-                              "label": basis.us_session_label(us_day, today)}
+                              "label": basis.us_session_label(us_day, today, kr_break=(today - previous_trading_day(today, settings.extra_holidays)).days > 1)}
         snap["kr_previous_close"] = _fix_preopen(_kr_indexes(errors), today, errors)
         # 국내 '전일' 날짜는 실제 시세가 찍힌 날짜로 (정해진 시간 밖에 실행해도 라벨이 데이터와 맞게)
         traded = [str(r.get("traded_at") or "")[:10] for r in snap["kr_previous_close"]]

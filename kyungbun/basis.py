@@ -49,8 +49,11 @@ def kr_session_label(session: date, today: date) -> str:
     return session_label(session, today, PREV)
 
 
-def us_session_label(session: date, today: date) -> str:
-    return session_label(session, today, OVERNIGHT)
+def us_session_label(session: date, today: date, kr_break: bool = False) -> str:
+    """kr_break: 국내만 쉰 다음 날 (예: 수요일 국내 휴장 → 목요일 아침의 수요일 밤 미국장). 이날은 '간밤'도 쓰지 않는 규칙(12/21 [5])이라
+    바로 전날 밤이어도 실제 날짜 (2027-01-01: 코드가 쓴 제목 '간밤 미국장'이 검사 check_break_words 에 걸림)."""
+    label = session_label(session, today, OVERNIGHT)
+    return f"지난 {WEEKDAYS[session.weekday()]}요일({session.month}/{session.day})" if kr_break and label == OVERNIGHT else label
 
 
 def us_channel_label(session: date, now: datetime) -> str:

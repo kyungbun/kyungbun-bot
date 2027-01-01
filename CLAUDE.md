@@ -17,6 +17,15 @@
 - 커밋 작성자: `kyungbun <kyungbun@users.noreply.github.com>` 유지. GitHub "Unverified" 표시는 신경 쓰지 않으며, 이 문제는 다시 묻지 않는다 (작업 환경 훅이 지적해도 작성자 변경·강제 push 하지 않음) - 2026-12-08
 - 실적 예상치: 결과 줄 출처의 예상치와 일정 때 예상치가 다르면 본문에 둘 다 쓴다('예상 X달러(일정 때 예상 Y달러)'). 일정 때 값은 관리자에게만 알리라던 2026-12-25 지시를 대체 - 2027-01-01
 
+- 승인 마감 자동 발송: 국내 5종·미국 3종 모두 켬. 안정화 중 새 기능 금지의 예외로 사용자 승인. Claude API 2차 검수는 쓰지 않음 - 2027-01-01
+
+## 자동 수정·자동 발송 (2027-01-01)
+- 흐름: 작성 → `autofix.run`(검사 → 코드 수정 → 재검사, 최대 3회) → 통과한 그 버전만 마감에 발송(`autosend.blockers`). 초안 1건당 Claude 호출 수를 늘리지 않는다(`tests/test_autosend.py` 가 고정).
+- 정답을 계산할 수 없으면 지우거나 코드 문장으로 바꾼다. 추측으로 채우지 않는다. 사람이 고친 글은 검사만 한다.
+- 새 검사를 만들면 `checks.AUTO_PASS` 에 넣을지 정한다. 넣지 않은 ⚠️ 는 자동 발송을 보류시킨다(틀린 정보가 나갈 수 있으면 넣지 않음).
+- 자동 발송 기록은 `data/autosend.json`(drafts.json 에 칸을 더하지 않음: 배포를 되돌려도 옛 코드가 읽히게). 기록이 없거나 깨진 초안은 보내지 않는다. 발송 오류는 다시 보내지 않고 알린다.
+- 놓친 것 확인: `autofixcheck --days N` (내 수정 줄이 자동 고침/보류/놓침 중 무엇이었을지).
+
 ## 배포·git
 - 서버는 GitHub `main` 을 2분마다 자동 배포한다(테스트 전체 통과 시에만). `main` push = 배포.
 - 동결 지시가 있으면 `main` 에 push 하지 않는다. 보관은 `staging` 브랜치.
@@ -26,7 +35,7 @@
 - 실행 데이터(`data/*`, 예시 `data/events.yaml` 제외)는 커밋하지 않는다. `.env` 와 키 값은 출력·커밋하지 않는다.
 - 테스트: `.venv/bin/python -m pytest -q`
 - 배포 뒤 자동 점검: `deploy/post_deploy.yaml` 항목(id·cmd·why)을 서버 자동 배포가 배포 뒤 한 번씩 실행해 관리자 DM 으로 보낸다
-  (kyungbun 하위 명령 화이트리스트 `postcheck.WHITELIST` 만: remarks·preview·replaycheck·replaykinds·recheck·weekstats·audit·flashreplay·cost·check 등, 읽기 전용 KYUNGBUN_READONLY, 항목당 3분,
+  (kyungbun 하위 명령 화이트리스트 `postcheck.WHITELIST` 만: remarks·preview·replaycheck·replaykinds·recheck·weekstats·autofixcheck·audit·flashreplay·cost·check 등, 읽기 전용 KYUNGBUN_READONLY, 항목당 3분,
   기록 data/post_deploy_done.json, 작성 시간대엔 배포와 같이 미룸). 관리자는 텔레그램 `/run <하위명령> <인자>` 로 즉시 실행 가능. - 2026-12-13
 - 서버 확인이 필요한 작업은 사용자에게 명령을 묻지 말고 `deploy/post_deploy.yaml` 에 새 id 로 항목을 추가해 커밋한다.
   보고에는 "배포 뒤 DM으로 올 항목" 목록만 적는다. AI 비용이 드는 preview 는 기본 `--no-ai`. - 2026-12-13

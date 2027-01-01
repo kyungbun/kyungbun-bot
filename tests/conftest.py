@@ -167,3 +167,10 @@ def _isolated_blog(tmp_path, monkeypatch):
     def blocked(*a):
         raise RuntimeError("테스트 중 블로그 교차검증 접속 차단")
     monkeypatch.setattr(blog_check, "DEPS", {k: blocked for k in blog_check.DEPS})
+
+
+@pytest.fixture(autouse=True)
+def _isolated_autosend(tmp_path, monkeypatch):
+    """마감 자동 발송 스위치·초안 기록을 테스트마다 새 파일로 (2027-01-01)."""
+    from kyungbun import autosend
+    monkeypatch.setattr(autosend, "FILE", tmp_path / "autosend.json")

@@ -36,7 +36,7 @@ class FakeJobQueue:
     def __init__(self):
         self.jobs = []
 
-    def run_once(self, cb, when, data=None, name=None):
+    def run_once(self, cb, when, data=None, name=None, job_kwargs=None):
         self.jobs.append(SimpleNamespace(cb=cb, when=when, data=data, name=name))
 
 
@@ -176,9 +176,9 @@ def test_failed_checks_block_auto_publish(setup):
     d = b.store.pending()[0]
     bad = SimpleNamespace(text="근거 있는 종목 없음으로 생략", reply_to_message=SimpleNamespace(message_id=fbot.sent[-1].message_id),
                           reply_text=fbot.send_message)
-    d.text = "🔔 마감\n\n🔥 오늘의 특징주\n\n끝입니다.\n\n" + DISCLAIMER     # 빈 섹션이 남은 초안
+    d.text = "🔔 마감\n\n🔥 오늘의 특징주\n\n끝입니다.\n\n" + DISCLAIMER     # 빈 섹션이 남은 초안   (사람이 고친 글: 코드가 손대지 않음)
     b.store.update(d)
-    asyncio.run(b._send_preview(fbot, d))
+    asyncio.run(b._send_preview(fbot, d, human=True))
     assert b.store.get(d.id).checks and any("🚫 발송 전 검증 실패" in m.text for m in fbot.sent)
     asyncio.run(b.on_deadline(SimpleNamespace(bot=fbot, job=SimpleNamespace(data=d.id))))
     assert not [m for m in fbot.sent if m.chat_id == CHANNEL]

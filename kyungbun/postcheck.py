@@ -57,6 +57,7 @@ WHITELIST = {
     "daylog": ([_day], {"--kind": lambda v: v in KINDS}),
     "recheck": ([], {"--days": lambda v: v.isdigit() and 0 < int(v) <= 30}),
     "replaykinds": ([], {}),       # 종류별 최신 스냅샷 1개씩 재현 (읽기만, AI·외부 요청 없음) - 2027-01-01 [J]2
+    "autofixcheck": ([], {"--days": lambda v: v.isdigit() and 0 < int(v) <= 60}),       # 자동 수정이 내 수정을 대신했을지 (읽기만) - 2027-01-01
     "weekstats": ([], {}),         # 지난주 검증 실패·경고·수동 수정 유형별 집계 (읽기만) - 2027-01-01 [J]3
     "audit": ([], {"--since": _day}),            # 안정화 4단계: 12/07 이후 저장본 전체 검사 (읽기만)
     "cost": ([], {"--days": lambda v: v.isdigit() and 0 < int(v) <= 60}),

@@ -116,7 +116,7 @@ US_RULES = [
     "지수 성격을 비교할 때는 그 성격의 지수끼리만: 대형주는 S&P500·다우·나스닥100, 중소형주는 러셀2000. 필라델피아 반도체·업종 ETF 는 업종이라 "
     "대형주·중소형주 비교의 근거로 쓰지 않는다. 'VIX 수준이 높지 않은 구간'처럼 기준 없는 수준 판단을 쓰지 않고 값과 변화만 쓴다.",
 ]
-SLOT_COMMON = (3, 4, 9, 12, 26, 30, 31)          # 문장 칸에도 필요한 규칙 (권유 금지·말투·한마디·귀속·인과·S&P·이벤트)
+SLOT_COMMON = (4, 9, 12, 26, 30, 31)          # 문장 칸에도 필요한 규칙 (말투·한마디·귀속·인과·S&P·이벤트)
 US_MAX_CHARS = {"us_close": "2,200", "us_pre": "2,000", "us_weekly": "2,500"}   # 12/23: 프리뷰 보강으로 1,500 → 2,000
 
 
@@ -1053,9 +1053,13 @@ class TemplateWriter:
                 if key == "kr_indexes":
                     lines += [f"• {h['text']}" for h in snap.get("market_halts") or []]
                 lines.append("")
+        # 발표 결과는 지수·환율 블록 뒤에: 앞에 두면 환율 줄이 '📢 발표 결과' 아래로 들어가 거짓 ❌ [실제: 2027-01-01 preview early·midday]
+        rel_lines = []
         if snap.get("releases"):
             from . import releases as _rel
-            lines += ["📢 발표 결과"] + _rel.section_lines(snap["releases"]) + [""]
+            rel_lines = ["📢 발표 결과"] + _rel.section_lines(snap["releases"]) + [""]
+        if snap["kind"] not in ("early", "midday"):
+            lines += rel_lines
         if snap.get("fx") and snap["kind"] in ("early", "midday"):
             # 10:00·12:30: 환율은 지수 블록 안에 한 줄 (💱 매크로 블록은 아침 몫)
             if lines and lines[-1] == "":
@@ -1072,6 +1076,8 @@ class TemplateWriter:
                 lines.pop()
             got = [f"{n} {_fmt_pct(watch[n]['change_pct'])}" for n in mf["semis"]["stocks"] if n in watch]
             lines += [f"• {' · '.join(got)} {semis_note(mf['semis'])}", ""]
+        if snap["kind"] in ("early", "midday"):
+            lines += rel_lines
         if (snap.get("since_morning") or {}).get("fx"):
             lines += ["🔄 아침 이후 달라진 점", f"• {snap['since_morning']['fx']['text']}"]
             if snap["since_morning"].get("signal"):

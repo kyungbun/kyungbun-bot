@@ -1438,12 +1438,18 @@ def _sentences(text: str) -> list[str]:
 DAY_SCOPE = re.compile(r"이번\s?주|다음\s?주|이번\s?달|이달|올해|연말까지|\d{1,2}/\d{1,2}(?:\([월화수목금토일]\))?\s?[~∼-]\s?\d{1,2}/\d{1,2}")
 
 
+DAYS_LEFT_SAID = re.compile(r"(?:거래|개장일|장)(?:은|는|이|가|도)\s[^.\n]{0,8}?(?:하루|이틀|사흘|나흘|닷새|\d\s?일)(?:만|밖에|뿐)?\s?(?:남|안\s?남)")
+
+
 def check_day_scope(text: str) -> list[str]:
     """⚠️ (checks 의 text.day_scope): 남은 거래일 수·날짜를 말하면서 기간(이번 주 등)을 밝히지 않은 문장 → 그 뒤 거래일이 없는 것처럼 읽힘 (안정화 사례 14)
     [실제: 12/21 아침 한마디 '두 지표 결과가 국내 장에 반영될 수 있는 거래일은 24일 하루' - 12/28~30 도 거래일].
     '3일 만에'·'21일 중 13일' 같은 통계 일수는 보지 않음 (numuse.trading_days)."""
     out = []
     for sent in _sentences(text):
+        if "거래일" not in sent and DAYS_LEFT_SAID.search(sent) and not DAY_SCOPE.search(sent):      # '거래는 이제 하루 남았습니다'
+            out.append(f"남은 거래 일수에 기간이 없음: '{sent.strip()[:60]}' → '이번 주 남은 거래일은 …'처럼 범위를 밝히거나 빼기")
+            continue
         use = numuse.trading_days(sent) if "거래일" in sent and not DAY_SCOPE.search(sent) else ""
         if use in (numuse.DAYS_LEFT, numuse.UNKNOWN):
             out.append(f"거래일 수에 기간이 없음: '{sent.strip()[:60]}' → '이번 주 남은 거래일은 …'처럼 범위를 밝히거나 빼기"
@@ -2231,3 +2237,31 @@ def check_us_kind(text: str, snap: dict, judge=None, attribution_judge=None) -> 
     fails += check_futures_times(text, snap)          # 12/23 저녁 [4], 안정화 사례 12
     fails += check_sp_agency(text)
     return list(dict.fromkeys(fails + invariant_messages(text, snap, "fail")))
+
+
+# ---------- 마감 자동 발송: ⚠️ 가운데 막을 것 (사용자 승인 2027-01-01) ----------
+NOTE_DONE = re.compile(r"뺌|생략|본문엔\s?(?:안\s?씀|이전만|[^.\n]{0,12}함께)|본문\s?'|가격\s?유지|다시\s?확인한\s?값|다시\s?받음|확인된\s?값만|본문에\s?(?:쓰지\s?않음|그\s?날짜\s?표시)")
+NOTE_BAD = re.compile(r"확인\s?필요|직접\s?확인|의심|≠|이상치|이상함")
+
+
+def note_holds(snap: dict) -> list[str]:
+    """수집 단계 메모 가운데, 본문에 남은 값이 틀릴 수 있다는 것 (이미 본문에서 뺐거나 본문이 밝힌 것은 괜찮음)."""
+    rows = [(w, True) for w in snap.get("price_warnings") or []] + [(w, True) for w in snap.get("source_warnings") or []]
+    rows += [(w, False) for k in ("release_warnings", "calendar_warnings") for w in snap.get(k) or []]
+    rows += [(w, False) for w in snap.get("review_notes") or [] if w.startswith("순위 목록")]
+    return [w for w, strict in rows if not NOTE_DONE.search(w) and (strict or NOTE_BAD.search(w))]
+
+
+def holds(text: str, snap: dict) -> list[str]:
+    """틀린 정보가 채널에 나갈 수 있는 ⚠️ (등급표: checks.auto). 여기 걸리면 자동 수정하거나 보류한다."""
+    from . import checks, phrases as _p, repeat, usnews
+    snap = snap or {}
+    said = set(_p.fails(text))
+    out = [f"[{f.cls}] {f.why}" for f in find(text, snap) if f.level == checks.WARN and checks.auto(f.id) == checks.HOLD and f.why not in said]
+    rows = [("text.day_scope", check_day_scope(text)), ("text.futures_time.wide", check_futures_times(text, snap, "warn")),
+            ("repeat.trading_days.wide", repeat.week_end_repeat(text, snap)), ("validate.person_warnings", person_warnings(text, snap)),
+            ("validate.forecast_previous_warnings", forecast_previous_warnings(text, {})), ("validate.check_us_close_base", check_us_close_base(text, snap)),
+            ("validate.usnews.check_moves", usnews.check_moves(text, snap)[1])]
+    for i, got in rows:
+        out += got if checks.auto(i) == checks.HOLD else []
+    return list(dict.fromkeys(out + note_holds(snap)))

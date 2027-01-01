@@ -15,7 +15,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOpti
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
                           MessageHandler, filters)
 
-from . import alerts, channels, citations, events, flash, regen, repeat, sentlog, stockflow, usage, validate, quickedit
+from . import alerts, autofix, autosend, channels, citations, events, flash, regen, repeat, sentlog, stockflow, usage, validate, quickedit
 from . import daystate, invariants, ledger, us_earnings
 from . import blog, us_calendar
 from .blog_bot import OFF as BLOG_OFF, TICK_SECONDS as BLOG_TICK, BlogMixin
@@ -47,6 +47,7 @@ HELP = """🐱 경분이 비서 사용법
 /replaycheck [날짜] [종류] — 스냅샷 원본 값과 재현 값 나란히 (AI·외부 요청 없음, 기본 아침. 예: /replaycheck 2026-12-07)
 /log [분] — 최근 N분(기본 30분) 봇 로그 중 시작·중지·수정·오류 줄 (키·토큰은 가림)
 /alertlog [날짜] [시작] [끝] — 장중 속보 점검 기록 (시각·지수 등락률·점검 간격·속보 감지 시간. 예: /alertlog 12/9 15:00 15:25)
+/autosend on|off|status — 브리핑 초안 마감 자동 발송 켜기·끄기·상태 (재시작 뒤에도 유지. 한 건만 멈추려면 초안의 '이번 건 자동 발송 중지' 버튼)
 /autopause    — 주요 지표 자동 속보 즉시 끄기 (/autoresume 으로 다시 켜기)
 /sourcecheck  — 지표 속보 출처(연준·BLS·노동부·한국은행·나스닥) 응답 여부와 응답 시간
 /flashlog [날짜] — 그날 지표 속보 기록 (게이트별 통과 시각, 출처가 잡힌 시각, 발송·무음 여부)
@@ -166,6 +167,7 @@ class BriefingBot(BlogMixin):
         self.paused = False
         self.started_at = datetime.now(settings.tz)
         self._regen_lock = asyncio.Lock()
+        self._sending: set[str] = set()             # 지금 채널로 보내는 중인 초안 (승인 버튼과 마감 예약이 겹쳐도 한 번만)
         self.snap_dir = DATA_DIR / "snapshots"      # 테스트 모드 재현용 원본 스냅샷 위치
 
     # ---------- 공통 ----------
@@ -198,19 +200,30 @@ class BriefingBot(BlogMixin):
         sc = self.s.briefings.get(kind)
         return bool(sc and sc.auto_publish_on_timeout)
 
-    def deadline_text(self, d: Draft) -> str:
-        """12/24 [1]: 승인 마감으로 자동 취소하지 않음. auto_publish_on_timeout 인 종류만 마감 시각에 자동 발송."""
-        if self.auto_publish(d.kind) and not d.test and not d.off_window:
-            return f"{datetime.fromisoformat(d.deadline):%H:%M} 자동 발송 (그 전에 승인·수정 가능, 지나도 자동 취소 안 함)"
+    def blockers(self, d: Draft, now: datetime | None = None, firing: bool = False) -> list[str]:
+        """마감에 자동 발송하지 않을 이유들 (비면 발송). 검사를 통과한 지금 버전만 나감 (autosend.blockers)."""
+        return autosend.blockers(d, scheduled=self.auto_publish(d.kind), channel=self.channel_for(d.kind), paused=self.paused, now=now or self._now(), firing=firing)
+
+    def deadline_text(self, d: Draft, now: datetime | None = None) -> str:
+        """12/24 [1]: 승인 마감으로 자동 취소하지 않음. 검사를 통과한 자동 발송 종류만 마감 시각에 발송."""
+        if not self.blockers(d, now):
+            return f"{self._kst(d.deadline)} 자동 발송 예정 (그 전에 승인·수정·중지 가능)"
         return self.NO_DEADLINE
 
+    def _kst(self, iso: str) -> str:
+        """마감 시각을 한국 시각으로 (미국 프리뷰 마감은 뉴욕 시각으로 저장돼 있음)."""
+        at, now = datetime.fromisoformat(iso).astimezone(self.s.tz), self._now()
+        return f"{at:%H:%M}" if at.date() == now.date() else f"{at:%m/%d %H:%M}"
+
     def arm_deadline(self, job_queue, d: Draft) -> None:
-        """자동 발송 종류만 마감 job (false 면 만들지 않음)."""
-        if job_queue is None or not self.auto_publish(d.kind) or d.test or d.off_window:
+        """자동 발송 종류의 이 기능이 만든 초안만 마감 job. 통과 여부는 마감 때 그때의 글로 다시 봄 (그 사이 고칠 수 있음)."""
+        if job_queue is None or not self.auto_publish(d.kind) or d.test or d.off_window or not autosend.get(d.id).get("v"):
             return
         when = datetime.fromisoformat(d.deadline)
         if when > self._now():
-            job_queue.run_once(self.on_deadline, when=when, data=d.id, name=f"deadline-{d.id}")
+            # 예약 라이브러리 기본값은 1초만 늦어도 건너뜀 → autosend.GRACE 안이면 실행 (그보다 늦으면 on_deadline 이 보내지 않고 알림)
+            job_queue.run_once(self.on_deadline, when=when, data=d.id, name=f"deadline-{d.id}",
+                               job_kwargs={"misfire_grace_time": int(autosend.GRACE.total_seconds())})
 
     async def supersede(self, bot, d: Draft) -> list[str]:
         """12/24 [1]: 같은 종류(국내·미국 브리핑)의 새 초안이 오면 이전 검수 대기 초안을 '다음 초안으로 대체됨'으로 정리하고 한 줄 알림.
@@ -251,10 +264,10 @@ class BriefingBot(BlogMixin):
         return f"⚠️ 작성 {mins}분 전 데이터({hm} 기준)입니다 ({why}). 한 번 더 누르면 채널로 발송합니다."
 
     def _kb(self, d: Draft) -> InlineKeyboardMarkup:
-        return self._keyboard(d, bool(self.channel_for(d.kind)))
+        return self._keyboard(d, bool(self.channel_for(d.kind)), stop=not self.blockers(d))
 
     @staticmethod
-    def _keyboard(d: Draft, can_send: bool = True) -> InlineKeyboardMarkup:
+    def _keyboard(d: Draft, can_send: bool = True, stop: bool = False) -> InlineKeyboardMarkup:
         """버튼에 초안 버전을 넣음: 승인·다시 쓰기는 가장 최근 미리보기 버튼만 유효.
         can_send=False(미국 채널 미설정): 승인 버튼 대신 설정 안내 버튼."""
         first = (InlineKeyboardButton("🧪 테스트(발송 불가)", callback_data=f"test:{d.id}") if d.test
@@ -264,7 +277,8 @@ class BriefingBot(BlogMixin):
             first,
             InlineKeyboardButton("🔄 다시 쓰기", callback_data=f"re:{d.id}:{d.version}"),
             InlineKeyboardButton("❌ 취소", callback_data=f"no:{d.id}"),
-        ], [InlineKeyboardButton("📎 출처 보기", callback_data=f"src:{d.id}")]])
+        ], [InlineKeyboardButton("📎 출처 보기", callback_data=f"src:{d.id}")],
+            *([[InlineKeyboardButton("🛑 이번 건 자동 발송 중지", callback_data=f"stop:{d.id}:{d.version}")]] if stop else [])])
 
     @staticmethod
     def _revise_failed_keyboard(d: Draft) -> InlineKeyboardMarkup:
@@ -273,8 +287,10 @@ class BriefingBot(BlogMixin):
                 InlineKeyboardButton("❌ 취소", callback_data=f"no:{d.id}")]
         return InlineKeyboardMarkup([row])
 
-    async def _send_preview(self, bot, d: Draft, errors: list[str] | None = None, meter: usage.Meter | None = None):
-        """meter: 이 초안을 만들 때 쓴 Claude 호출 합계 (검증용 판정 호출도 여기에 더해짐)."""
+    async def _send_preview(self, bot, d: Draft, errors: list[str] | None = None, meter: usage.Meter | None = None,
+                            human: bool = False):
+        """meter: 이 초안을 만들 때 쓴 Claude 호출 합계 (검증용 판정 호출도 여기에 더해짐).
+        human: 관리자가 답장으로 직접 고친 글 → 다시 검사만 하고 코드가 손대지 않음."""
         if d.kind == "flash":
             await self._send_flash_preview(bot, d)
             return
@@ -289,11 +305,17 @@ class BriefingBot(BlogMixin):
             # 12/21 [K6]: 전문가 대조 실패는 초안 전체를 막지 않고 그 사람 줄만 빼고 다시 검증
             d.text, notes, judge = validate.drop_failed_experts(d.text, snap0, getattr(self.writer, "judge_experts", None))
             d.expert_notes = notes
-            d.sources = citations.match(d.text, snap0)          # 줄별 기사 출처 (/sources · 📎 출처 보기)
-            d.checks = validate.check(d.text, self._load_snapshot(d), judge,
-                                      getattr(self.writer, "judge_attribution", None))
-            d.warnings = validate.warnings(d.text, self._load_snapshot(d))
-        d.seen_checks = list(dict.fromkeys([*(d.seen_checks or []), *d.checks]))
+            # 2027-01-01: 검사 → 코드 자동 수정 → 재검사 (최대 3회). AI 판정은 첫 검사에서 한 번만 묻고 다시 씀
+            snap = self._load_snapshot(d)
+            fixed = await asyncio.to_thread(autofix.run, d.text, snap, d.mood, judge,
+                                            getattr(self.writer, "judge_attribution", None), d.kind in ALL_KINDS and not (human or d.test))      # 지표·실적 속보는 예전처럼 검사만
+            d.text, d.checks = fixed.text, fixed.fails
+            if fixed.snap_changed:                              # 한마디를 코드 문장으로 바꿈 → 근거(remark_fact)도 저장
+                with open(d.snapshot_path, "w", encoding="utf-8") as f:
+                    json.dump(snap, f, ensure_ascii=False, indent=1)
+            d.sources = citations.match(d.text, snap)           # 줄별 기사 출처 (/sources · 📎 출처 보기)
+            d.warnings = validate.warnings(d.text, snap)
+        d.seen_checks = list(dict.fromkeys([*(d.seen_checks or []), *fixed.first, *d.checks]))
         d.seen_warnings = list(dict.fromkeys([*(d.seen_warnings or []), *d.warnings]))
         try:                           # 크레딧 추정 잔액이 $1 아래면 하루 한 번 알림
             b = usage.balance(self.s.raw.get("budget") or {}, self._now())
@@ -312,6 +334,9 @@ class BriefingBot(BlogMixin):
             log.warning("naver usage check: %s", e)
         info = [f"{MARKET_FLAG[market_of(d.kind)]} 📝 [검수 요청] {KIND_LABEL[d.kind]} 초안 (#{d.id})"]
         fix_info, fixes = self._fix_lines(d, snap0)
+        d.version += 1                    # 새 미리보기 = 새 버전 (이전 버전 버튼은 무효)
+        auto = self._judge_auto(d, fixed, human)
+        info += self._auto_lines(d, fixed)
         info += fix_info                                   # 맨 위: ❌ 목록 + 바로 붙여넣을 답장 명령 (안정화 3단계)
         replay = replay_label(self._load_snapshot(d))
         if replay:
@@ -375,17 +400,54 @@ class BriefingBot(BlogMixin):
         info.append("• 고치려면 아래 초안에 답장하세요 (! 로 시작하면 AI 수정 · AI 없이: '= 바꿀 → 새', '+ 기준 >> 추가', '- 지울 문구')")
         info.append(meter.line())
         old_preview = d.preview_message_id
-        d.version += 1                    # 새 미리보기 = 새 버전 (이전 버전 버튼은 무효)
-        m1 = await self._tell_admin(bot, "\n".join(info))
+        *front, last = _chunks("\n".join(info))            # 텔레그램 한 메시지 4,096자 제한
+        heads = [await self._tell_admin(bot, x) for x in [*front, last]]
         m0 = await self._tell_admin(bot, fixes) if fixes else None      # 명령만 담은 메시지: 길게 눌러 복사 → 초안에 답장
         m2 = await self._tell_admin(bot, d.text, reply_markup=self._kb(d))
-        d.admin_message_ids += [m.message_id for m in (m1, m0, m2) if m]
+        d.admin_message_ids += [m.message_id for m in (*heads, m0, m2) if m]
         if m2:
             d.preview_message_id = m2.message_id
         self.store.update(d)
+        if auto and not m2:                                  # 미리보기를 못 보낸 글은 자동 발송하지 않음
+            autosend.put(d.id, **{"pass": None, "held": ["검수용 미리보기를 보내지 못함"]})
         if old_preview and old_preview != d.preview_message_id and self.s.admin_chat_id:
             with contextlib.suppress(Exception):            # 이전 버전 버튼 지우기 (실패해도 버전 검사로 막힘)
                 await bot.edit_message_reply_markup(chat_id=self.s.admin_chat_id, message_id=old_preview, reply_markup=None)
+
+    def _judge_auto(self, d: Draft, fixed: autofix.Result, human: bool) -> dict | None:
+        """이 버전의 자동 발송 판정을 기록. 기능 배포 전 초안(기록 없음)은 그대로 둠. 반환: 통과 표시."""
+        if not autosend.get(d.id).get("v"):
+            return None
+        held = list(fixed.held)
+        if "비상 초안" in d.note and not human:
+            held.append("AI 작성 실패로 숫자만 넣은 비상 초안")
+        ok = None if held else {"sha": autosend.sha(d.text), "version": d.version}
+        kw = {"held": held, "wait": "", "pass": ok}
+        if not human and "text" not in autosend.get(d.id):    # 자동 수정까지 끝난 첫 글 (내 수정과 나누어 세려고)
+            kw["text"] = d.text
+        autosend.put(d.id, **kw)
+        return ok
+
+    def _auto_lines(self, d: Draft, fixed: autofix.Result) -> list[str]:
+        """검수 요청 맨 위: 자동 발송 통과/보류와 예정 시각, 자동 수정 전 → 후."""
+        out = []
+        if self.auto_publish(d.kind) and not d.test:
+            why = self.blockers(d)
+            held = autosend.get(d.id).get("held") or []
+            if not why:
+                out.append(f"• 🤖 자동 발송: ✅ 통과 → {self._kst(d.deadline)} 발송 예정")
+            else:
+                rest = [w for w in why if w not in held and not w.startswith("검증 실패")]
+                out.append(f"• 🤖 자동 발송: ⏸ 보류 (직접 승인은 가능) - {' / '.join(rest) or f'이유 {len(held)}건'}")
+                more = [h for h in held if not h.startswith("❌")]          # ❌ 는 바로 아래 '검증 실패' 목록에 그대로 있음
+                out += [f"   - {h[:160]}" for h in more[:8]] + ([f"   - 외 {len(more) - 8}건"] if len(more) > 8 else [])
+        if fixed.steps:
+            out.append(f"• 🔧 코드 자동 수정 {len(fixed.steps)}건 (전 → 후, AI 호출 없음):")
+            for x in fixed.steps[:8]:
+                out.append(f"   - {x.old[:90] or '(없던 줄)'} → {x.new[:90] or '삭제'}\n     까닭: {x.why[:90]}")
+            if len(fixed.steps) > 8:
+                out.append(f"   - 외 {len(fixed.steps) - 8}건")
+        return out
 
     @staticmethod
     def _fix_lines(d: Draft, snap: dict | None) -> tuple[list[str], str]:
@@ -581,14 +643,18 @@ class BriefingBot(BlogMixin):
         sc = self.s.briefings[kind]
         dtz = sc.tz or self.s.tz                 # 미국 프리뷰는 뉴욕 시간 마감 (국내는 지금과 같음)
         deadline = datetime.combine(now.astimezone(dtz).date(), sc.deadline, dtz)
-        if manual or deadline <= now + timedelta(minutes=5):
+        late = deadline <= now + timedelta(minutes=5)          # 정해진 마감이 지났거나 거의 다 됨 → 승인은 받되 자동 발송은 안 함
+        if late or off_window:
             deadline = now + timedelta(minutes=40)
+        elif manual:                                             # 시간대 안 /run: 정해진 마감을 넘기지 않음
+            deadline = min(deadline, now + timedelta(minutes=40))
         if snap.get("replay_of") and test:  # 테스트 재현 초안은 본문 첫 줄에도 표시 (채널 발송 불가 초안)
             text = f"{replay_label(snap)}\n{text}"
         d = self.store.new(kind, text, mood, now.isoformat(), deadline.isoformat(), str(path), note)
         if test or off_window:
             d.test, d.off_window = test, off_window and not test
             self.store.update(d)
+        autosend.put(d.id, v=1, **({"late": True} if late else {}))      # 이 기능이 만든 초안 표시 (없으면 자동 발송 안 함)
         if not test:                       # 뒤 브리핑이 읽을 계산값 (안정화 B)
             try:
                 daystate.save(now.date(), snap)
@@ -619,12 +685,28 @@ class BriefingBot(BlogMixin):
     async def publish(self, bot, d: Draft):
         if d.test:
             raise RuntimeError("테스트 모드 초안은 채널로 보낼 수 없습니다")
+        BriefingBot._check_publish(self.s, d)
+        if d.id in self._sending or d.status == PUBLISHED:
+            raise RuntimeError("이미 발송 중이거나 발송한 초안입니다")
+        self._sending.add(d.id)
+        try:
+            await self._publish(bot, d)
+        finally:
+            self._sending.discard(d.id)
+
+    @staticmethod
+    def _check_publish(settings, d: Draft) -> None:
         kind = getattr(d, "kind", "")
-        channel = channels.channel_for(self.s, kind)
-        if not channel:
+        if not channels.channel_for(settings, kind):
             raise RuntimeError(NO_US_CHANNEL if market_of(kind) == "us" else "CHANNEL_KR 이 .env 에 없습니다")
         if validate.REPRO_MARK in d.text or "[실제 값 없음]" in d.text:
             raise RuntimeError("재현 전용 블록('[실제 값 없음]')이 든 초안은 채널로 보낼 수 없습니다")
+
+    async def _publish(self, bot, d: Draft):
+        kind = getattr(d, "kind", "")
+        channel = channels.channel_for(self.s, kind)
+        if kind in ALL_KINDS:               # 보내기 전에 남김: 도중에 꺼져도 다시 자동 발송하지 않음
+            autosend.put(d.id, **{"try": self._now().isoformat(timespec="seconds")})
         for ext in (("png", "jpg", "jpeg", "webp") if d.kind not in ("flash", "us_earn") else ()):     # 지표 속보는 표정 이미지 없이
             img = ASSETS_DIR / f"mood_{d.mood}.{ext}"
             if img.exists():
@@ -637,7 +719,7 @@ class BriefingBot(BlogMixin):
         if d.kind == "flash":
             await self._after_flash_approved(bot, d)
         try:                                # 발송된 값 고정 + 초안과 달라진 줄 기록 → 다음 브리핑 검수 요청에 알림
-            daystate.published(datetime.fromisoformat(d.created_at).date(), d.kind, d.original, d.text,
+            daystate.published(datetime.fromisoformat(d.created_at).date(), d.kind, autosend.get(d.id).get("text") or d.original, d.text,
                                self._now().isoformat(timespec="minutes"))
         except Exception:  # noqa: BLE001
             log.exception("daystate publish failed")
@@ -672,20 +754,30 @@ class BriefingBot(BlogMixin):
         except Exception as e:  # noqa: BLE001 - ① 발송은 이미 끝남
             log.warning("flash after approve: %s", e)
 
+    def link_of(self, d: Draft) -> str:
+        return autosend.post_link(self.channel_for(d.kind), d.channel_message_id)
+
     async def on_deadline(self, context: ContextTypes.DEFAULT_TYPE):
+        """승인 마감: 검사를 통과한 지금 버전만 발송. 아니면 이유를 알리고 검수 대기 그대로 (자동 취소 없음)."""
         d = self.store.get(context.job.data)
-        if not d or d.status != PENDING:
+        if not d or d.status != PENDING or d.id in self._sending or autosend.get(d.id).get("told"):
             return
-        sched = self.s.briefings.get(d.kind)
-        if (sched and sched.auto_publish_on_timeout and not d.checks and not d.test and not d.revising
-                and self.channel_for(d.kind)):
+        name = KIND_LABEL.get(d.kind, d.kind)
+        why = self.blockers(d, firing=True)
+        autosend.put(d.id, told=True)
+        if why:
+            await self._tell_admin(context.bot, f"⏰ #{d.id} {name}: 마감 시각이지만 자동 발송하지 않았다옹.\n"
+                                   + "\n".join(f"• {w[:160]}" for w in why[:8]) + "\n다음 초안이 올 때까지 수정·승인 가능해요.")
+            return
+        try:
             await self.publish(context.bot, d)
-            await self._tell_admin(context.bot, f"⏰ 승인 마감이 지나 #{d.id} {KIND_LABEL[d.kind]}을(를) 자동 발송했다옹.")
-        else:                               # 12/24 [1]: 자동 취소 없음 → 검수 대기 그대로
-            why = ("검증 실패" if d.checks else "수정 중" if d.revising else "채널 미설정" if not self.channel_for(d.kind)
-                   else "자동 발송 대상 아님")
-            await self._tell_admin(context.bot, f"⏰ #{d.id} {KIND_LABEL.get(d.kind, d.kind)}: 마감 시각이지만 {why}이라 자동 발송하지 않았다옹. "
-                                                "다음 초안이 올 때까지 수정·승인 가능해요.")
+        except Exception as e:  # noqa: BLE001 - 보냈는지 확실하지 않을 수 있음 → 다시 보내지 않고 알림
+            log.exception("auto publish failed")
+            await self._tell_admin(context.bot, f"🚨 #{d.id} {name} 자동 발송 실패: {type(e).__name__}: {str(e)[:200]}\n"
+                                   "중복을 막으려고 다시 보내지 않았다옹. 채널에 올라갔는지 확인하고, 없으면 승인 버튼으로 보내 주세요.",
+                                   reply_markup=self._kb(d))
+            return
+        await self._tell_admin(context.bot, f"⏰ 승인 마감이 되어 #{d.id} {name}을(를) 자동 발송했다옹.\n{self.link_of(d)}".strip())
 
     # ---------- 버튼 / 답장 ----------
     async def on_button(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -717,6 +809,16 @@ class BriefingBot(BlogMixin):
             return
         ver = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else None
         d = self.store.get(draft_id)
+        if action == "stop":                  # 🛑 이번 건 자동 발송 중지 (수정 중이거나 이전 버전 버튼이어도 멈춤)
+            if not d or d.status != PENDING or d.id in self._sending:
+                await q.answer("이미 처리됐거나 발송 중인 초안입니다.", show_alert=True)
+                return
+            autosend.put(d.id, stop=True)
+            await q.answer("이번 건은 자동 발송하지 않습니다.")
+            with contextlib.suppress(Exception):
+                await q.edit_message_reply_markup(self._kb(d) if ver == d.version else None)
+            await q.message.reply_text(f"🛑 #{d.id} 자동 발송을 멈췄다옹. 보내려면 승인 버튼을 눌러 주세요 (고쳐도 자동 발송은 다시 켜지지 않아요).")
+            return
         if d and d.status == PENDING and d.revising and action in ("ok", "ok2", "okl", "re", "rv"):
             await q.answer("✏️ 수정 중이라 승인할 수 없다옹. 수정본이 오면 그걸로 승인해 주세요", show_alert=True)
             return
@@ -754,7 +856,7 @@ class BriefingBot(BlogMixin):
         if action in ("ok", "ok2"):
             try:
                 await self.publish(context.bot, d)
-                await q.message.reply_text(f"✅ #{d.id} 채널에 발송 완료다옹!")
+                await q.message.reply_text(f"✅ #{d.id} 채널에 발송 완료다옹!\n{self.link_of(d)}".strip(), link_preview_options=NO_PREVIEW)
             except Exception as e:  # noqa: BLE001
                 log.exception("publish failed")
                 await q.message.reply_text(f"🚨 발송 실패: {type(e).__name__}: {e}", reply_markup=self._kb(d))
@@ -775,6 +877,7 @@ class BriefingBot(BlogMixin):
                 await q.message.reply_text("저장된 데이터가 없어 다시 쓸 수 없습니다. /run 으로 새로 만들어주세요.")
                 return
             meter = usage.Meter()
+            self._wait(d, "다시 쓰기가 끝나지 않음")       # 쓰는 동안 마감이 와도 이전 글을 보내지 않음
             try:
                 with usage.metering(meter):
                     d.text = await asyncio.to_thread(self.writer.write, snap, d.mood)
@@ -817,10 +920,10 @@ class BriefingBot(BlogMixin):
                 return
             d.text = new if d.kind in ("flash", "us_earn") else finalize(new, self._load_snapshot(d))
             await msg.reply_text("✂️ AI 없이 고쳤다옹 (검증 다시 돌림):\n" + "\n".join(f"• {x}" for x in done))
-            await self._send_preview(context.bot, d, meter=meter)
+            await self._send_preview(context.bot, d, meter=meter, human=True)
             return
         d.text = text if d.kind == "us_earn" else finalize(text, self._load_snapshot(d))
-        await self._send_preview(context.bot, d, meter=meter)
+        await self._send_preview(context.bot, d, meter=meter, human=True)
 
     BANG_GUIDE = "✏️ 수정하려면 고칠 초안 메시지를 길게 눌러 '답장'으로 보내 주세요"
 
@@ -864,6 +967,12 @@ class BriefingBot(BlogMixin):
         else:
             await self._revise(context.bot, d, instruction, reply)
 
+    @staticmethod
+    def _wait(d: Draft, why: str) -> None:
+        """고치려던 글이 그대로 나가지 않게 자동 발송을 미룸 (다음 미리보기에서 풀림)."""
+        if autosend.get(d.id).get("v"):
+            autosend.put(d.id, wait=why)
+
     async def _revise(self, bot, d: Draft, instruction: str, reply):
         meter = usage.Meter()
         try:
@@ -874,6 +983,7 @@ class BriefingBot(BlogMixin):
             log.warning("revise failed #%s: %s", d.id, e)
             d.revising, d.failed_revise = "", instruction
             self.store.update(d)
+            self._wait(d, "AI 수정 실패 뒤 아직 고르지 않음")
             await self._tell_admin(bot, f"⚠️ #{d.id} AI 수정 실패: {type(e).__name__}: {str(e)[:200]}\n"
                                         f"초안은 수정 전 그대로예요. 원본으로 승인할지, 같은 요청으로 다시 수정할지 골라 주세요.",
                                    reply_markup=self._revise_failed_keyboard(d))
@@ -1293,6 +1403,7 @@ class BriefingBot(BlogMixin):
                  f"• 자동 배포(2분마다): {dep['timer']}",
                  f"• 자동 일정: {'⏸ 멈춤' if self.paused else '▶️ 작동 중'}",
                  self._flash_status(now),
+                 f"• 브리핑 마감 자동 발송: {self._autosend_state()}",
                  f"• 오늘은 {'개장일' if open_today else '휴장일 (자동 브리핑 없음)'}",
                  f"• AI 작성: {'Claude ' + self.s.claude_model + ' · 판정 ' + self.s.claude_judge_model if self.s.anthropic_api_key else '❌ 키 없음 (숫자만 초안)'}",
                  f"• 발송 채널: {self.channel_for('morning') or '❌ 미설정'}",
@@ -1321,7 +1432,7 @@ class BriefingBot(BlogMixin):
             b = self.s.briefings[k]
             when = "일요일 " if k == "weekly" else ""
             lines.append(f"• {KIND_LABEL[k]}: {when}{b.collect:%H:%M} 작성 → "
-                         + (f"{b.deadline:%H:%M} 자동 발송" if b.auto_publish_on_timeout else self.NO_DEADLINE))
+                         + (f"{b.deadline:%H:%M} 자동 발송(통과한 초안만)" if b.auto_publish_on_timeout else self.NO_DEADLINE))
         for k in US_KINDS:
             b = self.s.briefings.get(k)
             if not b:
@@ -1330,7 +1441,7 @@ class BriefingBot(BlogMixin):
             zone = "뉴욕 " if b.tz is not None and str(b.tz) != str(self.s.tz) else ""
             zone = ("토요일 " if k == "us_weekly" else "") + zone
             lines.append(f"• 🇺🇸 {KIND_LABEL[k]}: {zone}{b.collect:%H:%M} 작성 → "
-                         + (f"{zone}{b.deadline:%H:%M} 자동 발송" if b.auto_publish_on_timeout else self.NO_DEADLINE) + " · 다음 실행 "
+                         + (f"{zone}{b.deadline:%H:%M} 자동 발송(통과한 초안만)" if b.auto_publish_on_timeout else self.NO_DEADLINE) + " · 다음 실행 "
                          + (f"{nxt:%m/%d}({'월화수목금토일'[nxt.weekday()]}) {nxt:%H:%M} 한국 시간" if nxt else "알 수 없음"))
         pend = self.store.pending()
         lines += ["", f"📝 검수 대기: {len(pend)}건"] + [f"• #{d.id} {KIND_LABEL[d.kind]}" for d in pend]
@@ -1496,6 +1607,32 @@ class BriefingBot(BlogMixin):
         day = parse_day((context.args or [""])[0], self._now().date()) or self._now().date()
         await update.message.reply_text(flash.flashlog_text(flash.load_state(), day))
 
+    @staticmethod
+    def _autosend_state() -> str:
+        st = autosend.load()
+        if st.get("broken"):
+            return "⛔ 기록 파일(data/autosend.json)을 못 읽어 멈춤 (/autosend on 으로 새로 시작)"
+        return ("🟢 켜짐" if st["on"] else "⛔ 꺼짐") + (f" ({st['at']} 바꿈)" if st.get("at") else "")
+
+    async def cmd_autosend(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
+        """/autosend on | off | status: 브리핑 초안의 마감 자동 발송 (지표 속보는 /autopause)."""
+        if not self._is_admin(update):
+            return
+        want = (context.args[0].lower() if context.args else "status")
+        if want not in ("on", "off", "status"):
+            await update.message.reply_text("사용법: /autosend on | off | status")
+            return
+        if want != "status":
+            autosend.switch(want == "on", f"{self._now():%m/%d %H:%M}")
+        lines = [f"🤖 브리핑 마감 자동 발송: {self._autosend_state()}"]
+        for d in self.store.pending():
+            if d.kind in ALL_KINDS:
+                why = self.blockers(d)
+                lines.append(f"• #{d.id} {KIND_LABEL[d.kind]}: " + (f"{self._kst(d.deadline)} 발송 예정" if not why else "보류 - " + " / ".join(w[:60] for w in why[:3])))
+        if len(lines) == 1:
+            lines.append("• 검수 대기 초안 없음")
+        await update.message.reply_text("\n".join(lines))
+
     async def cmd_autopause(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if self._is_admin(update):
             st = flash.load_state()
@@ -1515,7 +1652,7 @@ class BriefingBot(BlogMixin):
     async def cmd_pause(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if self._is_admin(update):
             self.paused = True
-            await update.message.reply_text("⏸ 자동 일정을 멈췄다옹. /resume 으로 다시 시작해요.")
+            await update.message.reply_text("⏸ 자동 일정을 멈췄다옹 (마감 자동 발송도 쉼). /resume 으로 다시 시작해요.")
 
     async def cmd_resume(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         if self._is_admin(update):
@@ -1571,7 +1708,7 @@ class BriefingBot(BlogMixin):
     # ---------- 시작 ----------
     async def _post_init(self, app: Application):
         log.info("bot start (pid %s)", os.getpid())
-        now = self._now()
+        now, missed = self._now(), []
         for d in self.store.pending():  # 재시작 전 대기 중이던 초안의 마감 다시 걸기
             if d.kind not in ALL_KINDS and d.kind != "flash":  # 없어진 브리핑 종류(예: 예전 opening)의 초안은 정리
                 d.status = EXPIRED
@@ -1580,6 +1717,7 @@ class BriefingBot(BlogMixin):
             if d.revising:                             # 재시작 때문에 끝나지 못한 AI 수정
                 d.failed_revise, d.revising = d.revising, ""
                 self.store.update(d)
+                self._wait(d, "AI 수정이 재시작으로 중단됨")
                 log.warning("revise interrupted by restart #%s", d.id)
                 if self.s.admin_chat_id:
                     await app.bot.send_message(
@@ -1589,6 +1727,18 @@ class BriefingBot(BlogMixin):
                         reply_markup=self._revise_failed_keyboard(d))
             # 12/24 [1]: 마감이 지났어도 취소하지 않고 검수 대기 유지. 자동 발송 종류만 아직 안 지난 마감 job 을 다시 걺
             self.arm_deadline(app.job_queue, d)
+            a = autosend.get(d.id)
+            if self.auto_publish(d.kind) and not d.test and not d.off_window and not a.get("told"):
+                if a.get("try"):
+                    missed.append(f"#{d.id} {KIND_LABEL[d.kind]}: 발송 도중 꺼짐 → 채널에 올라갔는지 확인해 주세요")
+                elif datetime.fromisoformat(d.deadline) <= now:
+                    missed.append(f"#{d.id} {KIND_LABEL[d.kind]}: 마감({self._kst(d.deadline)})이 지남" + ("" if a.get("v") else ", 기능 배포 전 초안"))
+                else:
+                    continue
+                autosend.put(d.id, told=True)
+        if missed and self.s.admin_chat_id:
+            await app.bot.send_message(self.s.admin_chat_id, "⏰ 재시작했더니 마감이 지난 초안이 있어 자동 발송하지 않았다옹 (수정·승인은 가능):\n"
+                                       + "\n".join(f"• {m}" for m in missed))
         if self.s.admin_chat_id:
             await app.bot.send_message(self.s.admin_chat_id, "🐱 경분이 비서가 출근했다옹! /help 로 사용법 확인")
 
@@ -1612,6 +1762,7 @@ class BriefingBot(BlogMixin):
         app.add_handler(CommandHandler("sourcecheck", self.cmd_sourcecheck))
         app.add_handler(CommandHandler("flashlog", self.cmd_flashlog))
         app.add_handler(CommandHandler("sources", self.cmd_sources))
+        app.add_handler(CommandHandler("autosend", self.cmd_autosend))
         app.add_handler(CommandHandler("autopause", self.cmd_autopause))
         app.add_handler(CommandHandler("autoresume", self.cmd_autoresume))
         app.add_handler(CommandHandler("pause", self.cmd_pause))
