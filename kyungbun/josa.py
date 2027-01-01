@@ -36,7 +36,22 @@ def final(number: str, unit: str = "") -> str:
     return DIGIT[stripped[-1]] if zeros == 0 else OTHER
 
 
+# 수급 주체(모두 받침 ㄴ) 뒤 조사. '(추정)' 은 읽지 않고 건너뜀 [실제: 2027-01-01 autofixcheck DM '기관가 10거래일 연속 순매수 뒤']
+ACTOR_JOSA = re.compile(r"(외국인|기관|개인|기타법인)(\(추정\))?(가|는|를|와|로)(?=[\s,.]|$)")
+ACTOR_FIX = {"가": "이", "는": "은", "를": "을", "와": "과", "로": "으로"}
+
+
+def subject(name: str) -> str:
+    """'기관' → '기관이', '개미' → '개미가' (괄호는 건너뛰고 읽음)."""
+    ch = re.sub(r"\([^)]*\)$", "", name)[-1:]
+    return name + ("이" if "가" <= ch <= "힣" and (ord(ch) - 0xAC00) % 28 else "가")
+
+
 def fix(text: str) -> str:
+    return ACTOR_JOSA.sub(lambda m: m[1] + (m[2] or "") + ACTOR_FIX[m[3]], _fix_numbers(text))
+
+
+def _fix_numbers(text: str) -> str:
     def rep(m: re.Match) -> str:
         num, unit, j = m.group(1), m.group(2) or "", m.group(3)
         idx = {NONE: 0, RIEUL: 1, OTHER: 2}[final(num, unit)]
@@ -49,6 +64,6 @@ def problems(text: str) -> list[str]:
     out = []
     for ln in text.splitlines():
         if fix(ln) != ln:
-            bad = [m.group(0) for m in NUM_JOSA.finditer(ln) if fix(m.group(0)) != m.group(0)]
-            out.append(f"숫자 뒤 조사: '{', '.join(bad[:3])}' → '{', '.join(fix(b) for b in bad[:3])}'")
+            bad = [m.group(0) for rx in (NUM_JOSA, ACTOR_JOSA) for m in rx.finditer(ln) if fix(m.group(0)) != m.group(0)]
+            out.append(f"{'숫자 뒤' if _fix_numbers(ln) != ln else '주체 뒤'} 조사: '{', '.join(bad[:3])}' → '{', '.join(fix(b) for b in bad[:3])}'")
     return out

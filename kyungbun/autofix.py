@@ -13,7 +13,7 @@ import random
 import re
 from dataclasses import dataclass, field
 
-from . import coverage, facts, invariants, quickedit, remarks, validate
+from . import coverage, facts, invariants, josa, quickedit, remarks, validate
 from .config import US_KINDS
 
 log = logging.getLogger(__name__)
@@ -166,7 +166,34 @@ def _greetings(snap: dict, mood: str) -> list[str]:
     w, blank = TemplateWriter(), {"headline": "", "remark": remarks.MARK}
     raw = w._us(snap, mood, blank) if snap.get("kind") in US_KINDS else w._kr(snap, mood, blank)
     lines = finalize(raw, snap).split("\n")
-    return [lines[1]] if len(lines) > 1 and lines[1].strip() else []
+    base = [lines[1]] if len(lines) > 1 and lines[1].strip() else []
+    return ([] if base and TURN.search(base[0]) else _index_greeting(snap, base)) + base
+
+
+TURN = re.compile(r"돌아섰습니다")
+
+
+def _index_greeting(snap: dict, base: list[str]) -> list[str]:
+    """지수 등락만 말하는 첫 문장. '시장이 크게 흔들렸습니다' 같은 분위기 문장은 그날 숫자와 다를 수 있어 그보다 먼저 씀."""
+    from .writer import _fmt_pct
+    kind, emoji = snap.get("kind"), (base[0].split(" ", 1)[0] + " ") if base else ""
+    key, names = ("global_markets", ("S&P500", "나스닥")) if kind == "morning" else ("kr_indexes", ("코스피", "코스닥"))
+    if kind not in ("morning", "early", "midday", "closing"):
+        return []
+    rows = {r.get("name"): r for r in snap.get(key) or [] if r.get("change_pct") is not None}
+    if any(n not in rows for n in names):
+        return []
+    a, b = (_fmt_pct(rows[n]["change_pct"]) for n in names)
+    if kind == "morning":
+        us = snap.get("us_session") or {}
+        return [f"{emoji}{us['label']} 미국장은 S&P500 {a}, 나스닥 {b}로 마감했습니다."] if us.get("label") and not us.get("intraday") else []
+    return [f"{emoji}코스피는 {a}, 코스닥은 {b}" + ("로 마감했습니다." if kind == "closing" else "입니다.")]
+
+
+def _fewer(ln: str, prefix: str = "") -> list[str]:
+    """여러 문장이면 둘째 문장부터 하나씩 뺀 것 (나머지는 그대로 살림). 첫 문장을 빼면 '같은 …' 처럼 가리킬 말이 없어져 빼지 않음."""
+    sents = re.split(r"(?<=[가-힣)]\.)\s+", ln.removeprefix(prefix).strip())
+    return [prefix + " ".join(sents[:i] + sents[i + 1:]) for i in reversed(range(1, len(sents)))]
 
 
 def _remarks(text: str, snap: dict, mood: str) -> list[tuple[str, object]]:
@@ -182,8 +209,10 @@ def _remarks(text: str, snap: dict, mood: str) -> list[tuple[str, object]]:
 
 # ---------- 고치기 ----------
 def _commands(text: str, snap: dict) -> tuple[str, list[Step]]:
-    found = validate.find(text, snap)
     steps = []
+    if (new := josa.fix(text)) != text:
+        steps, text = _diff(text, new, "조사", "command"), new
+    found = validate.find(text, snap)
     for c in invariants.commands(text, found).splitlines():
         new, _, errs = quickedit.apply(text, c)
         if new is None or errs or new == text:
@@ -237,6 +266,9 @@ def _resolve(text: str, issue: str, before: list[str], chk: _Check, mood: str) -
     def remark():
         if rem is None:
             return None
+        for short in _fewer(lines[rem], lines[rem].split(remarks.MARK, 1)[0] + remarks.MARK + " "):
+            if ok(new := "\n".join([*lines[:rem], short, *lines[rem + 1:]])):
+                return new, Step(lines[rem].strip(), short.strip(), issue, "code"), False
         was, prefix = (snap.get("remark_fact"), snap.get("remark_fact_cut")), lines[rem].split(remarks.MARK, 1)[0]
         from .writer import normalize_arrows, one_paren, set_fact
         for t, f in _remarks(text, snap, mood):
@@ -248,7 +280,7 @@ def _resolve(text: str, issue: str, before: list[str], chk: _Check, mood: str) -
         return None
 
     def greeting():
-        for g in _greetings(snap, mood) if len(lines) > 1 else []:
+        for g in [*_fewer(lines[1]), *_greetings(snap, mood)] if len(lines) > 1 else []:
             new = "\n".join([lines[0], g, *lines[2:]])
             if ok(new):
                 return new, Step(lines[1].strip(), g.strip(), issue, "code"), False
@@ -263,6 +295,10 @@ def _resolve(text: str, issue: str, before: list[str], chk: _Check, mood: str) -
         return None
 
     def drop():
+        from .writer import cause_only
+        for i, _, ln in rows:                                 # 특징주: 결과 말을 잘라 원인만 남기면 되는가
+            if (short := cause_only(ln)) != ln and ok(new := "\n".join([*lines[:i], short, *lines[i + 1:]])):
+                return new, Step(ln.strip(), short.strip(), issue, "command"), False
         for i in _order(issue, rows):
             new = _without(text, {i})
             if ok(new):

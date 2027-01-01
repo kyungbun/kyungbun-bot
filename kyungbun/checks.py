@@ -119,6 +119,7 @@ _TEXT += [_text("phrase.fx_unit.wide", "I", "'달러/원' 값에 '원' 없음", 
           _text("phrase.usd_unit_plain", "I", "달러 단위 (화살표 없는 문장)", WARN, "new"),
           _text("phrase.rate_unit", "I", "금리 값에 '%' 없음", WARN, "new"),
           _text("phrase.usd_unit_name", "I", "달러 단위 (국제유가·금값·천연가스, 조사 붙은 이름)", WARN, "new"),
+          _text("phrase.forecast_bare", "G", "주어 없는 전망 ('내일도 더 오를 것으로 예상됩니다')", WARN, "new"),
           _text("phrase.advice_soft", "G", "돌려 말한 권유 ('확인해 두면 좋겠습니다')", WARN, "new")]
 
 # validate.py 의 나머지 검사: 판정과 등급은 그 함수가 부르는 자리(check·warnings) 그대로, 여기서는 이름과 종류만 등록

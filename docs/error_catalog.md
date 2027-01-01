@@ -171,7 +171,7 @@
 
 이번 수정: `phrases.yaml` 목록을 모든 줄에 적용(섹션 구분 없음), 국내·미국 같음.
 
-검사: 문장 ❌ `phrase.advice` `phrase.emotion` `phrase.forecast` `phrase.forecast_tail` `phrase.evaluative` `validate.check_remark_tone` `validate.check_headline_rules` `validate.check_time_words` `validate.check_break_words` / 문장 ⚠️ `phrase.advice_soft` `validate.remark_ending_warnings`
+검사: 문장 ❌ `phrase.advice` `phrase.emotion` `phrase.forecast` `phrase.forecast_tail` `phrase.evaluative` `validate.check_remark_tone` `validate.check_headline_rules` `validate.check_time_words` `validate.check_break_words` / 문장 ⚠️ `phrase.advice_soft` `phrase.forecast_bare` `validate.remark_ending_warnings`
 
 ## H. 내부 문구 노출
 발생

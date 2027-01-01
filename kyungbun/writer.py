@@ -341,6 +341,16 @@ def feature_quality(line: str) -> list[str]:
     return out
 
 
+# '중국이 태양광 생산량을 조정한다고 발표하면서 국내 태양광 관련주가 함께 급등했습니다' → '…발표' (사유는 원인만, 2027-01-01 [F])
+RESULT_TAIL = re.compile(r"(발표|공개|체결|공시|결정|수주|출시|승인|선정|합의|인수|투자)(?:하면서|하며|하자|해|했고|한 뒤|함에 따라),?\s[^.()]*?(?:관련주|테마주|업종|종목)[^.()]*?(?:급등|상승|강세|올랐|급락|하락|약세|내렸)[가-힣]*\.?")
+
+
+def cause_only(line: str) -> str:
+    """특징주 줄의 사유에서 결과(관련주가 함께 급등) 부분을 잘라 원인만 남김. 해당 없으면 그대로."""
+    head, sep, why = line.partition(" - ")
+    return head + sep + RESULT_TAIL.sub(r"\1", why) if sep else line
+
+
 def drop_bad_features(text: str) -> str:
     """특징주 섹션에서 업종 줄·등락률 없는 줄을 지움 (12/10 마감: '부동산주'가 종목처럼 들어감). 업종 이야기는 업종 섹션 몫."""
     out, inside = [], False
@@ -898,7 +908,7 @@ def semis_note(semis: dict) -> str:
 
 def turn_sentence(t: dict, when: str) -> str:
     """비상용 첫 인사의 전환 문구: '외국인이 12거래일 연속 순매도 뒤 장중 순매수로 돌아섰습니다.'"""
-    return f"{t['actor']}가 {t['days']}거래일 연속 {t['prev_side']} 뒤 {when}{t['side']}로 돌아섰습니다."
+    return f"{josa.subject(t['actor'])} {t['days']}거래일 연속 {t['prev_side']} 뒤 {when}{t['side']}로 돌아섰습니다."
 
 
 SCHEDULE_HEAD = re.compile(r"남은\s?일정|주요\s?일정|^\W*\s?일정|일정\s?\(|일정$")

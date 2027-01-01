@@ -10,6 +10,7 @@ AI 판정(전문가·뉴스 주어)은 부르지 않으므로 그 판정으로�
 """
 from __future__ import annotations
 
+import re
 import time
 from collections import Counter
 from datetime import date, timedelta
@@ -22,9 +23,22 @@ BUDGET = 150                 # 초: 배포 뒤 점검 한 항목의 제한(3분)
 AUTO, HELD_IT, HELD, MISSED = "자동", "보류(이 줄 때문)", "보류(다른 이유)", "놓침"
 
 
-def judge(d: dict, base: str, snap: dict) -> tuple[list[tuple[str, dict, bool]], list[autofix.Step], autofix.Result]:
+def _finish(text: str, snap: dict) -> str:
+    """기능 배포 전 원본: 지금은 쓰자마자 거치는 마무리(표기·조사·반복·일정 제목)를 먼저 적용."""
+    from . import tidy, writer
+    return tidy.run(writer.finalize(text, snap), snap)[0]
+
+
+def _reason(h: str) -> str:
+    """보류 이유의 종류 ('❌ 숫자 불일치: 코스피 …' → '❌ 숫자 불일치')."""
+    return re.split(r":|'| - |\d", h, maxsplit=1)[0].strip()[:40]
+
+
+def judge(d: dict, base: str, snap: dict, old: bool = False) -> tuple[list[tuple[str, dict, bool]], list[autofix.Step], autofix.Result]:
     """(관리자 수정마다 (판정, {old,new}, 관리자와 같은 결과), 그대로 나간 줄을 건드린 자동 수정, 결과)."""
-    res = autofix.run(base, snap, d.get("mood") or "flat")
+    start = _finish(base, snap) if old else base
+    res = autofix.run(start, snap, d.get("mood") or "flat")
+    res.steps = [autofix.Step(x["old"], x["new"], "쓴 직후 마무리 코드", "finish") for x in daystate.text_diff(base, start)] + res.steps
     after, sent = {x.strip() for x in res.text.splitlines()}, {x.strip() for x in (d.get("text") or "").splitlines()}
     rows = []
     for x in daystate.text_diff(base, d.get("text") or ""):
@@ -47,19 +61,21 @@ def run(days: int = 14, today: date | None = None, drafts_path: Path | None = No
         return f"[자동 수정 확인] 최근 {days}일 발송한 브리핑 기록 없음 (확인 못 함)"
     made = autosend.load()["drafts"]
     by: dict[str, Counter] = {}
-    same, passed, seen, skip, missed, wrong = 0, 0, 0, Counter(), [], []
+    same, passed, seen, skip, missed, wrong, held = 0, 0, 0, Counter(), [], [], Counter()
     for d in rows:
         if time.monotonic() - began > BUDGET:
             skip["시간 초과로 못 봄"] += 1
             continue
-        base = (made.get(d["id"]) or {}).get("text") or d.get("original")       # 기능 배포 뒤 초안은 자동 수정까지 끝난 글이 기준
+        done = (made.get(d["id"]) or {}).get("text")
+        base = done or d.get("original")       # 기능 배포 뒤 초안은 자동 수정까지 끝난 글이 기준
         snap = recheck._load(d.get("snapshot_path", ""))
         if not base or not snap:
             skip["원본 글 없음" if not base else "스냅샷 없음"] += 1
             continue
-        got, bad, res = judge(d, base, snap)
+        got, bad, res = judge(d, base, snap, old=not done)
         seen += 1
         passed += not res.held
+        held.update({_reason(h) for h in res.held})
         tag = f"{d['created_at'][5:10].replace('-', '/')} {KIND_LABEL.get(d['kind'], d['kind'])}"
         for how, x, eq in got:
             by.setdefault(weekstats.edit_type(x.get("old") or "", x.get("new") or ""), Counter())[how] += 1
@@ -74,8 +90,10 @@ def run(days: int = 14, today: date | None = None, drafts_path: Path | None = No
            + (f" (자동 가운데 나와 같은 결과 {same})" if total[AUTO] else "")]
     out += [f"   - {t}: " + " · ".join(f"{k} {c[k]}" for k in (AUTO, HELD_IT, HELD, MISSED) if c[k])
             for t, c in sorted(by.items(), key=lambda kv: -sum(kv[1].values()))]
+    if held:
+        out.append("• 보류 이유 (초안 수): " + " · ".join(f"{k} {n}" for k, n in held.most_common(15)))
     for title, items in (("놓친 줄 (그대로 나갔을 것)", missed), ("내가 그대로 보낸 줄을 자동 수정이 건드림", wrong)):
         out.append(f"• {title}: {len(items)}건")
-        out += [f"   - {m}" for m in items[:12]] + ([f"   - 외 {len(items) - 12}건"] if len(items) > 12 else [])
+        out += [f"   - {m}" for m in items[:40]] + ([f"   - 외 {len(items) - 40}건"] if len(items) > 40 else [])
     out.append("(AI 판정 없이 확인: 전문가·뉴스 주어 판정으로만 걸리는 것은 '놓침'에 들어갈 수 있음)")
     return "\n".join(out)

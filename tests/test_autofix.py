@@ -175,3 +175,76 @@ def test_prompt_has_checklist_and_did_not_grow():
     for kind, limit in (("closing", 2963), ("us_close", 2667)):           # 2027-01-01 바꾸기 전 글자 수에서 +3 까지
         p = slot_system(kind)
         assert "점검하고 고친 글만 낸다" in p and len(p) <= limit + 3
+
+
+# ---------- 2027-01-01 배포 뒤 autofixcheck DM 에서 나온 것 (문장은 [실제: 그 DM], 스냅샷 값은 표시 없으면 [임의]) ----------
+@pytest.mark.parametrize("actor,want", [("기관", "기관이"), ("외국인", "외국인이"), ("개인", "개인이"), ("기타법인(추정)", "기타법인(추정)이")])
+def test_actor_particle_everywhere(actor, want):
+    from kyungbun import josa
+    from kyungbun.writer import turn_sentence
+    t = turn_sentence({"actor": actor, "days": 10, "prev_side": "순매수", "side": "순매도"}, "장중 ")
+    assert t.startswith(want + " ") and not josa.problems(t)
+    assert josa.fix(f"{actor}가 {actor}는 {actor}를 {actor}와 {actor}로 ") == f"{want} {actor}은 {actor}을 {actor}과 {actor}으로 "
+    assert josa.problems(f"코스피 속에 {actor}가 10거래일")
+    assert josa.fix("기관가치 개인화") == "기관가치 개인화"
+
+
+def test_right_numbers_are_not_called_wrong():
+    s = {"kind": "closing", "kr_indexes": [{"name": "코스닥", "price": 779.11, "change_pct": 2.27}],                # [실제]
+         "global_markets": [{"name": "필라델피아 반도체", "price": 9634.80, "change_pct": -1.94}]}                      # [실제]
+    for ok in ("• 코스닥은 장중 🔽-0.41%에서 출발해 마감 🔺+2.27%까지 올랐고, 고점은 15:20에 나왔습니다.",
+               "필라델피아 반도체 🔽-1.94%로 기술주 중심의 약세였습니다. 원/달러는 1,330.81원입니다."):
+        assert not validate.check_numbers(ok, s), ok
+    for bad in ("• 코스닥은 장중 🔽-0.41%에서 출발해 마감 🔺+2.72%까지 올랐습니다.", "• 코스닥 779.11 🔺+2.72%",
+                "필라델피아 반도체 1,330.81 🔽-1.94%로 약세였습니다."):
+        assert validate.check_numbers(bad, s), bad
+
+
+def test_feature_keeps_the_cause():
+    from kyungbun.writer import cause_only, feature_quality
+    row = "• 한화솔루션 🔺+19.82% - 중국이 태양광 생산량을 조정한다고 발표하면서 국내 태양광 관련주가 함께 급등했습니다. (매일경제 마켓)"
+    assert cause_only(row) == "• 한화솔루션 🔺+19.82% - 중국이 태양광 생산량을 조정한다고 발표 (매일경제 마켓)" and not feature_quality(cause_only(row))
+    same = "• 삼성전자 🔺+2.00% - 2조원 규모 공급 계약을 체결했습니다 (한국경제)"                                            # [임의]
+    assert cause_only(same) == same
+
+
+def test_feature_line_is_trimmed_not_dropped(base):
+    s, t = base
+    row = "• 한화솔루션 🔺+19.82% - 중국이 태양광 생산량을 조정한다고 발표하면서 국내 태양광 관련주가 함께 급등했습니다. (매일경제 마켓)"
+    r = autofix.run(put(t, row, head="🔥 오늘의 특징주"), s, "up")
+    assert "한화솔루션 🔺+19.82% - 중국이 태양광 생산량을 조정한다고 발표 (매일경제 마켓)" in r.text
+
+
+def test_particle_is_fixed_in_place(base):
+    s, t = base
+    r = autofix.run(put(t, "• 미국 10년물 금리는 0.8bp과 비슷하게 움직였습니다"), s, "up")
+    assert "0.8bp와 비슷하게" in r.text and [x.why for x in r.steps] == ["조사"]
+
+
+def test_bad_second_sentence_of_first_line_is_cut(base):
+    s, t = base
+    lines = t.split("\n")
+    lines[1] = "😺📈 코스피가 " + next(x for x in lines if x.startswith("• 코스피 ")).split()[-1] + " 올랐습니다. 내일도 더 오를 것으로 예상됩니다."
+    r = autofix.run("\n".join(lines), s, "up")
+    assert not r.held and r.text.split("\n")[1] == lines[1].split(" 내일도")[0]
+
+
+def test_code_first_line_tells_numbers_not_mood(base):
+    s, t = base
+    s["kind"], s["kr_indexes"] = "midday", [{"name": "코스피", "change_pct": -1.44}, {"name": "코스닥", "change_pct": 1.57}]      # [실제: 12/30 12:30]
+    assert autofix._greetings(s, "down")[0] == "😿📉 코스피는 🔽-1.44%, 코스닥은 🔺+1.57%입니다."
+
+
+def test_group_name_is_not_the_stock():
+    import re as _re
+    from kyungbun.validate import _name_pattern
+    rx = _name_pattern("에코프로") + r"(?!\s?그룹)"
+    assert not _re.search(rx, "에코프로그룹주도 함께 상승") and _re.search(rx, "에코프로 급등")
+
+
+def test_forecast_without_subject():
+    from kyungbun import phrases
+    hit = lambda t: "forecast_bare" in {h.rule for h in phrases.check(t)}                                              # noqa: E731
+    assert hit("내일도 더 오를 것으로 예상됩니다.") and hit("🐱 경분이 한마디: 거래가 줄었습니다. 곧 반등할 가능성이 큽니다.")
+    assert not hit("• 키움증권 한지영: 다음 주 반등할 가능성이 큽니다 (한국경제)") and not hit("반도체가 오를 것으로 예상됩니다 (연합뉴스)")
+    assert not [r["text"] for r in rs.load() if r["label"] == "맞음" and hit(r["text"])]

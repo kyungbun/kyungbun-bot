@@ -76,6 +76,11 @@ def _name_pattern(n: str) -> str:
 PATH_HEAD = re.compile(r"장중 흐름|테마의 결말|아침 신호|속보 결말|^🚨|발표 결과|마감 때 대비|국내 장과 연결")   # 12/23: 프리뷰 두 섹션은 check_us_pre_paths   # 발표 결과는 releases.check 로 따로 대조
 
 
+# [실제: 2027-01-01 autofixcheck DM] 12/30 마감 '코스닥은 장중 🔽-0.41%에서 출발해 마감 🔺+2.27%까지', 12/30 아침 '필라델피아 반도체 🔽-1.94%로 …였습니다. 원/달러는 1,330.81원' 을 거짓 ❌ 로 막던 것
+SEG_END = re.compile(r"(?<=[가-힣)])\.\s|원/달러|환율")
+FROM_PCT = re.compile(r"^[^%]*%\s?에서(?=\s)")
+
+
 def check_numbers(text: str, snap: dict) -> list[str]:
     """[1] 메시지 숫자를 데이터 항목과 1:1로 대조.
 
@@ -122,7 +127,9 @@ def check_numbers(text: str, snap: dict) -> list[str]:
                 label = f"{n}({'주간' if grp == 'weekly' else '일간'})"
                 if row is None:
                     continue
-            pcts = _signed_pcts(seg)
+            seg = SEG_END.split(seg, maxsplit=1)[0]          # 다음 문장·원/달러 값은 이 항목 값이 아님
+            m = FROM_PCT.search(seg)                         # '장중 🔽-0.41%에서 출발해 마감 🔺+2.27%': 앞의 것은 출발한 곳
+            pcts = _signed_pcts(seg[m.end():] if m else seg)
             if yahoo.is_rate(row):            # 금리: '%' 숫자는 금리 수준
                 if pcts and row.get("price") is not None and abs(abs(pcts[0][0]) - row["price"]) > 0.006:
                     fails.append(f"숫자 불일치: {label} {abs(pcts[0][0]):.2f}% ≠ 데이터 {row['price']:.2f}%")
@@ -1147,7 +1154,7 @@ def check_materials(text: str, snap: dict) -> list[str]:
             continue
         for ln in ls:
             for n in stocks:
-                if not re.search(_name_pattern(n), ln):
+                if not re.search(_name_pattern(n) + r"(?!\s?그룹)", ln):      # '에코프로그룹주'는 그룹 이야기 [실제: 12/30 12:30 발송본]
                     continue
                 if n in listed:
                     out.append(f"재료·종목 섹션 중복: {n} → 종목 섹션에 있으니 재료에서 빼기")

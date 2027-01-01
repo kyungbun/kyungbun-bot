@@ -461,8 +461,9 @@ def flow_blocks(flows: dict, live: bool = False, streaks=(), other=None, turns=(
             if (other or {}).get(code):
                 recs.append({**other[code], "actor": "기타법인"})
             for s in recs:
-                if s["days"] >= BLOCK_STREAK_MIN and s["actor"] not in tail:
-                    tail[s["actor"]] = run_tail(s["days"], s["side"], False, fmt_eok(s["total"]))
+                total = s.get("total", sum(a for _, a in s["amounts"]) if s.get("amounts") else None)      # 12/9 이전 저장본에는 누적 칸이 없음
+                if s["days"] >= BLOCK_STREAK_MIN and s["actor"] not in tail and total is not None:
+                    tail[s["actor"]] = run_tail(s["days"], s["side"], False, fmt_eok(total))
                     if s.get("amounts"):
                         daily.append(f"{name} {s['actor']} {s['days']}거래일 일별: {_amounts_text(s['amounts'])}")
         lines = []
