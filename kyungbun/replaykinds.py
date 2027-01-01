@@ -22,7 +22,7 @@ def run(settings, today: date | None = None, folder: Path | None = None) -> str:
     from .mood import pick_mood
     from .replaycheck import no_network
     from .writer import TemplateWriter
-    today, out, bad = today or date.today(), [], 0
+    today, out, bad, before = today or date.today(), [], 0, aiguard.calls
     for kind in KINDS:
         name, day = KIND_LABEL.get(kind, kind), latest(kind, today, folder)
         if not day:
@@ -40,4 +40,4 @@ def run(settings, today: date | None = None, folder: Path | None = None) -> str:
         bad += bool(fails)
         out.append(f"{'❌' if fails else '✅'} {name} [실제: {src.name}] {len(text)}자 · 검증 실패 {len(fails)} · 경고 {len(warns)} · 자동 정리 {len(snap.get('tidy_notes') or [])} · 외부 요청 시도 {len(tried)}")
         out += [f"    ❌ {f[:150]}" for f in fails[:5]] + [f"    ⚠️ {w[:120]}" for w in warns[:3]]
-    return f"[종류별 재현] 실제 스냅샷, 숫자만 초안 (--no-ai). 확인할 것 {bad}종\n" + "\n".join(out) + "\n" + aiguard.summary()
+    return f"[종류별 재현] 실제 스냅샷, 숫자만 초안 (--no-ai). 확인할 것 {bad}종\n" + "\n".join(out) + f"\n[Claude 호출] {aiguard.calls - before}회 (AI 금지 모드)"

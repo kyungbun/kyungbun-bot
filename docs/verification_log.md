@@ -899,5 +899,5 @@
 
 ### 2027-01-01 — [I]·[J]
 
-- 모의 테스트 통과: `tests/test_flash_week.py`, `tests/test_weekly_checks.py`, `tests/test_real_failures.py` 전부. 노동부 PDF 는 문장 꼴만 흉내 낸 가짜 응답(건수 182K·주간 날짜는 [실제], 나머지 [임의]).
+- 모의 테스트 통과: `tests/test_flash_week.py`, `tests/test_weekly_checks.py`, `tests/test_real_failures.py` 전부. 노동부 PDF 는 문장 꼴만 흉내 낸 가짜 응답(건수 188K·주간 날짜는 [실제], 나머지 [임의]).
 - 작업 환경에는 `data/snapshots`·`data/drafts.json` 이 없어 `replaykinds`·`weekstats`·`recheck` 의 실제 결과는 확인 못 함 → 배포 뒤 DM 항목 every-replaykinds·2027-01-01-fix-weekstats·2027-01-01-fix-recheck-7d.
